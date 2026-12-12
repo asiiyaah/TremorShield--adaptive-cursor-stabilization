@@ -15,10 +15,13 @@ import csv
 import io
 import os
 import shutil
+import tempfile
 import time
 import uuid
 import base64
 import json
+import hmac
+import math
 import urllib.error
 import urllib.request
 import zipfile
@@ -26,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Query
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Header
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -36,7 +39,10 @@ DATA_DIR = BASE_DIR / "data" / "raw"
 FRONTEND_DIR = BASE_DIR / "frontend"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "changeme")
+ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN")
+MAX_MESSAGE_BYTES = 1_000_000
+MAX_EVENTS_PER_MESSAGE = 4096
+MAX_BUFFERED_EVENTS_PER_SESSION = 250_000
 # Brevo HTTP API settings. This uses HTTPS (port 443), so it works on
 # hosting platforms that block direct SMTP connections.
 BREVO_API_KEY = os.environ.get("BREVO_API_KEY")
@@ -86,6 +92,7 @@ class ServerSession:
     session_id: int
     out_dir: Path
     rows: list = field(default_factory=list)
+    total_events: int = 0
     lock: Lock = field(default_factory=Lock)
     drag_active: bool = False
     last_t: float = None
@@ -154,6 +161,7 @@ class ServerSession:
                 target_x, target_y, target_width, target_height, target_id,
                 self.screen_width, self.screen_height,
             ])
+            self.total_events += 1
             self.last_t, self.last_x, self.last_y, self.last_v = t, x, y, velocity
             self.last_dx, self.last_dy = dx, dy
 
@@ -166,9 +174,11 @@ class ServerSession:
         return matching
 
     def write_csv(self, rows, task_name):
+        if task_name not in TASK_INFO:
+            raise ValueError("Unknown task name.")
         self.out_dir.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime("%Y%m%dT%H%M%S")
-        path = self.out_dir / f"{self.user_id}_s{self.session_id:02d}_{task_name}_{stamp}.csv"
+        path = self.out_dir / f"session_{self.session_uuid}_s{self.session_id:02d}_{task_name}_{stamp}.csv"
         with open(path, "w", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(HEADER)
@@ -182,6 +192,13 @@ SESSIONS_LOCK = Lock()
 app = FastAPI(title="TREMORSHIELD Web Collector")
 
 
+def require_admin_token(token):
+    if not ADMIN_TOKEN:
+        raise HTTPException(503, "Admin endpoints are disabled until ADMIN_TOKEN is configured.")
+    if not isinstance(token, str) or not hmac.compare_digest(token, ADMIN_TOKEN):
+        raise HTTPException(403, "bad token")
+
+
 @app.get("/api/tasks")
 def get_tasks():
     return {"task_order": TASK_ORDER, "task_info": TASK_INFO}
@@ -189,8 +206,11 @@ def get_tasks():
 
 @app.post("/api/start_session")
 def start_session(req: StartSessionRequest):
+    if not req.user_id.strip() or len(req.user_id) > 128 or req.session_id < 0:
+        raise HTTPException(422, "user_id must be non-empty (max 128 characters) and session_id non-negative")
     session_uuid = uuid.uuid4().hex
-    out_dir = DATA_DIR / f"{req.user_id}_s{req.session_id:02d}_{session_uuid[:8]}"
+    # Use the server-generated opaque ID for filesystem paths, never client input.
+    out_dir = DATA_DIR / f"session_{session_uuid}"
     sess = ServerSession(
         session_uuid=session_uuid, user_id=req.user_id,
         session_id=req.session_id, out_dir=out_dir,
@@ -211,13 +231,82 @@ async def ws_endpoint(websocket: WebSocket, session_uuid: str):
 
     try:
         while True:
-            msg = await websocket.receive_json()
+            raw_message = await websocket.receive_text()
+            if len(raw_message.encode("utf-8")) > MAX_MESSAGE_BYTES:
+                await websocket.send_json({"type": "error", "message": "message too large"})
+                await websocket.close(code=1009)
+                return
+            try:
+                msg = json.loads(raw_message)
+            except json.JSONDecodeError:
+                await websocket.send_json({"type": "error", "message": "invalid JSON"})
+                continue
+            if not isinstance(msg, dict):
+                await websocket.send_json({"type": "error", "message": "message must be an object"})
+                continue
             mtype = msg.get("type")
 
             if mtype == "events":
-                task = msg.get("task", "idle")
+                task = msg.get("task")
+                events = msg.get("events")
+                if not isinstance(task, str) or task not in TASK_INFO:
+                    await websocket.send_json({"type": "error", "message": "unknown task"})
+                    continue
+                if not isinstance(events, list) or len(events) > MAX_EVENTS_PER_MESSAGE:
+                    await websocket.send_json({"type": "error", "message": "invalid or oversized events list"})
+                    continue
+                if sess.total_events + len(events) > MAX_BUFFERED_EVENTS_PER_SESSION:
+                    await websocket.send_json({"type": "error", "message": "session event limit exceeded"})
+                    await websocket.close(code=1008)
+                    return
+                invalid = None
+                previous_t = sess.last_t
+                for ev in events:
+                    if not isinstance(ev, dict) or not {"t", "x", "y", "event", "screen_width", "screen_height"}.issubset(ev):
+                        invalid = "event is missing required fields"
+                        break
+                    if not isinstance(ev["event"], str) or ev["event"] not in {"move", "press", "release", "double_click"}:
+                        invalid = "unknown event name"
+                        break
+                    numeric_fields = ["t", "x", "y", "screen_width", "screen_height"]
+                    numeric_fields.extend(k for k in ("target_x", "target_y", "target_width", "target_height") if ev.get(k) is not None)
+                    if any(not isinstance(ev[key], (int, float)) or isinstance(ev[key], bool) for key in numeric_fields):
+                        invalid = "event measurements must be JSON numbers"
+                        break
+                    try:
+                        values = {key: float(ev[key]) for key in numeric_fields}
+                    except (TypeError, ValueError, KeyError):
+                        invalid = "event contains a non-numeric measurement"
+                        break
+                    if not all(math.isfinite(value) for value in values.values()):
+                        invalid = "event contains a non-finite measurement"
+                        break
+                    trial_id = ev.get("trial_id")
+                    if not isinstance(trial_id, int) or isinstance(trial_id, bool) or trial_id < 0:
+                        invalid = "trial_id must be a non-negative integer"
+                        break
+                    if ev.get("target_id") is not None and (
+                        not isinstance(ev["target_id"], str) or len(ev["target_id"]) > 128
+                    ):
+                        invalid = "target_id must be text up to 128 characters"
+                        break
+                    if values["screen_width"] <= 0 or values["screen_height"] <= 0 or not (
+                        0 <= values["x"] < values["screen_width"] and 0 <= values["y"] < values["screen_height"]
+                    ):
+                        invalid = "event coordinates or screen dimensions are out of bounds"
+                        break
+                    if previous_t is not None and values["t"] < previous_t:
+                        invalid = "event timestamp moved backwards"
+                        break
+                    previous_t = values["t"]
+                    if not isinstance(ev.get("button", "none"), str) or ev.get("button", "none") not in {"none", "left", "right", "middle", "unknown"}:
+                        invalid = "unknown button name"
+                        break
+                if invalid:
+                    await websocket.send_json({"type": "error", "message": invalid})
+                    continue
                 sess.current_task = task
-                for ev in msg.get("events", []):
+                for ev in events:
                     sess.record(
                         t=ev["t"], x=ev["x"], y=ev["y"],
                         event=ev["event"], button=ev.get("button", "none"),
@@ -230,6 +319,9 @@ async def ws_endpoint(websocket: WebSocket, session_uuid: str):
 
             elif mtype == "end_task":
                 task = msg.get("task")
+                if not isinstance(task, str) or task not in TASK_INFO:
+                    await websocket.send_json({"type": "error", "message": "unknown task"})
+                    continue
                 rows = sess.pop_rows_for_task(task)
                 path = sess.write_csv(rows, task)
                 await websocket.send_json({"type": "task_saved", "task": task, "rows": len(rows), "path": str(path)})
@@ -256,6 +348,8 @@ async def ws_endpoint(websocket: WebSocket, session_uuid: str):
                     "message": message,
                 })
                 break
+            else:
+                await websocket.send_json({"type": "error", "message": "unknown message type"})
 
     except WebSocketDisconnect:
         # Participant closed the tab mid-task. Whatever was already sent in
@@ -278,7 +372,7 @@ def zip_session(sess: ServerSession) -> Path:
 
 def combine_session_csvs(sess: ServerSession) -> Path:
     """Create one combined CSV for convenient analysis/email."""
-    combined = sess.out_dir / f"{sess.user_id}_s{sess.session_id:02d}_ALL_TASKS.csv"
+    combined = sess.out_dir / f"session_{sess.session_uuid}_s{sess.session_id:02d}_ALL_TASKS.csv"
     csv_files = sorted(sess.out_dir.glob("*.csv"))
     # Do not include an old combined file if a session is retried.
     csv_files = [p for p in csv_files if p != combined]
@@ -363,9 +457,8 @@ def try_email_zip(zip_path: Path, combined_path: Path, sess: ServerSession):
 # participant data.
 # ---------------------------------------------------------------------------
 @app.post("/admin/test_email")
-def test_email(token: str = Query(...)):
-    if token != ADMIN_TOKEN:
-        raise HTTPException(403, "bad token")
+def test_email(token: str = Header(..., alias="X-Admin-Token")):
+    require_admin_token(token)
     if not (BREVO_API_KEY and BREVO_SENDER_EMAIL and ADMIN_EMAIL):
         raise HTTPException(
             400,
@@ -416,28 +509,29 @@ def test_email(token: str = Query(...)):
 # Admin endpoints — list/download session archives without relying on email.
 # ---------------------------------------------------------------------------
 @app.get("/admin/sessions")
-def list_sessions(token: str = Query(...)):
-    if token != ADMIN_TOKEN:
-        raise HTTPException(403, "bad token")
+def list_sessions(token: str = Header(..., alias="X-Admin-Token")):
+    require_admin_token(token)
     zips = sorted(DATA_DIR.glob("*.zip"))
     return {"sessions": [z.name for z in zips]}
 
 
 @app.get("/admin/download/{name}")
-def download_session(name: str, token: str = Query(...)):
-    if token != ADMIN_TOKEN:
-        raise HTTPException(403, "bad token")
-    path = DATA_DIR / name
+def download_session(name: str, token: str = Header(..., alias="X-Admin-Token")):
+    require_admin_token(token)
+    if Path(name).name != name:
+        raise HTTPException(404, "not found")
+    path = (DATA_DIR / name).resolve()
+    if path.parent != DATA_DIR.resolve():
+        raise HTTPException(404, "not found")
     if not path.exists() or path.suffix != ".zip":
         raise HTTPException(404, "not found")
     return FileResponse(path, filename=name)
 
 
 @app.get("/admin/download_all")
-def download_all(token: str = Query(...)):
-    if token != ADMIN_TOKEN:
-        raise HTTPException(403, "bad token")
-    buf_path = Path("/tmp/tremorshield_all.zip")
+def download_all(token: str = Header(..., alias="X-Admin-Token")):
+    require_admin_token(token)
+    buf_path = Path(tempfile.gettempdir()) / f"tremorshield_all_{uuid.uuid4().hex}.zip"
     with zipfile.ZipFile(buf_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for z in DATA_DIR.glob("*.zip"):
             zf.write(z, arcname=z.name)

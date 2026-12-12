@@ -1,11 +1,11 @@
 # 05_ML_MODELS/models/logistic_regression
 
 ## Purpose
-Logistic-regression result area.
+Logistic-regression model and result area.
 
 ## Contents
-- No direct files were present when reviewed.
+- `linear_regression_(logistic).joblib` — supplied model artifact; the filename is retained as received. It has not been loaded or runtime-verified.
 - Folder: results/
 
 ## Review notes
-The inventory above reflects the current folder contents. Existing code and data were not changed during this documentation review.
+Shared feature order and training metadata are in `../feature_columns.json` and `../training_metadata.json`. Metadata reports scikit-learn 1.6.1 and NumPy 2.4.6; confirm version compatibility before loading this pickle-based artifact.

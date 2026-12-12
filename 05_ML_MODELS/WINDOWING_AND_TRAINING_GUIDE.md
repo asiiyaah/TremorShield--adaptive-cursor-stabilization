@@ -55,7 +55,7 @@ The trainer fits four classifiers: Logistic Regression (the output label current
 
 Before fitting, missing feature values are filled with the training-set median. The SVM also standardizes feature scales. Logistic Regression and SVM use class weighting to reduce the effect of uneven class counts; Random Forest uses balanced subsampling. KNN uses 5 neighbors. These choices can help the models learn when classes are uneven or features have different scales, but they do not guarantee higher accuracy. The code does not currently run a hyperparameter search.
 
-The trainer prints accuracy, balanced accuracy, precision, recall, F1, Matthews correlation coefficient, Cohen's kappa, a per-class report, and a confusion matrix. Accuracy alone can hide weak performance on a smaller class, so compare it with balanced accuracy, per-class recall/F1, and the confusion matrix. Result files and plots are saved in the current working directory; run the trainer from `05_ML_MODELS` as shown in the root README.
+The trainer prints accuracy, balanced accuracy, precision, recall, F1, Matthews correlation coefficient, Cohen's kappa, a per-class report, and a confusion matrix. Accuracy alone can hide weak performance on a smaller class, so compare it with balanced accuracy, per-class recall/F1, and the confusion matrix. It checks that train/test participants do not overlap, that numeric feature columns match, and that both splits contain the four provisional labels. Result files and fitted model pipelines are saved in a new timestamped folder under `05_ML_MODELS/runs/`, with a run manifest. A non-empty output folder is never overwritten.
 
 ## Why the pipeline may help model quality
 
@@ -65,14 +65,30 @@ These are sound steps for a more useful evaluation; they are not proof that accu
 
 ## Run order
 
-From the repository root, first run the synthetic data pipeline, then windowing. After both complete, train from the ML folder:
+From the repository root, use fresh output folders so prior generated data and results are preserved:
 
 ```powershell
-python -B "03_SYNTHETIC_TREMOR_GENERATION/scripts/run_pipeline.py" --input "03_SYNTHETIC_TREMOR_GENERATION/data/all_participants_cleaned.csv" --outdir "03_SYNTHETIC_TREMOR_GENERATION/data/final"
-python -B "05_ML_MODELS/common/windowing.py" --train "03_SYNTHETIC_TREMOR_GENERATION/data/final/train_combined.csv" --test "03_SYNTHETIC_TREMOR_GENERATION/data/final/test_combined.csv" --outdir "05_ML_MODELS/data/final/windows"
-Push-Location "05_ML_MODELS"
-python -B "scripts/train_all_4_models_task_classification.py"
-Pop-Location
+$runId = Get-Date -Format 'yyyyMMdd_HHmmss'
+$generated = "03_SYNTHETIC_TREMOR_GENERATION/data/runs/$runId"
+$windows = "05_ML_MODELS/runs/windowing_$runId"
+$results = "05_ML_MODELS/runs/models_$runId"
+
+python -B "03_SYNTHETIC_TREMOR_GENERATION/scripts/run_pipeline.py" `
+  --input "03_SYNTHETIC_TREMOR_GENERATION/data/all_participants_cleaned.csv" `
+  --outdir $generated
+if ($LASTEXITCODE -ne 0) { throw 'Synthetic data pipeline failed' }
+
+python -B "05_ML_MODELS/common/windowing.py" `
+  --train "$generated/train_combined.csv" `
+  --test "$generated/test_combined.csv" `
+  --outdir $windows
+if ($LASTEXITCODE -ne 0) { throw 'Windowing failed' }
+
+python -B "05_ML_MODELS/scripts/train_all_4_models_task_classification.py" `
+  --train "$windows/train_ml_features.csv" `
+  --test "$windows/test_ml_features.csv" `
+  --outdir $results
+if ($LASTEXITCODE -ne 0) { throw 'ML training failed' }
 ```
 
-The windowing command creates features and CSV files; it does not train models. The final two commands run training and print the evaluation metrics.
+The pipeline and windowing stages can take several minutes on the full dataset. Windowing creates CSV features and does not train models. The final command trains the classifiers and prints metrics. The task mapping remains provisional pending final project-owner approval; interpret any metrics with that limitation in mind.

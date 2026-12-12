@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from typing import Dict, List, Tuple
+from datetime import datetime, timezone
 
 import numpy as np
 import pandas as pd
@@ -1396,7 +1397,7 @@ def main():
 
     parser.add_argument(
         "--outdir",
-        default="data/final/windows",
+        default=None,
         help="Output directory",
     )
 
@@ -1429,6 +1430,25 @@ def main():
     )
 
     args = parser.parse_args()
+
+    ml_root = Path(__file__).resolve().parents[1]
+    repo_root = ml_root.parent
+    if args.outdir is None:
+        output_dir = (
+            ml_root / "runs"
+            / ("windowing_" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"))
+        )
+    else:
+        output_dir = Path(args.outdir).expanduser()
+        if not output_dir.is_absolute():
+            output_dir = repo_root / output_dir
+    output_dir = output_dir.resolve()
+    if output_dir.exists() and any(output_dir.iterdir()):
+        raise FileExistsError(
+            f"Refusing to overwrite a non-empty window output directory: {output_dir}. "
+            "Choose a new --outdir."
+        )
+    args.outdir = str(output_dir)
 
     # Global configuration.
     global WINDOW_SIZE_SEC

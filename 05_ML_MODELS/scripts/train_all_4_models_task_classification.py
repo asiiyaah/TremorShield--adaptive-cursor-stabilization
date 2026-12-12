@@ -2,15 +2,25 @@
 TASK CLASSIFICATION - TRAIN ALL 4 MODELS
 Dataset: ML Features (train_ml_features.csv, test_ml_features.csv)
 Target: label (task performed by user)
-Models: Linear Regression, KNN, SVM, Random Forest
+Models: Logistic Regression, KNN, SVM, Random Forest
 """
 
+import argparse
+import hashlib
+import json
+import platform
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+import joblib
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
-import seaborn as sns
 import warnings
 warnings.filterwarnings("ignore")
+import sklearn
+import numpy
 
 from sklearn.linear_model import LogisticRegression
 from sklearn.neighbors import KNeighborsClassifier
@@ -38,12 +48,51 @@ from sklearn.preprocessing import StandardScaler
 # 1. LOAD DATASETS
 # ============================================================
 
+ML_ROOT = Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser(description="Train and evaluate four task classifiers.")
+parser.add_argument("--train", type=Path, required=True, help="Window feature CSV for training.")
+parser.add_argument("--test", type=Path, required=True, help="Window feature CSV for evaluation.")
+parser.add_argument("--outdir", type=Path, default=None,
+                    help="Output directory; defaults to a unique timestamped folder under 05_ML_MODELS/runs.")
+args = parser.parse_args()
+
+def resolve_repo_path(path):
+    path = path.expanduser()
+    return path.resolve() if path.is_absolute() else (ML_ROOT.parent / path).resolve()
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+def manifest_path(path):
+    try:
+        return str(path.resolve().relative_to(ML_ROOT.parent))
+    except ValueError:
+        return path.name
+
+train_path = resolve_repo_path(args.train)
+test_path = resolve_repo_path(args.test)
+if args.outdir is None:
+    output_dir = ML_ROOT / "runs" / datetime.now(timezone.utc).strftime("run_%Y%m%dT%H%M%S%fZ")
+else:
+    output_dir = resolve_repo_path(args.outdir)
+if not train_path.is_file():
+    raise FileNotFoundError(f"Training feature CSV not found: {train_path}")
+if not test_path.is_file():
+    raise FileNotFoundError(f"Test feature CSV not found: {test_path}")
+if output_dir.exists() and any(output_dir.iterdir()):
+    raise FileExistsError(f"Refusing to overwrite non-empty result directory: {output_dir}")
+output_dir.mkdir(parents=True, exist_ok=True)
+
 print("="*80)
 print("LOADING DATASETS")
 print("="*80)
 
-train_df = pd.read_csv("data/final/windows/train_ml_features.csv")
-test_df = pd.read_csv("data/final/windows/test_ml_features.csv")
+train_df = pd.read_csv(train_path)
+test_df = pd.read_csv(test_path)
 
 # Clean column names
 def clean_column_name(col):
@@ -54,6 +103,8 @@ def clean_column_name(col):
 
 train_df.columns = [clean_column_name(c) for c in train_df.columns]
 test_df.columns = [clean_column_name(c) for c in test_df.columns]
+if train_df.columns.duplicated().any() or test_df.columns.duplicated().any():
+    raise ValueError("Column-name normalization created duplicate columns.")
 
 print(f"\nTraining dataset shape: {train_df.shape}")
 print(f"Testing dataset shape : {test_df.shape}")
@@ -66,6 +117,7 @@ print(train_df.columns.tolist())
 # ============================================================
 
 TARGET = "label"
+EXPECTED_LABELS = {"navigation", "clicking", "dragging", "idle"}
 
 if TARGET not in train_df.columns or TARGET not in test_df.columns:
     raise ValueError("Target column 'label' not found in datasets")
@@ -77,6 +129,22 @@ test_df = test_df.dropna(subset=[TARGET]).copy()
 # Normalize labels
 train_df[TARGET] = train_df[TARGET].astype(str).str.strip()
 test_df[TARGET] = test_df[TARGET].astype(str).str.strip()
+
+if train_df.empty or test_df.empty:
+    raise ValueError("Training and test feature files must both contain rows.")
+required_ids = {"participant_id", "session_id"}
+if not required_ids.issubset(train_df.columns) or not required_ids.issubset(test_df.columns):
+    raise ValueError("Both files must include participant_id and session_id for leakage checks.")
+if train_df[["participant_id", "session_id"]].isna().any().any() or test_df[["participant_id", "session_id"]].isna().any().any():
+    raise ValueError("participant_id and session_id may not be missing when checking split leakage.")
+train_participants = set(train_df["participant_id"].dropna().astype(str))
+test_participants = set(test_df["participant_id"].dropna().astype(str))
+if train_participants & test_participants:
+    raise ValueError("Participant leakage: participant IDs overlap between train and test.")
+for split_name, split_df in (("train", train_df), ("test", test_df)):
+    found = set(split_df[TARGET])
+    if found != EXPECTED_LABELS:
+        raise ValueError(f"{split_name} labels must equal provisional four-class set {sorted(EXPECTED_LABELS)}; found {sorted(found)}.")
 
 # ============================================================
 # 3. TASK DISTRIBUTION ANALYSIS
@@ -115,7 +183,7 @@ axes[1].set_ylabel("Count")
 axes[1].tick_params(axis='x', rotation=45)
 
 plt.tight_layout()
-plt.savefig("task_distribution.png", dpi=100, bbox_inches='tight')
+plt.savefig(output_dir / "task_distribution.png", dpi=100, bbox_inches='tight')
 plt.close()
 
 print("\nTask distribution plot saved: task_distribution.png")
@@ -138,8 +206,24 @@ feature_columns = [
     and pd.api.types.is_numeric_dtype(test_df[col])
 ]
 
+test_feature_columns = [
+    col for col in test_df.columns
+    if col not in excluded_columns and pd.api.types.is_numeric_dtype(test_df[col])
+]
+if set(feature_columns) != set(test_feature_columns):
+    raise ValueError("Train and test numeric feature columns do not match.")
+if not feature_columns:
+    raise ValueError("No shared numeric feature columns were found.")
+for forbidden in {"label", "tremor_status", "participant_id", "session_id", "trial_id",
+                  "split", "original_task", "window_id", "window_start_sec", "window_end_sec"}:
+    if forbidden in feature_columns:
+        raise AssertionError(f"Target/provenance leakage in model inputs: {forbidden}")
+
 X_train = train_df[feature_columns].replace([np.inf, -np.inf], np.nan)
 X_test = test_df[feature_columns].replace([np.inf, -np.inf], np.nan)
+empty_training_features = [column for column in feature_columns if X_train[column].notna().sum() == 0]
+if empty_training_features:
+    raise ValueError(f"Features contain no usable training values: {empty_training_features}")
 
 y_train = train_df[TARGET]
 y_test = test_df[TARGET]
@@ -159,14 +243,14 @@ print(f"Train classes    : {sorted(y_train.unique())}")
 print(f"Test classes     : {sorted(y_test.unique())}")
 
 # Save distribution table
-distribution_table.to_csv("task_distribution_train_test.csv")
+distribution_table.to_csv(output_dir / "task_distribution_train_test.csv")
 
 # ============================================================
 # 5. DEFINE ALL 4 MODELS
 # ============================================================
 
 models_config = {
-    "Linear Regression (Logistic)": Pipeline([
+    "Logistic Regression": Pipeline([
         ("imputer", SimpleImputer(strategy="median")),
         ("classifier", LogisticRegression(
             max_iter=1000,
@@ -239,6 +323,7 @@ for model_name, model in models_config.items():
     # Predict
     y_pred = model.predict(X_test)
     print(f"[OK] Predictions completed")
+    safe_name = model_name.lower().replace(" ", "_").replace("(", "").replace(")", "")
 
     # Calculate metrics
     accuracy = accuracy_score(y_test, y_pred)
@@ -277,36 +362,61 @@ for model_name, model in models_config.items():
     print("CLASSIFICATION REPORT")
     print("-"*80)
     print(classification_report(y_test, y_pred, zero_division=0))
+    class_report = classification_report(
+        y_test,
+        y_pred,
+        labels=sorted(EXPECTED_LABELS),
+        output_dict=True,
+        zero_division=0,
+    )
+    pd.DataFrame(class_report).transpose().to_csv(
+        output_dir / f"{safe_name}_classification_report.csv"
+    )
 
     # Confusion matrix
     labels = sorted(set(y_test.unique()) | set(y_pred))
     cm = confusion_matrix(y_test, y_pred, labels=labels)
+    cm_normalized = confusion_matrix(y_test, y_pred, labels=labels, normalize='true')
+    pd.DataFrame(cm, index=labels, columns=labels).to_csv(
+        output_dir / f"{safe_name}_confusion_matrix.csv"
+    )
+    pd.DataFrame(cm_normalized, index=labels, columns=labels).to_csv(
+        output_dir / f"{safe_name}_confusion_matrix_normalized.csv"
+    )
 
     fig, axes = plt.subplots(1, 2, figsize=(16, 6))
 
     # Regular confusion matrix
-    sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", xticklabels=labels,
-                yticklabels=labels, ax=axes[0], cbar_kws={'label': 'Count'})
+    image = axes[0].imshow(cm, cmap="Blues")
+    axes[0].set_xticks(range(len(labels)), labels=labels, rotation=45, ha="right")
+    axes[0].set_yticks(range(len(labels)), labels=labels)
+    for row_idx in range(len(labels)):
+        for col_idx in range(len(labels)):
+            axes[0].text(col_idx, row_idx, str(cm[row_idx, col_idx]), ha="center", va="center")
+    fig.colorbar(image, ax=axes[0], label="Count")
     axes[0].set_title(f"{model_name}: Confusion Matrix")
     axes[0].set_xlabel("Predicted Task")
     axes[0].set_ylabel("Actual Task")
 
     # Normalized confusion matrix
-    cm_normalized = confusion_matrix(y_test, y_pred, labels=labels, normalize='true')
-    sns.heatmap(cm_normalized, annot=True, fmt=".2f", cmap="Blues", vmin=0, vmax=1,
-                xticklabels=labels, yticklabels=labels, ax=axes[1], cbar_kws={'label': 'Recall'})
+    normalized_image = axes[1].imshow(cm_normalized, cmap="Blues", vmin=0, vmax=1)
+    axes[1].set_xticks(range(len(labels)), labels=labels, rotation=45, ha="right")
+    axes[1].set_yticks(range(len(labels)), labels=labels)
+    for row_idx in range(len(labels)):
+        for col_idx in range(len(labels)):
+            axes[1].text(col_idx, row_idx, f"{cm_normalized[row_idx, col_idx]:.2f}", ha="center", va="center")
+    fig.colorbar(normalized_image, ax=axes[1], label="Recall")
     axes[1].set_title(f"{model_name}: Normalized Confusion Matrix (Recall)")
     axes[1].set_xlabel("Predicted Task")
     axes[1].set_ylabel("Actual Task")
 
     plt.tight_layout()
-    safe_name = model_name.lower().replace(" ", "_").replace("(", "").replace(")", "")
-    plt.savefig(f"{safe_name}_confusion_matrix.png", dpi=100, bbox_inches='tight')
+    plt.savefig(output_dir / f"{safe_name}_confusion_matrix.png", dpi=100, bbox_inches='tight')
     plt.close()
     print(f"\nConfusion matrix saved: {safe_name}_confusion_matrix.png")
 
     # Feature importance (for tree-based and linear models)
-    if model_name in ["Random Forest", "Linear Regression (Logistic)"]:
+    if model_name in ["Random Forest", "Logistic Regression"]:
         classifier = model.named_steps["classifier"]
         if hasattr(classifier, 'feature_importances_'):
             importance_df = pd.DataFrame({
@@ -330,15 +440,16 @@ for model_name, model in models_config.items():
 
             # Plot feature importance
             plt.figure(figsize=(10, 8))
-            sns.barplot(data=importance_df.head(15), x="Importance", y="Feature", palette="viridis")
+            importance_plot = importance_df.head(15).iloc[::-1]
+            plt.barh(importance_plot["Feature"], importance_plot["Importance"], color="steelblue")
             plt.title(f"{model_name}: Top 15 Feature Importances")
             plt.tight_layout()
-            plt.savefig(f"{safe_name}_feature_importance.png", dpi=100, bbox_inches='tight')
+            plt.savefig(output_dir / f"{safe_name}_feature_importance.png", dpi=100, bbox_inches='tight')
             plt.close()
             print(f"\nFeature importance plot saved: {safe_name}_feature_importance.png")
 
             # Save importance CSV
-            importance_df.to_csv(f"{safe_name}_feature_importance.csv", index=False)
+            importance_df.to_csv(output_dir / f"{safe_name}_feature_importance.csv", index=False)
 
     # Save predictions
     predictions_df = pd.DataFrame({
@@ -346,10 +457,11 @@ for model_name, model in models_config.items():
         "Predicted_Task": pd.Series(y_pred)
     })
     predictions_df["Correct"] = (predictions_df["Actual_Task"] == predictions_df["Predicted_Task"])
-    predictions_df.to_csv(f"{safe_name}_task_predictions.csv", index=False)
+    predictions_df.to_csv(output_dir / f"{safe_name}_task_predictions.csv", index=False)
 
     # Save metrics
-    metrics_df.to_csv(f"{safe_name}_task_metrics.csv", index=False)
+    metrics_df.to_csv(output_dir / f"{safe_name}_task_metrics.csv", index=False)
+    joblib.dump(model, output_dir / f"{safe_name}.joblib")
 
     # Add to summary
     results_summary.append({
@@ -377,7 +489,65 @@ print(summary_df.to_string(index=False, formatters={
 }))
 
 # Save summary
-summary_df.to_csv("all_models_task_classification_summary.csv", index=False)
+summary_df.to_csv(output_dir / "all_models_task_classification_summary.csv", index=False)
+
+try:
+    source_revision = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=ML_ROOT.parent, text=True, stderr=subprocess.DEVNULL
+    ).strip()
+    working_tree_dirty = bool(subprocess.check_output(
+        ["git", "status", "--porcelain"], cwd=ML_ROOT.parent, text=True, stderr=subprocess.DEVNULL
+    ).strip())
+except (OSError, subprocess.CalledProcessError):
+    source_revision = None
+    working_tree_dirty = None
+
+manifest = {
+    "created_utc": datetime.now(timezone.utc).isoformat(),
+    "python_version": platform.python_version(),
+    "numpy_version": numpy.__version__,
+    "pandas_version": pd.__version__,
+    "scikit_learn_version": sklearn.__version__,
+    "source_revision": source_revision,
+    "working_tree_dirty": working_tree_dirty,
+    "training_file": manifest_path(train_path),
+    "training_sha256": sha256_file(train_path),
+    "test_file": manifest_path(test_path),
+    "test_sha256": sha256_file(test_path),
+    "training_rows": int(len(train_df)),
+    "test_rows": int(len(test_df)),
+    "train_participant_count": len(train_participants),
+    "test_participant_count": len(test_participants),
+    "participant_overlap": 0,
+    "train_participant_set_sha256": hashlib.sha256(
+        "\n".join(sorted(train_participants)).encode("utf-8")
+    ).hexdigest(),
+    "test_participant_set_sha256": hashlib.sha256(
+        "\n".join(sorted(test_participants)).encode("utf-8")
+    ).hexdigest(),
+    "provisional_labels": sorted(EXPECTED_LABELS),
+    "task_mapping": {
+        "navigation": ["normal", "fast", "slow"],
+        "clicking": ["click", "double_click", "precision", "target_selection"],
+        "dragging": ["drag"],
+        "idle": ["idle"],
+    },
+    "mapping_approval": "provisional; project-owner approval pending",
+    "windowing": {"window_ms": 500, "stride_ms": 100, "min_events": 5, "min_duration_ms": 200},
+    "feature_columns": feature_columns,
+    "feature_order": feature_columns,
+    "preprocessing": "median imputation; SVM also uses StandardScaler",
+    "models": list(models_config),
+    "model_parameters": {
+        "Logistic Regression": {"max_iter": 1000, "random_state": 42, "n_jobs": -1, "class_weight": "balanced"},
+        "KNN": {"n_neighbors": 5, "n_jobs": -1},
+        "SVM": {"estimator": "LinearSVC", "C": 0.5, "class_weight": "balanced", "random_state": 42, "max_iter": 5000, "scaler": "StandardScaler"},
+        "Random Forest": {"n_estimators": 300, "max_depth": None, "min_samples_split": 2, "min_samples_leaf": 1, "class_weight": "balanced_subsample", "random_state": 42, "n_jobs": -1},
+    },
+    "random_state": 42,
+}
+with (output_dir / "run_manifest.json").open("w", encoding="utf-8") as manifest_file:
+    json.dump(manifest, manifest_file, indent=2)
 
 print("\n" + "="*80)
 print("FILES SAVED")
