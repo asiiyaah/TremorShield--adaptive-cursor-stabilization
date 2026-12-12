@@ -6,8 +6,8 @@ Per-model artifacts and result directories for KNN, logistic regression, random 
 ## Contents
 - `feature_columns.json` — shared 46-feature input order from the supplied training bundle.
 - `training_metadata.json` — labels, target, selected model, feature order, and training package versions from the supplied bundle.
-- `knn/knn.joblib`, `logistic_regression/linear_regression_(logistic).joblib`, and `svm/svm.joblib` — copied supplied artifacts.
-- No Random Forest `.joblib` was supplied, even though the metadata lists Random Forest and says it was selected by macro F1.
+- `knn/knn.joblib`, `logistic_regression/linear_regression_(logistic).joblib`, `random_forest/random_forest.joblib`, and `svm/svm.joblib` — copied supplied artifacts.
+- `random_forest/random_forest.joblib` was supplied separately after the metadata bundle.
 - Folder: knn/
 - Folder: logistic_regression/
 - Folder: random_forest/

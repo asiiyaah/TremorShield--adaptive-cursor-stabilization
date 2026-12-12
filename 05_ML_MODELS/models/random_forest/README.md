@@ -4,8 +4,8 @@
 Random-forest model and result area.
 
 ## Contents
-- No Random Forest `.joblib` artifact was supplied in the files provided for this task.
-- Folder: results/
+- `random_forest.joblib` — supplied fitted model copied from Downloads.
+- `results/` — historical result files.
 
 ## Review notes
-The supplied `training_metadata.json` lists Random Forest as available and selected by macro F1, but no matching model file was supplied. This folder contains historical results only; they are not a substitute for the missing fitted model.
+The supplied model file is present. It has not been deserialized or tested for compatibility with the current environment, whose scikit-learn and NumPy versions differ from those recorded in the supplied training metadata. The metadata lists Random Forest as selected by macro F1; the saved artifact's provenance and reported performance have not been independently verified.

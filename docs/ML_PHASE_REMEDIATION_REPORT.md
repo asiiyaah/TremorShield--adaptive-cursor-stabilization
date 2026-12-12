@@ -24,7 +24,7 @@ The local cleaned input exists at `03_SYNTHETIC_TREMOR_GENERATION/data/all_parti
 
 The current four-label mapping is retained provisionally, as directed: normal/fast/slow → navigation; click/double-click/precision/target-selection → clicking; drag → dragging; idle → idle. This is not final scientific approval. Historical comparison artifacts include `target_selection` as a separate fifth class and must not be presented as current four-class results.
 
-The user-supplied `knn.joblib`, `linear_regression_(logistic).joblib`, and `svm.joblib` were copied into their respective `05_ML_MODELS/models/` directories. `feature_columns.json` and `training_metadata.json` were copied into `05_ML_MODELS/models/`. Their 46 feature names exactly match the current windowing feature set. Metadata reports scikit-learn 1.6.1 and NumPy 2.4.6, versus the local venv's scikit-learn 1.9.1 and NumPy 2.5.3. The pickle-based models were not loaded or tested. Metadata says Random Forest was selected, but no Random Forest model file was supplied or found in the repo/Downloads inventory.
+The user-supplied KNN, Logistic Regression, SVM, and Random Forest `.joblib` files were copied into their respective `05_ML_MODELS/models/` directories. `feature_columns.json` and `training_metadata.json` were copied into `05_ML_MODELS/models/`. Their 46 feature names exactly match the current windowing feature set. Metadata reports scikit-learn 1.6.1 and NumPy 2.4.6, versus the local venv's scikit-learn 1.9.1 and NumPy 2.5.3. The pickle-based models were not loaded or tested for compatibility. Metadata lists Random Forest as selected; its supplied model file is now present, but its provenance and reported performance have not been independently verified.
 
 ## 3. Checklist status
 
@@ -63,7 +63,7 @@ Status labels follow the supplied readiness checklist.
 | --- | --- | --- |
 | Explicit trainer configuration and output paths | FIXED AND TESTED | Trainer requires `--train`/`--test`; `--outdir` is explicit or unique. Existing non-empty outputs are protected. |
 | Run provenance | FIXED BUT NOT RUNTIME-VERIFIED | Pipeline and ML manifests record source/window input hashes, generated split hashes/rows, feature order, participant-set hashes/counts, versions, four-label mapping, window parameters, and classifier settings. Pipeline manifest helper and ML manifest were smoke-tested. Full-data post-manifest run was not produced; raw-cleaning lineage remains unknown. |
-| Model persistence | FIXED AND TESTED | The updated trainer saves sklearn pipelines; a smoke test produced four artifacts. The separately supplied KNN/Logistic/SVM artifacts were copied but not loaded due to version differences. No supplied Random Forest file was found. |
+| Model persistence | FIXED AND TESTED | The updated trainer saves sklearn pipelines; a smoke test produced four artifacts. The separately supplied KNN/Logistic/SVM/Random Forest artifacts were copied but not loaded due to version differences. |
 | Standalone prediction | FIXED AND TESTED | Added `predict_from_windows.py`; checks manifest feature requirements and emits hard labels. Test smoke predictions matched the in-memory Random Forest predictions for 8 fixture rows. |
 | Model naming | FIXED AND TESTED | Display name is now Logistic Regression. Historical result filenames are preserved as historical artifacts. |
 | Per-class evaluation artifacts | FIXED AND TESTED | Training writes a per-class classification report, raw and normalized confusion matrix CSVs, confusion plots, aggregate metrics, and model comparisons. Verified on smoke data only. |
@@ -154,7 +154,7 @@ Added:
 - `docs/DATA_AND_ML_SCHEMA_CONTRACT.md`
 - `docs/ML_PHASE_REMEDIATION_REPORT.md`
 
-Deleted or archived: none. Participant inputs, historical data/results, notebooks, and files in phases 06–08 were not removed or changed. The only model artifacts added are the three user-supplied copies listed above. Test outputs were written only to temporary folders.
+Deleted or archived: none. Participant inputs, historical data/results, notebooks, and files in phases 06–08 were not removed or changed. The user-supplied KNN, Logistic Regression, SVM, and Random Forest model copies are present. Test outputs were written only to temporary folders.
 
 ## 7. Remaining gates before ML-phase readiness
 
