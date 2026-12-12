@@ -42,8 +42,8 @@ print("="*80)
 print("LOADING DATASETS")
 print("="*80)
 
-train_df = pd.read_csv("models/robustpdx/train_ml_features.csv")
-test_df = pd.read_csv("models/robustpdx/test_ml_features.csv")
+train_df = pd.read_csv("data/final/windows/train_ml_features.csv")
+test_df = pd.read_csv("data/final/windows/test_ml_features.csv")
 
 # Clean column names
 def clean_column_name(col):

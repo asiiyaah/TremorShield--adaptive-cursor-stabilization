@@ -1,0 +1,11 @@
+src/__pycache__/
+# Python
+__pycache__/
+*.py[cod]
+venv/
+# Generated data (regenerable)
+/03_SYNTHETIC_TREMOR_GENERATION/data/
+/05_ML_MODALS/data/
+/data/
+05_ML_MODELS/data/
+/04_DATA_VALIDATION/data/

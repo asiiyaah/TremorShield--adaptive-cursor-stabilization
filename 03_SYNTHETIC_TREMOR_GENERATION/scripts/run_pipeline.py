@@ -33,7 +33,11 @@ import subprocess
 import sys
 
 import pandas as pd
+PROJECT_DIR = os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__))
+)
 
+sys.path.insert(0, PROJECT_DIR)
 from src.config import TremorConfig, TRIAL_KEYS
 from src.data_loader import load_data
 from src.anonymize import rename_participants
@@ -52,9 +56,10 @@ from src.io_writer import save_outputs
 # IDLE RECONSTRUCTION CONFIGURATION
 # ============================================================
 
-IDLE_SCRIPT = "add_idle_rows.py"
+IDLE_SCRIPT = "03_SYNTHETIC_TREMOR_GENERATION/scripts/add_idle_rows.py"
 
 IDLE_FILLED_FILE = os.path.join(
+    "03_SYNTHETIC_TREMOR_GENERATION",
     "data",
     "final",
     "all_participant_cleaned_idle_filled.csv"

@@ -36,11 +36,11 @@ import pandas as pd
 # ============================================================
 
 INPUT_FILE = Path(
-    "data/raw/all_participants_cleaned.csv"
+    "03_SYNTHETIC_TREMOR_GENERATION/data/all_participants_cleaned.csv"
 )
 
 OUTPUT_FILE = Path(
-    "data/final/all_participant_cleaned_idle_filled.csv"
+    "03_SYNTHETIC_TREMOR_GENERATION/data/final/all_participant_cleaned_idle_filled.csv"
 )
 
 IDLE_TASK = "idle"

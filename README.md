@@ -81,36 +81,19 @@ The project is organized into eight major development phases.
 
 ## Repository Structure
 
-```text
-TremorShield/
-│
-├── 01_DATA_COLLECTION/
-│
-├── 02_DATA_CLEANING/
-│
-├── 03_SYNTHETIC_TREMOR_GENERATION/
-│
-├── 04_DATA_VALIDATION/
-│
-├── 05_ML_MODELS/
-│
-├── 06_ADAPTIVE_KALMAN_FILTER/
-│
-├── 07_DESKTOP_APPLICATION/
-│
-├── 08_WEBSITE/
-│
-├── docs/
-│
-├── PROJECT_STRUCTURE.md
-│
-└── README.md
-```
+The repository has eight numbered development phases plus a separate MLmodal data source folder. Each project folder contains a README with its current inventory and status.
 
-Each module is maintained separately to support modular development, testing, integration and future improvements.
-
----
-
+01_DATA_COLLECTION/
+02_DATA_CLEANING/
+03_SYNTHETIC_TREMOR_GENERATION/
+04_DATA_VALIDATION/
+05_ML_MODALS/        source window CSVs
+05_ML_MODELS/        ML feature code, data, experiments and results
+06_ADAPTIVE_KALMAN_FILTER/
+07_DESKTOP_APPLICATION/
+08_WEBSITE/
+docs/
+src/                 currently contains cache artifacts only
 ## Development Phases
 
 ### 01. Data Collection
@@ -135,16 +118,7 @@ The collected information provides the foundation for subsequent preprocessing a
 
 ### 02. Data Cleaning
 
-The data cleaning phase prepares the collected mouse interaction data for downstream processing.
-
-Its intended responsibilities include:
-
-* Handling missing or invalid values.
-* Removing duplicate records where appropriate.
-* Checking data consistency.
-* Preparing movement sequences.
-* Ensuring compatibility with subsequent processing stages.
-
+This phase contains scripts/final_clean.py and a placeholder data folder. The script expects data/raw inputs and writes to output folders named final clean and final combine; the expected raw folder is not present in this repository snapshot. The cleaning code is present, but its current paths and end-to-end run have not been verified.
 ### 03. Synthetic Tremor Generation
 
 This phase focuses on generating synthetic tremor patterns and incorporating them into cursor movement data.
@@ -175,6 +149,8 @@ Validation includes:
 
 RobustPDX reference data is used for movement and spatial validation where available. This does not make Parkinson's disease diagnosis or prediction a function of TremorShield.
 
+The raw RobustPDX CSV and field dictionary are stored in `04_DATA_VALIDATION/data/robustpdx/raw/`; the feature export and its dictionary are in `features/`. The validator uses the raw point sequences to recompute spatial summaries. The separate feature export is retained for reference and is not currently an input to that validation code.
+
 We acknowledge the creators of the **RobustPDx dataset** for making their research and data available to the research community. The dataset is used in TremorShield as a reference for movement and spatial validation.
 
 **Reference:** Tumpa et al. (2026), *RobustPDx: A Structured Web-Based Parkinson’s Assessment Dataset and Benchmark for AI Robustness to Device Type and Handedness*, Scientific Data. https://doi.org/10.1038/s41597-026-08118-x
@@ -182,82 +158,20 @@ We acknowledge the creators of the **RobustPDx dataset** for making their resear
 
 ### 05. Machine Learning Models
 
-This phase develops machine learning models to identify the user's current mouse interaction context.
+This phase contains window feature processing, task-classification training, diagnostics, experiments, and saved results.
 
-The classification task focuses on six interaction categories:
+The current processed train and test tables have 103,778 × 47 and 28,404 × 47 dimensions, with matching columns. The observed labels are clicking, dragging, idle, navigation, and target_selection. Nine held/button fields expected by an earlier input contract are missing, so the current files do not match that 56-column, four-label contract. See 05_ML_MODELS/README.md for the folder inventory and path findings.
 
-| Class            | Description                                 |
-| ---------------- | ------------------------------------------- |
-| Navigation       | General cursor navigation.                  |
-| Clicking         | Single and double-click interactions.       |
-| Dragging         | Drag-related cursor movements.              |
-| Precision        | Precision-oriented interactions.            |
-| Target Selection | Movement associated with selecting targets. |
-| Idle             | Periods of inactivity.                      |
-
-The current model comparison includes:
-
-1. Logistic Regression
-2. K-Nearest Neighbors (KNN)
-3. Support Vector Machine (SVM)
-4. Random Forest
-
-Model evaluation includes classification metrics, prediction outputs, confusion matrices and feature importance analysis where applicable.
-
-The purpose of this phase is to provide interaction context that can support adaptive cursor stabilization.
-
+The primary trainer reads data/final/windows/train_ml_features.csv and test_ml_features.csv, generated by the windowing stage. Older tables in data/processed have a different schema and are not the inputs for this end-to-end flow. The trainer writes metrics and plots to its current working directory.
 ### 06. Adaptive Kalman Filter Integration
 
-This phase focuses on integrating an adaptive Kalman filtering mechanism into the TremorShield framework.
-
-The objective is to reduce unwanted cursor fluctuations while preserving intentional user movement.
-
-The intended integration will use movement information and interaction context to adapt cursor stabilization behaviour.
-
-Key development objectives include:
-
-* Real-time cursor movement processing.
-* Tremor-related movement estimation.
-* Adaptive filtering.
-* Context-aware parameter adjustment.
-* Balancing cursor smoothness and responsiveness.
-* Integration with machine learning model outputs.
-
+**Status: In progress; not completed.** This phase currently contains placeholder folders and documentation, but no adaptive filter implementation source. The intended work is to reduce tremor-related cursor fluctuations while preserving intentional movement, then integrate context from the ML phase.
 ### 07. Desktop Application
 
-The desktop application will serve as the primary user-facing implementation of TremorShield.
-
-It is intended to combine the machine learning models, adaptive Kalman filtering and cursor processing into an installable software application.
-
-Planned capabilities include:
-
-* User-friendly interface.
-* Cursor stabilization controls.
-* Configuration and customization.
-* Machine learning integration.
-* Adaptive Kalman filter integration.
-* Real-time cursor stabilization.
-* Application packaging and installation.
-
-The application will be distributed through the TremorShield website.
-
+**Status: In progress; real-time processing is not completed.** The phase currently contains placeholder folders and documentation, without a desktop runtime implementation. Planned work includes cursor capture, ML integration, adaptive filtering, user controls, and packaging.
 ### 08. Website
 
-The website will act as the public-facing platform for TremorShield.
-
-Its intended functionality includes:
-
-* Project introduction.
-* Explanation of system features.
-* Documentation and usage information.
-* Application download page.
-* Desktop application installation instructions.
-* Project updates and support information.
-
-The website and desktop application are separate components: the website distributes the software, while the installed desktop application performs the actual cursor stabilization.
-
----
-
+The current website is a static HTML interface preview. It presents project information and a mockup, but does not connect its controls to a running desktop application. The stabilization engine and real-time processing are still in progress.
 ## Technology Stack
 
 The project currently uses or is intended to use the following technologies.
@@ -280,23 +194,18 @@ Additional technologies may be introduced during adaptive filtering, desktop app
 
 ## Project Status
 
-TremorShield is being developed in modular phases.
+| Phase | Current status |
+| --- | --- |
+| 01 Data Collection | Backend and browser collector source are present. |
+| 02 Data Cleaning | Cleaning script present; configured raw input folder is missing. |
+| 03 Synthetic Tremor Generation | Pipeline source and generated data are present; default input path needs checking. |
+| 04 Data Validation | Validation source is present; imports and default paths need checking. |
+| 05 ML Models | Feature code and saved results are present; current data schema/labels and script paths are inconsistent. |
+| 06 Adaptive Kalman Filter | In progress; implementation not completed. |
+| 07 Desktop Application | In progress; real-time processing not completed. |
+| 08 Website | Static interface preview; not connected to the runtime application. |
 
-| Phase                       | Current Status                   |
-| --------------------------- | -------------------------------- |
-| Data Collection             | Implemented                      |
-| Data Cleaning               | Dedicated implementation pending |
-| Synthetic Tremor Generation | Implemented                      |
-| Data Validation             | Implemented                      |
-| Machine Learning Models     | Initial models implemented       |
-| Adaptive Kalman Filter      | Integration phase                |
-| Desktop Application         | Planned integration              |
-| Website                     | Planned development              |
-
-The project is under active development. Features described as planned or in progress should not be considered completed functionality.
-
----
-
+Folder-level details and review findings are recorded in the README files throughout the repository.
 ## Getting Started
 
 ### Clone the Repository

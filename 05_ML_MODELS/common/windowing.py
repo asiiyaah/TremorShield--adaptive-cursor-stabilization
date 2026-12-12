@@ -31,15 +31,13 @@ TASK_TO_FINAL_LABEL = {
     "fast": "navigation",
     "slow": "navigation",
 
-    # Clicking
+    # Clicking + target selection merged
     "click": "clicking",
     "double_click": "clicking",
+    "precision": "clicking",
+    "target_selection": "clicking",
 
     "drag": "dragging",
-
-    "precision": "target_selection",
-
-    "target_selection": "target_selection",
 
     "idle": "idle",
 }
@@ -49,11 +47,8 @@ FINAL_LABELS = [
     "navigation",
     "clicking",
     "dragging",
-    "precision",
-    "target_selection",
-    "idle"
+    "idle",
 ]
-
 
 # REQUIRED SOURCE COLUMNS
 
@@ -195,6 +190,59 @@ def safe_max(values):
     return float(np.max(values))
 
 
+# BUTTON STATE (computed on the whole trial, before windowing)
+
+MAX_TIME_SEC = 5.0   # cap for "never pressed/released yet"
+
+
+def add_button_state_features(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Rebuild the button state from press/release events.
+    Restarts at 0 for each trial and looks only backward in time.
+    Expects df sorted by time with an 'elapsed_sec' column.
+    """
+
+    if "event" not in df.columns:
+        df["button_down"] = 0.0
+        df["time_since_press"] = MAX_TIME_SEC
+        df["time_since_release"] = MAX_TIME_SEC
+        df["hold_duration"] = 0.0
+        return df
+
+    ev = df["event"].astype(str).str.lower().to_numpy()
+    t = df["elapsed_sec"].to_numpy(dtype=float)
+    n = len(df)
+
+    held = np.zeros(n)
+    since_press = np.full(n, MAX_TIME_SEC)
+    since_release = np.full(n, MAX_TIME_SEC)
+
+    cur = 0
+    last_press = None
+    last_release = None
+
+    for i in range(n):
+        if ev[i] == "press":
+            cur = 1
+            last_press = t[i]
+        elif ev[i] == "release":
+            cur = 0
+            last_release = t[i]
+
+        held[i] = cur
+
+        if last_press is not None:
+            since_press[i] = min(t[i] - last_press, MAX_TIME_SEC)
+        if last_release is not None:
+            since_release[i] = min(t[i] - last_release, MAX_TIME_SEC)
+
+    df["button_down"] = held
+    df["time_since_press"] = since_press
+    df["time_since_release"] = since_release
+    df["hold_duration"] = np.where(held == 1, since_press, 0.0)
+
+    return df
+
 # WINDOW CREATION
 
 def create_trial_windows(
@@ -219,7 +267,7 @@ def create_trial_windows(
             "index": "_original_row_index"
         }
     )
-
+    df = add_button_state_features(df)
     t = df["elapsed_sec"].to_numpy(
         dtype=float
     )
@@ -736,7 +784,55 @@ def extract_window_features(
         features[
             "y_range"
         ] = np.nan
+        # Button-state features
 
+    if "button_down" in window.columns:
+
+        bd = window["button_down"].to_numpy(dtype=float)
+
+        features["held_fraction"] = float(np.mean(bd))
+        features["held_at_start"] = float(bd[0])
+        features["held_at_end"] = float(bd[-1])
+        features["n_button_changes"] = int(
+            np.abs(np.diff(bd)).sum()
+        )
+
+        features["hold_duration_end"] = float(
+            window["hold_duration"].iloc[-1]
+        )
+        features["time_since_press_end"] = float(
+            window["time_since_press"].iloc[-1]
+        )
+        features["time_since_release_end"] = float(
+            window["time_since_release"].iloc[-1]
+        )
+
+        path_held = 0.0
+        held_ratio = 0.0
+
+        if (
+            len(bd) > 1
+            and "observed_x" in window.columns
+            and "observed_y" in window.columns
+        ):
+            xs = pd.to_numeric(
+                window["observed_x"], errors="coerce"
+            ).to_numpy(dtype=float)
+            ys = pd.to_numeric(
+                window["observed_y"], errors="coerce"
+            ).to_numpy(dtype=float)
+
+            step = np.hypot(np.diff(xs), np.diff(ys))
+            held_step = bd[1:] == 1
+
+            path_held = float(np.nansum(step[held_step]))
+            total_path = float(np.nansum(step))
+
+            if total_path > 0:
+                held_ratio = path_held / total_path
+
+        features["path_while_held"] = path_held
+        features["held_move_ratio"] = held_ratio
     return features
 
 
