@@ -81,19 +81,21 @@ The project is organized into eight major development phases.
 
 ## Repository Structure
 
-The repository has eight numbered development phases plus a separate MLmodal data source folder. Each project folder contains a README with its current inventory and status.
+The repository has eight numbered phase folders. The current checkout contains implementation code through the ML phase; phases 06–08 are placeholders or previews. There is no separate `05_ML_MODALS` folder in this checkout.
 
 01_DATA_COLLECTION/
 02_DATA_CLEANING/
 03_SYNTHETIC_TREMOR_GENERATION/
 04_DATA_VALIDATION/
-05_ML_MODALS/        source window CSVs
 05_ML_MODELS/        ML feature code, data, experiments and results
 06_ADAPTIVE_KALMAN_FILTER/
 07_DESKTOP_APPLICATION/
 08_WEBSITE/
 docs/
-src/                 currently contains cache artifacts only
+src/                 README only; no shared Python implementation
+
+See [the repository audit](docs/REPOSITORY_AUDIT.md) for data availability, reproducibility issues, saved ML artifact limitations, and validation findings.
+Use the [pre-next-phase fix checklist](docs/PRE_NEXT_PHASE_FIX_LIST.md) to track the work required before Adaptive Kalman Filter and desktop implementation.
 ## Development Phases
 
 ### 01. Data Collection
