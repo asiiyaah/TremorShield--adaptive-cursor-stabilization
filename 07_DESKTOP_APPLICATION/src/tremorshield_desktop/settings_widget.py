@@ -185,4 +185,3 @@ class SettingsWidget(QWidget):
         )
         if selected:
             self.profile_directory.setText(selected)
-

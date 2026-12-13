@@ -68,4 +68,3 @@ def set_startup_registration(
                 pass
     finally:
         winreg_module.CloseKey(key)
-
