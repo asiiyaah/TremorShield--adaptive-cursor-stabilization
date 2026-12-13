@@ -3,6 +3,7 @@ src/__pycache__/
 __pycache__/
 *.py[cod]
 venv/
+/.venv/
 # Generated data (regenerable)
 /03_SYNTHETIC_TREMOR_GENERATION/data/
 /05_ML_MODALS/data/

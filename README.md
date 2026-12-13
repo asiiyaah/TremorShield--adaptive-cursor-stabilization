@@ -222,25 +222,37 @@ git clone https://github.com/ryukkz/TremorShield.git
 cd TremorShield
 ```
 
-### Set Up the Machine Learning Environment
+### Set Up the Shared Python Environment
 
 From the repository root, create a virtual environment:
 
 ```bash
-python -B -m venv venv
+py -3.12 -B -m venv .venv
 ```
 
 Activate it on Windows:
 
 ```powershell
-venv\Scripts\activate
+.\.venv\Scripts\Activate.ps1
 ```
 
-Install dependencies:
+Install the unified, resolved dependency set:
 
 ```bash
-python -B -m pip install -r 05_ML_MODELS/requirements-lock.txt
+.\.venv\Scripts\python.exe -B -m pip install -r requirements-lock.txt
 ```
+
+Or run `.scriptssetup.ps1` from PowerShell to create/initialize the root environment and verify package consistency. The first full dependency install includes ML, collector and Qt desktop dependencies.
+
+Portable test suites use the same root environment:
+
+```powershell
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -B -m unittest discover -s 06_ADAPTIVE_KALMAN_FILTER/tests -v
+.\.venv\Scripts\python.exe -B -m unittest discover -s 07_DESKTOP_APPLICATION/tests -v
+```
+
+Native Windows hook tests remain opt-in and are not included in these portable commands. Module groups are organized under `requirements/`; phase-level requirement files remain compatibility entry points.
 
 ### Run the data-to-ML flow (PowerShell)
 

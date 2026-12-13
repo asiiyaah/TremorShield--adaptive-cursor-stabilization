@@ -16,7 +16,7 @@ Provide the user-facing desktop application for TremorShield.
 Run the service tests with:
 
 ```powershell
-& '.\05_ML_MODELS\.venv\Scripts\python.exe' -B -m unittest discover -s '07_DESKTOP_APPLICATION\tests' -v
+& '.\.venv\Scripts\python.exe' -B -m unittest discover -s '07_DESKTOP_APPLICATION\tests' -v
 ```
 
 The current service tests use fake runtimes and temporary files; they do not install hooks or move the physical cursor. Application startup remains OFF by design. See [Phase 06 development evidence](../06_ADAPTIVE_KALMAN_FILTER/DEVELOPMENT_PLAN.md) for the sub-step log.

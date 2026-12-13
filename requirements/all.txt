@@ -1,0 +1,5 @@
+# One shared environment for the repository's Python modules and tests.
+-r base.txt
+-r ml.txt
+-r collector.txt
+-r desktop.txt

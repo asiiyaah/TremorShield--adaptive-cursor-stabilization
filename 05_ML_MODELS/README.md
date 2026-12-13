@@ -32,13 +32,12 @@ Run the generator and windowing with fresh output folders; both now refuse to ov
 ## Current status
 Windowing, training, model serialization, and hard-label prediction code exist. Focused fixture results are recorded in `docs/ML_PHASE_REMEDIATION_REPORT.md`; no full real-data four-class evaluation is available. Data provenance, final class semantics, and several model artifacts remain unresolved. See `docs/SECOND_REPOSITORY_AUDIT.md`.
 
-## Reproducible ML environment
+## Shared Python environment
 
-For the tested Windows/Python 3.12.10 ML environment, create and install the exact lock:
+Use the repository-root `.venv` for ML and all other project phases. The shared dependency groups retain model-compatible NumPy 2.4.6 and scikit-learn 1.6.1 pins. Create the root environment and install `requirements-lock.txt` as described in the root README. These legacy phase files remain compatibility entry points:
 
 ```powershell
-python -B -m venv 05_ML_MODELS/.venv
-05_ML_MODELS/.venv/Scripts/python.exe -B -m pip install -r 05_ML_MODELS/requirements-lock.txt
+.\.venv\Scripts\python.exe -B -m pip install -r 05_ML_MODELS\requirements.txt
 ```
 
-The ML lock uses scikit-learn 1.6.1 and NumPy 2.4.6 to match the supplied model metadata. Collector and cleaner requirements are separate; a single environment for every phase has not been validated.
+The repository-wide lock is canonical. `05_ML_MODELS/requirements-lock.txt` forwards to it; do not create a phase-local virtual environment.
