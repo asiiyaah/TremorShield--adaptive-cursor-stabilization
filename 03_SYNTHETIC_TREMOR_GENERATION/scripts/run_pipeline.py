@@ -84,10 +84,12 @@ def write_pipeline_manifest(input_path, output_dir, cfg, original_df, train_user
     test_path = output_dir / "test_combined.csv"
     try:
         source_revision = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, text=True, stderr=subprocess.DEVNULL
+            ["git", "-c", f"safe.directory={REPO_ROOT.as_posix()}", "rev-parse", "HEAD"],
+            cwd=REPO_ROOT, text=True, stderr=subprocess.DEVNULL
         ).strip()
         working_tree_dirty = bool(subprocess.check_output(
-            ["git", "status", "--porcelain"], cwd=REPO_ROOT, text=True, stderr=subprocess.DEVNULL
+            ["git", "-c", f"safe.directory={REPO_ROOT.as_posix()}", "status", "--porcelain"],
+            cwd=REPO_ROOT, text=True, stderr=subprocess.DEVNULL
         ).strip())
     except (OSError, subprocess.CalledProcessError):
         source_revision = None

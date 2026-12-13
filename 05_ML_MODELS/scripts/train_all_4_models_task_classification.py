@@ -493,10 +493,12 @@ summary_df.to_csv(output_dir / "all_models_task_classification_summary.csv", ind
 
 try:
     source_revision = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=ML_ROOT.parent, text=True, stderr=subprocess.DEVNULL
+        ["git", "-c", f"safe.directory={ML_ROOT.parent.as_posix()}", "rev-parse", "HEAD"],
+        cwd=ML_ROOT.parent, text=True, stderr=subprocess.DEVNULL
     ).strip()
     working_tree_dirty = bool(subprocess.check_output(
-        ["git", "status", "--porcelain"], cwd=ML_ROOT.parent, text=True, stderr=subprocess.DEVNULL
+        ["git", "-c", f"safe.directory={ML_ROOT.parent.as_posix()}", "status", "--porcelain"],
+        cwd=ML_ROOT.parent, text=True, stderr=subprocess.DEVNULL
     ).strip())
 except (OSError, subprocess.CalledProcessError):
     source_revision = None

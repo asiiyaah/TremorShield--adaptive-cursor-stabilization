@@ -1,5 +1,7 @@
 # TREMORSHIELD ML-Phase Remediation Report
 
+> **Historical execution record.** The current artifact and dataset inventory is in [SECOND_REPOSITORY_AUDIT.md](SECOND_REPOSITORY_AUDIT.md). The cleaned input used during the recorded run is absent from the current checkout. The owner-provided Random Forest `.joblib` has since been restored and technically checked, but its provenance remains unverified. Run metrics and local environment details below describe the earlier 2026-12-13 workspace state only.
+
 Updated: 2026-12-13  
 Decision: **Not ML-phase ready; do not begin Phase 06/07 implementation yet.**  
 Scope: safe remediation through the existing data and ML implementation. Adaptive Kalman, EMA, ICS, cursor stabilization, and desktop processing were not implemented.
@@ -24,7 +26,7 @@ The local cleaned input exists at `03_SYNTHETIC_TREMOR_GENERATION/data/all_parti
 
 The current four-label mapping is retained provisionally, as directed: normal/fast/slow → navigation; click/double-click/precision/target-selection → clicking; drag → dragging; idle → idle. This is not final scientific approval. Historical comparison artifacts include `target_selection` as a separate fifth class and must not be presented as current four-class results.
 
-The user-supplied KNN, Logistic Regression, SVM, and Random Forest `.joblib` files were copied into their respective `05_ML_MODELS/models/` directories. `feature_columns.json` and `training_metadata.json` were copied into `05_ML_MODELS/models/`. Their 46 feature names exactly match the current windowing feature set. Metadata reports scikit-learn 1.6.1 and NumPy 2.4.6, versus the local venv's scikit-learn 1.9.1 and NumPy 2.5.3. The pickle-based models were not loaded or tested for compatibility. Metadata lists Random Forest as selected; its supplied model file is now present, but its provenance and reported performance have not been independently verified.
+At the time this report was written, it recorded KNN, Logistic Regression, SVM, and Random Forest `.joblib` files as copied. The first second-audit inventory did not find the owner RF artifact; it has since been confirmed at the ignored local path and inspected. See the latest artifact hash, load, feature, class, and prediction evidence in `SECOND_REPOSITORY_AUDIT.md`. The 46 listed feature names match the current windowing feature set. Metadata versions were scikit-learn 1.6.1 and NumPy 2.4.6; the local audit venv now uses those versions and successfully loaded the supplied RF model. Training provenance remains unverified.
 
 ## 3. Checklist status
 
@@ -113,7 +115,7 @@ These outputs were temporary and were not used to claim model performance. Pipel
 - Idle CLI fixture: passed from an unrelated working directory; input unchanged, output created only in a temporary directory.
 - Windowing fixture: passed with all nine source tasks, seconds in train and milliseconds in test, four mapped labels, and identical feature schemas.
 - Trainer/prediction fixture: passed; generated four fitted pipelines, per-class reports, raw/normalized confusion CSVs, run manifest, and predictions. Reloaded Random Forest outputs matched the in-memory predictions for all 8 fixture rows.
-- Supplied artifact schema check: the 46 feature names in the provided JSON exactly match current `windowing.py` feature keys. The supplied joblib files were copied but not deserialized.
+- Supplied artifact schema check: the 46 feature names in the provided JSON exactly match current `windowing.py` feature keys. KNN/Logistic/SVM files were not deserialized in the second audit. The owner-provided Random Forest pipeline is present and its load/feature/prediction smoke check is recorded in the second audit; full provenance and performance remain unverified.
 - Pipeline manifest helper: passed with temporary CSVs and wrote input/output hashes and split metadata.
 - Collector direct checks: passed for generated storage path, missing/wrong/correct admin token, traversal rejection, invalid task, valid event, and disconnect flush. Test files were written only under a temporary directory. Browser and deployed service were not tested.
 - Full pipeline: passed as described above; its later-added manifest call was separately smoke-tested but not exercised in another full-data run.
@@ -154,7 +156,7 @@ Added:
 - `docs/DATA_AND_ML_SCHEMA_CONTRACT.md`
 - `docs/ML_PHASE_REMEDIATION_REPORT.md`
 
-Deleted or archived: none. Participant inputs, historical data/results, notebooks, and files in phases 06–08 were not removed or changed. The user-supplied KNN, Logistic Regression, SVM, and Random Forest model copies are present. Test outputs were written only to temporary folders.
+Deleted or archived: none. Participant inputs, historical data/results, notebooks, and files in phases 06–08 were not removed or changed during the recorded run. KNN, Logistic Regression, and SVM copies are present; the owner-provided Random Forest binary was later restored locally and is now inspected in the second audit. Test outputs were written only to temporary folders during the recorded prior run.
 
 ## 7. Remaining gates before ML-phase readiness
 

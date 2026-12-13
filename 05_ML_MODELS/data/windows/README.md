@@ -1,7 +1,7 @@
 # 05_ML_MODELS/data/windows
 
 ## Purpose
-Copied windowed feature and event data from 05_ML_MODALS/data/windows.
+This folder is a placeholder in the current checkout. The previously reviewed copied window CSVs and the separate `05_ML_MODALS` source folder are absent. Generate new windows from an approved synthetic-generation run; do not treat historical result tables as current training data.
 
 ## Contents
 - test_clean_ml_features.csv

@@ -2,9 +2,9 @@
 
 Manifest format version: `1.0.0`  
 Manifest created: 2026-12-13  
-Status: **present in this local checkout; source provenance and canonical status unverified**
+Status: **historical local snapshot only; dataset absent from the current checkout**
 
-This describes the cleaned CSV currently available to the synthetic-generation pipeline. The file is ignored by Git and is not included in the repository. Its presence allowed a non-destructive pipeline run, but does not establish where the participant data came from, whether consent permits this use, or whether it is the approved canonical dataset.
+This records a cleaned CSV that was present in the workspace during the first remediation audit on 2026-12-13. A second audit on 2026-12-13 found that the file and `03_SYNTHETIC_TREMOR_GENERATION/data/` directory are absent from the current checkout. The values below are historical recorded metadata, not independently re-verified current-file properties. They do not establish where the data came from, whether consent permits its use, or whether it is the approved canonical dataset.
 
 | Property | Recorded value |
 | --- | --- |
@@ -43,4 +43,4 @@ velocity, acceleration, direction_change, target_x_normalized,
 target_y_normalized, target_width_normalized, target_height_normalized
 ```
 
-The raw participant collection CSVs that should substantiate this cleaned file are not present in the checkout. Do not label this manifest canonical until source, version/date, consent, cleaning history, and privacy handling are confirmed. Keep raw participant data outside Git unless an approved data policy explicitly permits otherwise.
+The raw participant collection CSVs that should substantiate this cleaned file are not present in the checkout. Do not label this manifest canonical until the source, version/date, consent, cleaning history, and privacy handling are confirmed. Keep raw participant data outside Git unless an approved data policy explicitly permits otherwise. The prior successful pipeline run is evidence that the file existed in that earlier workspace state; it is not a current reproducibility guarantee.

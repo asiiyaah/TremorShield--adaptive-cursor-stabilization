@@ -96,7 +96,7 @@ The repository has eight numbered phase folders. The current checkout contains i
 docs/
 src/                 README only; no shared Python implementation
 
-See [the repository audit](docs/REPOSITORY_AUDIT.md) for data availability, reproducibility issues, saved ML artifact limitations, and validation findings.
+See the [second repository audit](docs/SECOND_REPOSITORY_AUDIT.md) for current data availability, reproducibility issues, model artifact status, and validation findings. The earlier audit and remediation evidence are retained for history.
 Use the [pre-next-phase fix checklist](docs/PRE_NEXT_PHASE_FIX_LIST.md) to track the work required before Adaptive Kalman Filter and desktop implementation.
 ## Development Phases
 
@@ -122,7 +122,7 @@ The collected information provides the foundation for subsequent preprocessing a
 
 ### 02. Data Cleaning
 
-This phase contains scripts/final_clean.py and a placeholder data folder. The script expects data/raw inputs and writes to output folders named final clean and final combine; the expected raw folder is not present in this repository snapshot. The cleaning code is present, but its current paths and end-to-end run have not been verified.
+This phase contains `scripts/final_clean.py` and a placeholder data folder. Its input/output paths are anchored to the phase directory, but the expected raw folder is absent, so cleaning and row-removal counts cannot be verified against participant data.
 ### 03. Synthetic Tremor Generation
 
 This phase focuses on generating synthetic tremor patterns and incorporating them into cursor movement data.
@@ -164,7 +164,7 @@ We acknowledge the creators of the **RobustPDx dataset** for making their resear
 
 This phase contains window feature processing, task-classification training, diagnostics, experiments, and saved results.
 
-The older processed train and test tables have 103,778 × 47 and 28,404 × 47 dimensions, with matching columns and five observed labels including `target_selection`. They are historical inputs and do not match the current four-label window mapping. The local cleaned dataset used by the generator is not a tracked canonical raw collection; see `docs/REPOSITORY_AUDIT.md` for its provenance and validation limitations.
+Earlier processed train/test tables had 103,778 × 47 and 28,404 × 47 dimensions and five labels including `target_selection`; those tables are absent from this checkout and their results are historical. The local cleaned dataset described in the prior manifest is also absent from this checkout; its provenance was never established.
 
 The ML flow is synthetic generation → windowing → classification. The current four-label mapping (`navigation`, `clicking`, `dragging`, `idle`) is provisional pending owner approval. The trainer requires explicit train/test feature paths, checks participant separation and feature/label contracts, and writes metrics, plots, fitted pipelines, and a manifest to a new run directory. No result should be described as final scientific validation until the label mapping and dataset provenance are approved.
 ### 06. Adaptive Kalman Filter Integration
@@ -202,9 +202,9 @@ Additional technologies may be introduced during adaptive filtering, desktop app
 | --- | --- |
 | 01 Data Collection | Backend and browser collector source are present. |
 | 02 Data Cleaning | Cleaner source is present; raw participant CSVs are not available for verification. |
-| 03 Synthetic Tremor Generation | Pipeline ran successfully on the local cleaned input into a temporary output directory; input provenance remains unverified. |
+| 03 Synthetic Tremor Generation | Pipeline succeeded in the previous remediation workspace; its cleaned input is absent from the current checkout, so a fresh run is blocked. |
 | 04 Data Validation | Validator source and RobustPDx reference files are present; data licensing and reproducibility remain to be confirmed. |
-| 05 ML Models | Windowing, classification, artifact saving, and hard-label prediction code are present; focused checks passed, but full real-data four-class evaluation is not complete. |
+| 05 ML Models | Windowing, classification, artifact-saving, and hard-label prediction code are present. The owner-provided RF artifact loads and matches the current feature schema/classes, but its training provenance and required run manifest are missing; current feature data and full real-data evaluation are absent. |
 | 06 Adaptive Kalman Filter | In progress; implementation not completed. |
 | 07 Desktop Application | In progress; real-time processing not completed. |
 | 08 Website | Static interface preview; not connected to the runtime application. |
