@@ -83,7 +83,7 @@ The project is organized into eight major development phases.
 
 ## Repository Structure
 
-The repository has eight numbered phase folders. The current checkout contains implementation code through the ML phase; phases 06–08 are placeholders or previews. There is no separate `05_ML_MODALS` folder in this checkout.
+The repository has eight numbered phase folders. The current checkout contains implementation code through the ML phase; phases 06–08 are placeholders or previews. A legacy, untracked `05_ML_MODALS/data/` directory also exists locally; it is a misspelled duplicate data location, not a separate project phase.
 
 01_DATA_COLLECTION/
 02_DATA_CLEANING/
@@ -122,7 +122,7 @@ The collected information provides the foundation for subsequent preprocessing a
 
 ### 02. Data Cleaning
 
-This phase contains `scripts/final_clean.py` and a placeholder data folder. Its input/output paths are anchored to the phase directory, but the expected raw folder is absent, so cleaning and row-removal counts cannot be verified against participant data.
+This phase contains `scripts/final_clean.py`. Its expected `data/raw/` folder has no participant CSVs, so cleaning and row-removal counts cannot be verified against source data.
 ### 03. Synthetic Tremor Generation
 
 This phase focuses on generating synthetic tremor patterns and incorporating them into cursor movement data.
@@ -164,7 +164,7 @@ We acknowledge the creators of the **RobustPDx dataset** for making their resear
 
 This phase contains window feature processing, task-classification training, diagnostics, experiments, and saved results.
 
-Earlier processed train/test tables had 103,778 × 47 and 28,404 × 47 dimensions and five labels including `target_selection`; those tables are absent from this checkout and their results are historical. The local cleaned dataset described in the prior manifest is also absent from this checkout; its provenance was never established.
+Local four-label train/test window-feature files contain 103,778 and 28,404 rows and have disjoint participant IDs, but their generation lineage is unverified. Separate processed tables with a fifth `target_selection` label are historical. The local cleaned dataset is present but its raw source, provenance, consent, and canonical approval are unknown.
 
 The ML flow is synthetic generation → windowing → classification. The current four-label mapping (`navigation`, `clicking`, `dragging`, `idle`) is provisional pending owner approval. The trainer requires explicit train/test feature paths, checks participant separation and feature/label contracts, and writes metrics, plots, fitted pipelines, and a manifest to a new run directory. No result should be described as final scientific validation until the label mapping and dataset provenance are approved.
 ### 06. Adaptive Kalman Filter Integration
@@ -202,9 +202,9 @@ Additional technologies may be introduced during adaptive filtering, desktop app
 | --- | --- |
 | 01 Data Collection | Backend and browser collector source are present. |
 | 02 Data Cleaning | Cleaner source is present; raw participant CSVs are not available for verification. |
-| 03 Synthetic Tremor Generation | Pipeline succeeded in the previous remediation workspace; its cleaned input is absent from the current checkout, so a fresh run is blocked. |
+| 03 Synthetic Tremor Generation | Cleaned input is present locally but ignored by Git (555,321 rows; 66 participants; SHA-256 recorded in the local manifest). Raw source files and consent/provenance are unavailable, so canonical status is unverified. |
 | 04 Data Validation | Validator source and RobustPDx reference files are present; data licensing and reproducibility remain to be confirmed. |
-| 05 ML Models | Windowing, classification, artifact-saving, and hard-label prediction code are present. The owner-provided RF artifact loads and matches the current feature schema/classes, but its training provenance and required run manifest are missing; current feature data and full real-data evaluation are absent. |
+| 05 ML Models | Four-label train/test window-feature CSVs are present locally and participant-disjoint (53/13 participants), but their generation lineage is unverified. The processed CSVs and historical metrics include five labels. All four supplied model files are present locally; their provenance and verified run manifests are incomplete. |
 | 06 Adaptive Kalman Filter | In progress; implementation not completed. |
 | 07 Desktop Application | In progress; real-time processing not completed. |
 | 08 Website | Static interface preview; not connected to the runtime application. |
@@ -227,7 +227,7 @@ cd TremorShield
 From the repository root, create a virtual environment:
 
 ```bash
-python -m venv venv
+python -B -m venv venv
 ```
 
 Activate it on Windows:
@@ -239,7 +239,7 @@ venv\Scripts\activate
 Install dependencies:
 
 ```bash
-python -m pip install -r 05_ML_MODELS/requirements.txt
+python -B -m pip install -r 05_ML_MODELS/requirements-lock.txt
 ```
 
 ### Run the data-to-ML flow (PowerShell)
@@ -254,12 +254,15 @@ $results = "05_ML_MODELS/runs/models_$runId"
 
 python -B "03_SYNTHETIC_TREMOR_GENERATION/scripts/run_pipeline.py" `
   --input "03_SYNTHETIC_TREMOR_GENERATION/data/all_participants_cleaned.csv" `
+  --timestamp-unit seconds `
   --outdir $generated
 if ($LASTEXITCODE -ne 0) { throw 'Synthetic data pipeline failed' }
 
 python -B "05_ML_MODELS/common/windowing.py" `
   --train "$generated/train_combined.csv" `
   --test "$generated/test_combined.csv" `
+  --train-timestamp-unit seconds `
+  --test-timestamp-unit seconds `
   --outdir $windows
 if ($LASTEXITCODE -ne 0) { throw 'Windowing failed' }
 

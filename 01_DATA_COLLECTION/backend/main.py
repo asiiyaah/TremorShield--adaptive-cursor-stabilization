@@ -33,9 +33,10 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Head
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data" / "raw"
+DATA_DIR = Path(os.environ.get("TREMORSHIELD_DATA_DIR", BASE_DIR / "data" / "raw")).expanduser().resolve()
 FRONTEND_DIR = BASE_DIR / "frontend"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -106,6 +107,7 @@ class ServerSession:
     screen_width: int = None
     screen_height: int = None
     finished: bool = False
+    active_websocket: bool = False
 
     def record(self, t, x, y, event, button="none", trial_id=None,
                target_x=None, target_y=None, target_width=None, target_height=None,
@@ -178,7 +180,10 @@ class ServerSession:
             raise ValueError("Unknown task name.")
         self.out_dir.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime("%Y%m%dT%H%M%S")
-        path = self.out_dir / f"session_{self.session_uuid}_s{self.session_id:02d}_{task_name}_{stamp}.csv"
+        path = self.out_dir / (
+            f"session_{self.session_uuid}_s{self.session_id:02d}_"
+            f"{task_name}_{stamp}_{uuid.uuid4().hex}.csv"
+        )
         with open(path, "w", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(HEADER)
@@ -223,10 +228,24 @@ def start_session(req: StartSessionRequest):
 @app.websocket("/ws/{session_uuid}")
 async def ws_endpoint(websocket: WebSocket, session_uuid: str):
     await websocket.accept()
-    sess = SESSIONS.get(session_uuid)
+    reason = None
+    with SESSIONS_LOCK:
+        sess = SESSIONS.get(session_uuid)
+        if sess is None:
+            reason = "unknown session"
+        elif sess.finished:
+            reason = "session is already finished"
+        elif sess.active_websocket:
+            reason = "session already has an active connection"
+        else:
+            sess.active_websocket = True
     if sess is None:
-        await websocket.send_json({"type": "error", "message": "unknown session"})
+        await websocket.send_json({"type": "error", "message": reason})
         await websocket.close()
+        return
+    if reason:
+        await websocket.send_json({"type": "error", "message": reason})
+        await websocket.close(code=1008)
         return
 
     try:
@@ -323,17 +342,28 @@ async def ws_endpoint(websocket: WebSocket, session_uuid: str):
                     await websocket.send_json({"type": "error", "message": "unknown task"})
                     continue
                 rows = sess.pop_rows_for_task(task)
+                if not rows:
+                    await websocket.send_json({"type": "task_saved", "task": task, "rows": 0, "path": None})
+                    continue
                 path = sess.write_csv(rows, task)
                 await websocket.send_json({"type": "task_saved", "task": task, "rows": len(rows), "path": str(path)})
 
             elif mtype == "finish":
+                already_finished = False
+                with SESSIONS_LOCK:
+                    if sess.finished:
+                        already_finished = True
+                    else:
+                        sess.finished = True
+                if already_finished:
+                    await websocket.send_json({"type": "error", "message": "session is already finished"})
+                    break
                 # flush anything left (e.g. idle task not explicitly ended)
                 remaining_tasks = {r[6] for r in sess.rows}
                 for t in remaining_tasks:
                     rows = sess.pop_rows_for_task(t)
                     sess.write_csv(rows, t)
                 combined_path = combine_session_csvs(sess)
-                sess.finished = True
                 zip_path = zip_session(sess)
                 emailed, email_error = try_email_zip(zip_path, combined_path, sess)
                 if emailed:
@@ -360,6 +390,9 @@ async def ws_endpoint(websocket: WebSocket, session_uuid: str):
             for t in remaining_tasks:
                 rows = sess.pop_rows_for_task(t)
                 sess.write_csv(rows, t)
+    finally:
+        with SESSIONS_LOCK:
+            sess.active_websocket = False
 
 
 def zip_session(sess: ServerSession) -> Path:
@@ -535,7 +568,11 @@ def download_all(token: str = Header(..., alias="X-Admin-Token")):
     with zipfile.ZipFile(buf_path, "w", zipfile.ZIP_DEFLATED) as zf:
         for z in DATA_DIR.glob("*.zip"):
             zf.write(z, arcname=z.name)
-    return FileResponse(buf_path, filename="tremorshield_all_sessions.zip")
+    return FileResponse(
+        buf_path,
+        filename="tremorshield_all_sessions.zip",
+        background=BackgroundTask(buf_path.unlink, missing_ok=True),
+    )
 
 
 # Serve the frontend last so /api and /admin and /ws take priority.

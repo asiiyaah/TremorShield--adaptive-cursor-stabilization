@@ -1,7 +1,7 @@
 # 05_ML_MODELS/data/windows
 
 ## Purpose
-This folder is a placeholder in the current checkout. The previously reviewed copied window CSVs and the separate `05_ML_MODALS` source folder are absent. Generate new windows from an approved synthetic-generation run; do not treat historical result tables as current training data.
+Local ignored generated-window files. Four-label feature CSVs are candidates for ML input; their source/run lineage has not been verified.
 
 ## Contents
 - test_clean_ml_features.csv
@@ -16,4 +16,4 @@ This folder is a placeholder in the current checkout. The previously reviewed co
 - train_windowed_events.csv
 
 ## Review notes
-This folder contains 10 copied CSVs totaling about 2.87 GiB. train_windowed_events.csv and test_windowed_events.csv exceed 50 MB; both exceed the GitHub 100 MB single-file limit. No files were modified during the review.
+These local files are ignored by Git. `train_ml_features.csv` (103,778 rows) and `test_ml_features.csv` (28,404 rows) contain the four provisional labels and have no participant overlap (53/13 participants). Their hashes and current row/label counts are in `docs/LOCAL_DATASET_MANIFEST.md`; source hashes, exact generation configuration, mapping approval, and canonical provenance remain unknown. Other clean/tremor-separated tables and large event-window CSVs are also present. Preserve the event files; do not treat any of these candidates as canonical until lineage is established.

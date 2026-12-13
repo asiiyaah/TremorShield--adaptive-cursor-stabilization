@@ -1,6 +1,6 @@
 # TREMORSHIELD ML-Phase Remediation Report
 
-> **Historical execution record.** The current artifact and dataset inventory is in [SECOND_REPOSITORY_AUDIT.md](SECOND_REPOSITORY_AUDIT.md). The cleaned input used during the recorded run is absent from the current checkout. The owner-provided Random Forest `.joblib` has since been restored and technically checked, but its provenance remains unverified. Run metrics and local environment details below describe the earlier 2026-12-13 workspace state only.
+> **Execution record with latest verification.** Current status is synchronized with [SECOND_REPOSITORY_AUDIT.md](SECOND_REPOSITORY_AUDIT.md). The cleaned input and four-label window tables are present locally and hash-recorded; raw-source lineage and consent remain unverified. All four supplied model files were rechecked against the current four-class interface. No fresh model accuracy metrics are claimed.
 
 Updated: 2026-12-13  
 Decision: **Not ML-phase ready; do not begin Phase 06/07 implementation yet.**  
@@ -107,20 +107,20 @@ The corrected full synthetic pipeline ran from a temporary unrelated CWD using t
 
 These outputs were temporary and were not used to claim model performance. Pipeline split results do not verify source-data provenance or label scientific validity.
 
-## 5. Validation executed
+## 5. Earlier validation record (superseded where noted below)
 
 - Environment: Windows 11; Python 3.12.10. Core ML packages import; `pip check` reports no broken requirements. Collector dependencies were installed from its declared requirements. `httpx` is not declared/installed, so FastAPI TestClient was unavailable.
-- AST parse: all 33 repository Python files outside `venv/` parsed with zero syntax errors using `python -B`.
-- Unit tests: `python -B -m unittest discover -s tests -v` — 3 passed, covering seconds/milliseconds idle timing, original-frame preservation, overlapping windows/features, and current four-class mapping.
+- Earlier AST parse: 33 repository Python files outside `venv/` parsed. Latest addendum below records 38 files.
+- Earlier unit tests: 3 passed. Latest addendum below records the current 18-test result.
 - Idle CLI fixture: passed from an unrelated working directory; input unchanged, output created only in a temporary directory.
 - Windowing fixture: passed with all nine source tasks, seconds in train and milliseconds in test, four mapped labels, and identical feature schemas.
 - Trainer/prediction fixture: passed; generated four fitted pipelines, per-class reports, raw/normalized confusion CSVs, run manifest, and predictions. Reloaded Random Forest outputs matched the in-memory predictions for all 8 fixture rows.
-- Supplied artifact schema check: the 46 feature names in the provided JSON exactly match current `windowing.py` feature keys. KNN/Logistic/SVM files were not deserialized in the second audit. The owner-provided Random Forest pipeline is present and its load/feature/prediction smoke check is recorded in the second audit; full provenance and performance remain unverified.
+- The prior Random Forest-only artifact check is superseded by the latest addendum: all four supplied models were loaded and made a current-format fixture prediction. Full provenance and performance remain unverified.
 - Pipeline manifest helper: passed with temporary CSVs and wrote input/output hashes and split metadata.
 - Collector direct checks: passed for generated storage path, missing/wrong/correct admin token, traversal rejection, invalid task, valid event, and disconnect flush. Test files were written only under a temporary directory. Browser and deployed service were not tested.
-- Full pipeline: passed as described above; its later-added manifest call was separately smoke-tested but not exercised in another full-data run.
+- Earlier full pipeline passed. A fresh full candidate run also passed; see the latest addendum below.
 - Full real-data windowing/training: the combined command was interrupted after a prolonged run; there is no stage-completion evidence or fresh full-data metric to report.
-- `git diff --check`: passed. Git emitted only LF/CRLF normalization notices for two Markdown files.
+- Earlier `git diff --check`: passed.
 
 Synthetic smoke-test predictions and metrics are code-path evidence only; they are not reported as project performance.
 
@@ -170,3 +170,13 @@ Deleted or archived: none. Participant inputs, historical data/results, notebook
 8. Verify RobustPDx and participant-data use/licensing and deployment HTTPS/rate-limit/retention controls.
 
 Until these gates are satisfied or explicitly accepted by the project owner, keep Adaptive Kalman, EMA, ICS, desktop cursor control, and real-time processing in progress and out of implementation scope.
+
+
+## 8. Latest verification addendum — 2026-12-13
+
+- Full candidate generation completed from a different working directory into a temporary output directory: 555,321 input rows, 709,849 after adding 154,528 idle rows, 53/13 participants in train/test, and a manifest recording seconds. Original cleaned input remained unchanged.
+- The run emitted a pandas mixed-type warning for `drag`. A string-typed scan found only `False`/`True` values across 555,321 rows; the warning's parser dtype cause remains unresolved and must be checked before canonical approval.
+- The local `train_ml_features.csv` and `test_ml_features.csv` each contain the four provisional labels and have no participant overlap (53 vs 13); their hashes are in the local manifest. They remain unverified as canonical source artifacts.
+- All four supplied model pipelines loaded without warnings in the pinned runtime and each predicted a valid label for one current-format row. This does not establish model accuracy or training lineage.
+- `python -B -m unittest discover -s tests -v` in the repository environment: 18 passed. AST parsing: 38 Python files. Pinned ML `pip check` and `git diff --check` passed.
+- The ML environment and synthetic command-line smoke checks passed. Live Hub upload/download, browser deployment checks, and real-data model evaluation were not performed.

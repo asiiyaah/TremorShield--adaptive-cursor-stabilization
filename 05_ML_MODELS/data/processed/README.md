@@ -1,11 +1,11 @@
 # 05_ML_MODELS/data/processed
 
 ## Purpose
-Current train/test ML feature CSVs used as the processed dataset pair.
+Historical train/test ML feature CSVs retained for reference.
 
 ## Contents
 - test_ml_features.csv
 - train_ml_features.csv
 
 ## Review notes
-Reviewed CSV shapes: train 103,778 × 47; test 28,404 × 47. Both have the same columns. Observed labels: clicking, dragging, idle, navigation, target_selection. The expected held/button features are missing, so do not treat this pair as the expected 56-column, four-label dataset.
+**HISTORICAL FIVE-CLASS INPUTS — NOT CURRENT FOUR-CLASS PERFORMANCE.** Train has 103,778 rows and test has 28,404 rows. Both contain `target_selection` independently and have fewer features than the newer 46-feature candidate tables under `data/windows/`. Preserve these files unchanged; do not train or report current four-class metrics from them.

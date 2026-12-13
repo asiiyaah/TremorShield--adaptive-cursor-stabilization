@@ -75,12 +75,15 @@ $results = "05_ML_MODELS/runs/models_$runId"
 
 python -B "03_SYNTHETIC_TREMOR_GENERATION/scripts/run_pipeline.py" `
   --input "03_SYNTHETIC_TREMOR_GENERATION/data/all_participants_cleaned.csv" `
+  --timestamp-unit seconds `
   --outdir $generated
 if ($LASTEXITCODE -ne 0) { throw 'Synthetic data pipeline failed' }
 
 python -B "05_ML_MODELS/common/windowing.py" `
   --train "$generated/train_combined.csv" `
   --test "$generated/test_combined.csv" `
+  --train-timestamp-unit seconds `
+  --test-timestamp-unit seconds `
   --outdir $windows
 if ($LASTEXITCODE -ne 0) { throw 'Windowing failed' }
 
@@ -92,3 +95,5 @@ if ($LASTEXITCODE -ne 0) { throw 'ML training failed' }
 ```
 
 The pipeline and windowing stages can take several minutes on the full dataset. Windowing creates CSV features and does not train models. The final command trains the classifiers and prints metrics. The task mapping remains provisional pending final project-owner approval; interpret any metrics with that limitation in mind.
+
+Windowing requires a timestamp unit for each input. The pipeline currently emits seconds, so pass `seconds` for both generated train and test files. If using files with millisecond timestamps, declare `milliseconds`; windowing will not guess the unit from sample spacing.

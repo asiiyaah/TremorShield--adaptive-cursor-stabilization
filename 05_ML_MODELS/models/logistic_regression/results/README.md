@@ -11,4 +11,4 @@ Saved logistic-regression metrics, predictions, confusion matrix, and feature im
 - linear_regression_logistic_task_predictions.csv
 
 ## Review notes
-The listed data/artifact files were left unchanged. Consult the producing script before regenerating them.
+**HISTORICAL FIVE-CLASS RESULTS — NOT CURRENT FOUR-CLASS PERFORMANCE.** These saved outputs include the independent `target_selection` class. They were preserved unchanged; do not reinterpret their scores as four-class metrics. Regenerate only from verified canonical four-label inputs into a new run directory.

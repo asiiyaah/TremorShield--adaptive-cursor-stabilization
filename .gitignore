@@ -10,3 +10,5 @@ venv/
 05_ML_MODELS/data/
 /04_DATA_VALIDATION/data/
 05_ML_MODELS/models/random_forest/random_forest.joblib
+# User-supplied anonymized combined participant data (sensitive; local only)
+/01_DATA_COLLECTION/data/imported_combined/

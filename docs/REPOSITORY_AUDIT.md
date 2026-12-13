@@ -1,6 +1,6 @@
 # TREMORSHIELD Repository Audit
 
-> **Superseded for current-state claims by [SECOND_REPOSITORY_AUDIT.md](SECOND_REPOSITORY_AUDIT.md), dated 2026-12-13.** This first audit records the earlier repository/workspace state. The local cleaned dataset remains absent; the owner-provided Random Forest artifact has since been restored locally and inspected, but is ignored by Git. Use the second audit for current readiness and artifact inventory.
+> **Superseded for current-state claims by [SECOND_REPOSITORY_AUDIT.md](SECOND_REPOSITORY_AUDIT.md), dated 2026-12-13.** This first audit records an earlier repository/workspace state. The cleaned dataset and four-label window tables are present in the current local checkout but ignored by Git; the owner-provided Random Forest artifact has also been restored. Use the second audit for current readiness and artifact inventory.
 
 Audit updated: 2026-12-13
 Scope: current repository through ML training and prediction; later phases checked only for status.

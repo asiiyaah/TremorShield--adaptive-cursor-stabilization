@@ -77,7 +77,8 @@ def manifest_path(path):
 
 
 def write_pipeline_manifest(input_path, output_dir, cfg, original_df, train_users,
-                            test_users, train_combined, test_combined):
+                            test_users, train_combined, test_combined,
+                            timestamp_unit):
     """Record data/config provenance without storing participant identity lists."""
     output_dir = Path(output_dir)
     train_path = output_dir / "train_combined.csv"
@@ -104,6 +105,7 @@ def write_pipeline_manifest(input_path, output_dir, cfg, original_df, train_user
         "input_path": manifest_path(input_path),
         "input_sha256": sha256_file(input_path),
         "input_size_bytes": Path(input_path).stat().st_size,
+        "timestamp_unit": timestamp_unit,
         "input_rows": int(len(original_df)),
         "participant_count": int(len(train_users) + len(test_users)),
         "train_participant_count": len(train_users),
@@ -120,10 +122,10 @@ def write_pipeline_manifest(input_path, output_dir, cfg, original_df, train_user
         "test_output_sha256": sha256_file(test_path),
         "configuration": cfg.__dict__,
     }
-    manifest_path = output_dir / "pipeline_manifest.json"
-    with manifest_path.open("w", encoding="utf-8") as manifest_file:
+    manifest_file_path = output_dir / "pipeline_manifest.json"
+    with manifest_file_path.open("w", encoding="utf-8") as manifest_file:
         json.dump(manifest, manifest_file, indent=2)
-    return manifest_path
+    return manifest_file_path
 
 
 # ============================================================
@@ -140,6 +142,7 @@ IDLE_SCRIPT = Path(__file__).resolve().with_name("add_idle_rows.py")
 def run_idle_reconstruction(
     input_file,
     output_file,
+    timestamp_unit,
 ):
     """
     Run add_idle_rows.py before the main TREMORSHIELD pipeline.
@@ -195,6 +198,8 @@ def run_idle_reconstruction(
             str(input_file),
             "--output",
             str(output_file),
+            "--timestamp-unit",
+            timestamp_unit,
         ],
         check=True,
     )
@@ -232,6 +237,13 @@ def main():
     parser.add_argument(
         "--input",
         default=str(REPO_ROOT / "03_SYNTHETIC_TREMOR_GENERATION" / "data" / "all_participants_cleaned.csv"),
+    )
+
+    parser.add_argument(
+        "--timestamp-unit",
+        required=True,
+        choices=("seconds", "milliseconds"),
+        help="Declared unit for timestamps in the cleaned input CSV.",
     )
 
     parser.add_argument(
@@ -337,6 +349,7 @@ def main():
     run_idle_reconstruction(
         args.input,
         idle_filled_file,
+        args.timestamp_unit,
     )
 
     # ========================================================
@@ -582,6 +595,7 @@ def main():
         test_users,
         train_combined,
         test_combined,
+        args.timestamp_unit,
     )
 
     # ========================================================

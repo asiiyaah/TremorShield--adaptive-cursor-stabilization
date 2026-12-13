@@ -58,6 +58,22 @@ IDLE_DURATION_SEC = 30.0
 SAMPLE_INTERVAL_SEC = 0.010
 
 
+def ensure_nullable_drag(df: pd.DataFrame) -> pd.DataFrame:
+    """Keep drag as pandas BooleanDtype without turning missing into False."""
+    result = df.copy()
+    if "drag" in result.columns:
+        try:
+            result["drag"] = pd.array(result["drag"], dtype="boolean")
+        except (TypeError, ValueError) as exc:
+            raise ValueError("drag must contain only Boolean or missing values.") from exc
+    return result
+
+
+def read_csv_preserving_drag(path) -> pd.DataFrame:
+    """Read CSV with nullable Boolean semantics for drag."""
+    return pd.read_csv(path, dtype={"drag": "boolean"})
+
+
 # ============================================================
 # EXACT 37-COLUMN SCHEMA
 # ============================================================
@@ -141,31 +157,25 @@ def validate_input(df):
 # DETERMINE IDLE TASK START
 # ============================================================
 
-def get_timestamp_scale(trial):
-    """Return timestamp units per second (1 for seconds, 1000 for ms).
-
-    Prefer the relationship between timestamp and elapsed_sec. This handles
-    collector timestamps in seconds as well as older millisecond datasets.
-    """
+def get_timestamp_scale(trial, timestamp_unit):
+    """Return timestamp units per second from the declared unit."""
+    if timestamp_unit not in {"seconds", "milliseconds"}:
+        raise ValueError("timestamp_unit must be 'seconds' or 'milliseconds'.")
+    scale = 1000.0 if timestamp_unit == "milliseconds" else 1.0
     valid = trial[
         trial["timestamp"].notna() & trial["elapsed_sec"].notna()
     ]
     if len(valid) >= 2:
         timestamp = valid["timestamp"].astype(float).to_numpy()
         elapsed = valid["elapsed_sec"].astype(float).to_numpy()
-        scores = {}
-        for scale in (1.0, 1000.0):
-            starts = timestamp - elapsed * scale
-            scores[scale] = float(np.median(np.abs(starts - np.median(starts))))
-        if not np.isclose(scores[1.0], scores[1000.0]):
-            return min(scores, key=scores.get)
-
-    timestamps = pd.to_numeric(trial["timestamp"], errors="coerce").dropna().to_numpy()
-    positive_diffs = np.diff(np.sort(timestamps))
-    positive_diffs = positive_diffs[np.isfinite(positive_diffs) & (positive_diffs > 0)]
-    if len(positive_diffs) and float(np.median(positive_diffs)) > 1.0:
-        return 1000.0
-    return 1.0
+        starts = timestamp - elapsed * scale
+        if not np.isfinite(starts).all() or not np.allclose(
+            starts, np.median(starts), rtol=1e-5, atol=1e-3
+        ):
+            raise ValueError(
+                "Declared timestamp unit conflicts with timestamp/elapsed_sec values."
+            )
+    return scale
 
 
 def get_idle_task_start(trial, timestamp_scale):
@@ -251,7 +261,7 @@ def make_stationary_row(
     row["action_type"] = np.nan
     row["event"] = np.nan
     row["button"] = np.nan
-    row["drag"] = np.nan
+    row["drag"] = pd.NA
 
     # --------------------------------------------------------
     # RAW KINEMATICS
@@ -312,7 +322,7 @@ def make_stationary_row(
 # GENERATE NEW ROWS FOR ONE IDLE TRIAL
 # ============================================================
 
-def generate_idle_rows(trial):
+def generate_idle_rows(trial, timestamp_unit):
     """
     Generate ONLY new stationary rows for one idle trial.
 
@@ -325,7 +335,7 @@ def generate_idle_rows(trial):
         kind="stable"
     ).reset_index(drop=True)
 
-    timestamp_scale = get_timestamp_scale(trial)
+    timestamp_scale = get_timestamp_scale(trial, timestamp_unit)
     task_start = get_idle_task_start(trial, timestamp_scale)
 
     task_end = (
@@ -400,14 +410,16 @@ def generate_idle_rows(trial):
 
     if not new_rows:
 
-        return pd.DataFrame(
+        empty = pd.DataFrame(
             columns=EXPECTED_COLUMNS
         )
+        return ensure_nullable_drag(empty)
 
-    return pd.DataFrame(
+    generated = pd.DataFrame(
         new_rows,
         columns=EXPECTED_COLUMNS
     )
+    return ensure_nullable_drag(generated)
 
 
 # ============================================================
@@ -542,6 +554,12 @@ def main():
         default=DEFAULT_OUTPUT_FILE,
         help="Output CSV (default: generation data/final folder).",
     )
+    parser.add_argument(
+        "--timestamp-unit",
+        required=True,
+        choices=("seconds", "milliseconds"),
+        help="Declared unit for the input CSV timestamp column.",
+    )
     args = parser.parse_args()
     input_file = args.input.expanduser().resolve()
     output_file = args.output.expanduser().resolve()
@@ -565,7 +583,7 @@ def main():
 
     print("\nLoading input CSV...")
 
-    df = pd.read_csv(input_file)
+    df = read_csv_preserving_drag(input_file)
 
     print(
         f"Original rows   : {len(df):,}"
@@ -655,7 +673,8 @@ def main():
         ].copy()
 
         new_rows = generate_idle_rows(
-            trial
+            trial,
+            timestamp_unit=args.timestamp_unit,
         )
 
         n_added = len(new_rows)
@@ -886,6 +905,7 @@ def main():
             new_by_trial[key],
             columns=EXPECTED_COLUMNS
         )
+        generated_trial = ensure_nullable_drag(generated_trial)
 
         combined_trial = pd.concat(
             [
@@ -913,6 +933,7 @@ def main():
         output_parts,
         ignore_index=True
     )
+    result = ensure_nullable_drag(result)
 
     # ========================================================
     # SAFETY CHECK 5

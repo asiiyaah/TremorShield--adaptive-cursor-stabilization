@@ -5,16 +5,16 @@ This phase builds mouse-interaction windows and features, trains task classifier
 
 ## Current structure
 - common: window creation and feature extraction.
-- data/processed and data/windows: currently contain documentation/placeholders only; feature CSVs are absent.
+- data/processed: contains historical five-class feature CSVs; data/windows contains local four-class feature CSVs and window event files. These generated datasets are ignored by Git.
 - scripts: primary four-model training script.
 - diagnostics and experiments: exploratory analysis.
 - models and comparison: saved metrics, predictions, plots, and summaries.
 
 ## Data review
-No train/test ML feature CSVs are present in the current checkout. Previously observed `data/processed` and `data/windows` tables are absent. Historical evaluation CSVs under `models/*/results` include a five-label distribution with `target_selection`; do not use those scores as current four-label results. The cleaned data recorded in `docs/LOCAL_DATASET_MANIFEST.md` is also absent from the current checkout.
+The cleaned dataset and current four-label train/test feature CSVs are present locally but ignored by Git. The feature tables contain all four provisional labels and their participant IDs are disjoint (53 train participants, 13 test participants); their source/run lineage and canonical status are unverified. Historical evaluation CSVs under `models/*/results` and `data/processed` include a fifth `target_selection` label; do not use those scores as current four-label results. See `docs/LOCAL_DATASET_MANIFEST.md`.
 
 ## Supplied model artifacts
-KNN, Logistic Regression, and SVM `.joblib` files plus `feature_columns.json` and `training_metadata.json` are present. The owner-provided Random Forest `.joblib` is present locally but ignored by Git. It loads and matches the current 46-feature/four-class interface; its training provenance is unverified and the repo prediction CLI requires a missing adjacent run manifest. See `models/README.md` and `docs/SECOND_REPOSITORY_AUDIT.md`.
+KNN, Logistic Regression, Random Forest, and SVM `.joblib` files plus `feature_columns.json` and `training_metadata.json` are present locally. The 219,421,010-byte Random Forest file is ignored by Git; its hash matches the owner-supplied file. It was interface-checked in the preceding audit, but no trusted training provenance or genuine adjacent run manifest is available. The three other supplied binaries have not been loaded in this audit. See `models/README.md` and `docs/SECOND_REPOSITORY_AUDIT.md`.
 
 Regenerate feature CSVs from an approved input and a fresh synthetic-generation run. The trainer requires explicit train/test feature paths and writes results to a fresh run directory.
 
@@ -31,3 +31,14 @@ Run the generator and windowing with fresh output folders; both now refuse to ov
 
 ## Current status
 Windowing, training, model serialization, and hard-label prediction code exist. Focused fixture results are recorded in `docs/ML_PHASE_REMEDIATION_REPORT.md`; no full real-data four-class evaluation is available. Data provenance, final class semantics, and several model artifacts remain unresolved. See `docs/SECOND_REPOSITORY_AUDIT.md`.
+
+## Reproducible ML environment
+
+For the tested Windows/Python 3.12.10 ML environment, create and install the exact lock:
+
+```powershell
+python -B -m venv 05_ML_MODELS/.venv
+05_ML_MODELS/.venv/Scripts/python.exe -B -m pip install -r 05_ML_MODELS/requirements-lock.txt
+```
+
+The ML lock uses scikit-learn 1.6.1 and NumPy 2.4.6 to match the supplied model metadata. Collector and cleaner requirements are separate; a single environment for every phase has not been validated.

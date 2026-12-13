@@ -8,6 +8,21 @@ import joblib
 import pandas as pd
 
 
+FINAL_LABEL_BY_CASEFOLD = {
+    "navigation": "Navigation",
+    "clicking": "Clicking",
+    "dragging": "Dragging",
+    "idle": "Idle",
+}
+
+
+def canonical_class_label(value):
+    key = str(value).strip().casefold()
+    if key not in FINAL_LABEL_BY_CASEFOLD:
+        raise ValueError(f"Model returned an unapproved class label: {value!r}")
+    return FINAL_LABEL_BY_CASEFOLD[key]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, type=Path, help="Fitted .joblib pipeline")
@@ -30,9 +45,12 @@ def main():
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     feature_order = manifest.get("feature_order")
-    expected_labels = set(manifest.get("provisional_labels", []))
+    manifest_labels = manifest.get("class_labels", manifest.get("provisional_labels", []))
+    expected_labels = {canonical_class_label(value) for value in manifest_labels}
     if not feature_order or not expected_labels:
         raise ValueError("Run manifest is missing feature order or label vocabulary.")
+    if expected_labels != set(FINAL_LABEL_BY_CASEFOLD.values()):
+        raise ValueError("Run manifest must contain exactly the four approved class labels.")
 
     frame = pd.read_csv(features_path)
     missing = [column for column in feature_order if column not in frame.columns]
@@ -43,7 +61,11 @@ def main():
 
     model = joblib.load(model_path)
     features = frame[feature_order].replace([float("inf"), -float("inf")], float("nan"))
-    predictions = model.predict(features)
+    raw_predictions = model.predict(features)
+    model_labels = {canonical_class_label(value) for value in getattr(model, "classes_", [])}
+    if model_labels != expected_labels:
+        raise ValueError("Model classes do not match the approved run-manifest labels.")
+    predictions = [canonical_class_label(value) for value in raw_predictions]
     unexpected = set(predictions) - expected_labels
     if unexpected:
         raise ValueError(f"Model returned labels outside the manifest: {sorted(unexpected)}")

@@ -117,7 +117,18 @@ print(train_df.columns.tolist())
 # ============================================================
 
 TARGET = "label"
-EXPECTED_LABELS = {"navigation", "clicking", "dragging", "idle"}
+FINAL_LABELS = ["Navigation", "Clicking", "Dragging", "Idle"]
+EXPECTED_LABELS = set(FINAL_LABELS)
+LABEL_BY_CASEFOLD = {label.casefold(): label for label in FINAL_LABELS}
+
+
+def normalize_final_labels(values):
+    normalized = values.astype("string").str.strip().str.casefold()
+    mapped = normalized.map(LABEL_BY_CASEFOLD)
+    unknown = sorted(set(normalized.dropna()) - set(LABEL_BY_CASEFOLD))
+    if unknown:
+        raise ValueError(f"Unknown final class label(s): {unknown}")
+    return mapped.astype(str)
 
 if TARGET not in train_df.columns or TARGET not in test_df.columns:
     raise ValueError("Target column 'label' not found in datasets")
@@ -126,9 +137,10 @@ if TARGET not in train_df.columns or TARGET not in test_df.columns:
 train_df = train_df.dropna(subset=[TARGET]).copy()
 test_df = test_df.dropna(subset=[TARGET]).copy()
 
-# Normalize labels
-train_df[TARGET] = train_df[TARGET].astype(str).str.strip()
-test_df[TARGET] = test_df[TARGET].astype(str).str.strip()
+# Normalize historical lowercase labels to the approved display names in memory.
+# Source CSVs remain unchanged; all new training/evaluation outputs use these names.
+train_df[TARGET] = normalize_final_labels(train_df[TARGET])
+test_df[TARGET] = normalize_final_labels(test_df[TARGET])
 
 if train_df.empty or test_df.empty:
     raise ValueError("Training and test feature files must both contain rows.")
@@ -144,7 +156,7 @@ if train_participants & test_participants:
 for split_name, split_df in (("train", train_df), ("test", test_df)):
     found = set(split_df[TARGET])
     if found != EXPECTED_LABELS:
-        raise ValueError(f"{split_name} labels must equal provisional four-class set {sorted(EXPECTED_LABELS)}; found {sorted(found)}.")
+        raise ValueError(f"{split_name} labels must equal approved four-class set {FINAL_LABELS}; found {sorted(found)}.")
 
 # ============================================================
 # 3. TASK DISTRIBUTION ANALYSIS
@@ -361,11 +373,11 @@ for model_name, model in models_config.items():
     print("\n" + "-"*80)
     print("CLASSIFICATION REPORT")
     print("-"*80)
-    print(classification_report(y_test, y_pred, zero_division=0))
+    print(classification_report(y_test, y_pred, labels=FINAL_LABELS, zero_division=0))
     class_report = classification_report(
         y_test,
         y_pred,
-        labels=sorted(EXPECTED_LABELS),
+        labels=FINAL_LABELS,
         output_dict=True,
         zero_division=0,
     )
@@ -374,7 +386,7 @@ for model_name, model in models_config.items():
     )
 
     # Confusion matrix
-    labels = sorted(set(y_test.unique()) | set(y_pred))
+    labels = FINAL_LABELS
     cm = confusion_matrix(y_test, y_pred, labels=labels)
     cm_normalized = confusion_matrix(y_test, y_pred, labels=labels, normalize='true')
     pd.DataFrame(cm, index=labels, columns=labels).to_csv(
@@ -527,14 +539,14 @@ manifest = {
     "test_participant_set_sha256": hashlib.sha256(
         "\n".join(sorted(test_participants)).encode("utf-8")
     ).hexdigest(),
-    "provisional_labels": sorted(EXPECTED_LABELS),
+    "class_labels": FINAL_LABELS,
     "task_mapping": {
-        "navigation": ["normal", "fast", "slow"],
-        "clicking": ["click", "double_click", "precision", "target_selection"],
-        "dragging": ["drag"],
-        "idle": ["idle"],
+        "Navigation": ["fast", "normal", "slow"],
+        "Clicking": ["click", "double_click", "precision", "target_selection"],
+        "Dragging": ["drag"],
+        "Idle": ["idle"],
     },
-    "mapping_approval": "provisional; project-owner approval pending",
+    "mapping_approval": "APPROVED",
     "windowing": {"window_ms": 500, "stride_ms": 100, "min_events": 5, "min_duration_ms": 200},
     "feature_columns": feature_columns,
     "feature_order": feature_columns,

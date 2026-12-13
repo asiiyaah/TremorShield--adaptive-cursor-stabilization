@@ -8,7 +8,7 @@ This describes the data handoffs visible in the current code. Values and behavio
 
 - Mouse `x`/`y` and target positions/sizes are in CSS viewport pixels, with origin at the top-left; `screen_width`/`screen_height` are positive viewport dimensions in pixels.
 - The browser collector uses `performance.now()/1000` for its timestamp, so new browser timestamps are monotonic seconds. `elapsed_sec` and `dt` are seconds; velocity is pixels/second and acceleration is pixels/second squared.
-- The local cleaned input described in the prior manifest was recorded as having timestamps in seconds, but that file is absent from the current checkout. Historical inputs may use milliseconds. Idle reconstruction checks the timestamp/`elapsed_sec` relationship and preserves the source timestamp unit. Windowing still detects likely seconds or milliseconds from timestamp intervals; an explicit unit field is not yet enforced.
+- The current ignored local cleaned input has the previously recorded SHA-256 and was inspected as seconds-based; its raw provenance and canonical status are unverified. Both the pipeline/idle-reconstruction commands and windowing require explicit `seconds` or `milliseconds` declarations; idle reconstruction cross-checks the declaration against `timestamp`/`elapsed_sec`, and windowing does not infer units from sampling intervals. The unit is a CLI declaration, not embedded in the CSV schema yet.
 - Timestamps must be finite and nondecreasing within a trial. The collector rejects backward event time. Cleaner behavior for irregular intervals remains governed by its current filtering/derived-feature rules.
 
 ## Stage contracts
