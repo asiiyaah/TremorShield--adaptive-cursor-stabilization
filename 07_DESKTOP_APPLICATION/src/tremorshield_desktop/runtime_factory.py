@@ -6,13 +6,19 @@ import sys
 from pathlib import Path
 
 
-def create_default_runtime():
-    """Create native runtime on demand; importing this module installs nothing."""
+def ensure_phase06_importable() -> Path:
+    """Add the existing filter source tree to this process when needed."""
     repository_root = Path(__file__).resolve().parents[3]
     phase_source = repository_root / "06_ADAPTIVE_KALMAN_FILTER" / "src"
     source_text = str(phase_source)
     if source_text not in sys.path:
         sys.path.insert(0, source_text)
+    return phase_source
+
+
+def create_default_runtime():
+    """Create native runtime on demand; importing this module installs nothing."""
+    ensure_phase06_importable()
 
     from tremorshield_filter.context import ScriptedContextProvider
     from tremorshield_filter.pipeline import ContextAwareAdaptiveFilter

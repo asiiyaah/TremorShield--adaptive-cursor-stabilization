@@ -211,7 +211,13 @@ Stage 7 proceeds with the Qt tray shell and then the remaining screens and servi
 - The default factory imports the Phase 06 modules only when ON is requested. It constructs the existing context-aware pipeline with an empty scripted context provider, which means fallback behavior; it does not invent a label or call the ML pipeline. No Windows hook/output was activated during tests.
 - Evidence: `QT_QPA_PLATFORM=offscreen .venv/Scripts/python.exe -B -m unittest discover -s 07_DESKTOP_APPLICATION/tests -v` passed **21/21** on the shared root environment. Tests exercise entrypoint startup, tray action wiring, ON/OFF confirmation, error state, bypass and Exit during blocked initialization, context-menu bypass/dashboard actions, minimize-to-tray and explicit Exit using fake I/O. Offscreen Qt does not verify the native Windows notification area. The dashboard currently contains only the overview; other screens remain pending.
 
-Next sub-step: add navigation and working calibration/profile screens backed by the Stage 6 APIs, with capture isolated from cursor output and mocked input-source integration tests.
+#### Sub-step 7.3 — calibration capture service: implemented; UI pending
+
+- Added `07_DESKTOP_APPLICATION/src/tremorshield_desktop/services/calibration_capture.py` as a lazy, injected-source adapter to the Phase 06 `CalibrationSession`. It constructs no input source until explicit `begin()`, disables the source hotkey in the default Win32 factory, sends events through (`False`) on every callback, rejects injected events from measurements, and processes accepted events on a bounded background queue.
+- Added explicit task progression using Stage 6 task requirements, progress reporting, cancellation/finalization, sample and queue limits, startup cleanup after partial hook failure, and observable stop failures. Queue overflow stops capture and fails the session while keeping native events pass-through. This service does not construct or enable a filtering/output runtime and does not persist profiles.
+- Evidence: `QT_QPA_PLATFORM=offscreen .venv/Scripts/python.exe -B -m unittest discover -s 07_DESKTOP_APPLICATION/tests -p test_calibration_capture.py -v` passed **7/7** with fake sources. Coverage includes lazy source construction, pass-through and injected-event behavior, four task transitions/finalization, incomplete-task resume, queue overflow, startup/cancel cleanup and observable cleanup errors. No native hook was started; native callback, Windows hook cleanup and user calibration quality remain unverified.
+
+Next sub-step: add navigable calibration and profile UI, including profile save/load actions connected to Stage 6 persistence while ensuring profile operations never activate filtering.
 
 ### Stage 8 — Live ML adapter (independent handoff gate)
 
