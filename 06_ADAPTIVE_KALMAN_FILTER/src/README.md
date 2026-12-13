@@ -1,7 +1,7 @@
 # 06_ADAPTIVE_KALMAN_FILTER/src
 
 ## Purpose
-Stage 1–4 contract, filter and offline evaluation package.
+Stage 1–5 contract, filtering, offline evaluation and optional Windows I/O prototype.
 
 ## Contents
 - `tremorshield_filter/types.py`: validated immutable sample/context/metrics/parameter/result records.
@@ -16,5 +16,6 @@ Stage 1–4 contract, filter and offline evaluation package.
 - `tremorshield_filter/recorded.py`, `recorded_experiments.py`: provenance/consent-gated CSV replay and five-method recorded comparison.
 - `tremorshield_filter/spectral.py`: optional offline sampling and explicitly band-configured spectral descriptors.
 - `tremorshield_filter/stage3_comparison.py`, `stage3_experiments.py`: five-method comparisons and 18 seeded scenarios.
+- `tremorshield_filter/windows_io/`: portable bounded queue, runtime worker/controller and coordinate math; `win32.py` lazily provides optional `ctypes` hooks and `SendInput` output.
 
-Real recording validation is blocked until an approved consented dataset is supplied. ICS remains unavailable. Live ML integration, Windows input/output and desktop UI are outside this package and are not implemented.
+Real recording validation is blocked until an approved consented dataset is supplied. ICS remains unavailable. Stage 5 native hook/output behavior is NOT VERIFIED; portable mock tests do not exercise Windows APIs. Live ML integration and desktop UI remain outside this package and are not implemented.

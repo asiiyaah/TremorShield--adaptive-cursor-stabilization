@@ -4,7 +4,7 @@
 Develop an adaptive cursor filter that reduces tremor-related movement while keeping intended movement responsive.
 
 ## Current status
-**Stages 1–4 implemented as an offline experimental foundation.** Typed contracts, deterministic replay, motion analysis, EMA/Kalman/RSA-KF baselines, simulated context policy, five-path evaluation, provenance-gated recorded replay infrastructure and optional offline spectral diagnostics are present. Real-recording validation is **BLOCKED** because no approved consented dataset is available. Interaction Confidence Score (ICS) remains unavailable pending a defensible target and calibration data. Live ML inference and desktop runtime are not implemented.
+**Stages 1–4 implemented; Stage 5 partially implemented.** The optional Win32 I/O prototype, portable worker/queue controller and mock tests are present, but native hooks, DPI behavior and SendInput have not been verified. It is disabled by default. Real-recording validation is **BLOCKED** because no approved consented dataset is available. ICS remains unavailable pending a defensible target and calibration data. Desktop UI, installer and live ML inference are not implemented.
 
 - [Architecture and proposed module interfaces](ARCHITECTURE.md)
 - [Adaptive Kalman and desktop development plan](DEVELOPMENT_PLAN.md)
@@ -24,6 +24,8 @@ Example RMS errors (raw/EMA/standard Kalman/RSA-KF/context-aware, px) were `0.67
 Recorded CSV replay requires a separate provenance JSON with explicit consent, pseudonymous participant/session IDs, source, permitted use, coordinate frame and monotonic timestamp semantics. The loader preserves only supplied intended coordinates and never treats observed movement as ground truth. See [the architecture](ARCHITECTURE.md) and [the development plan](DEVELOPMENT_PLAN.md) for the schema, spectral assumptions and current evidence.
 
 See [recorded data use and provenance](experiments/RECORDED_DATA.md) for the CSV schema, consent handling, sidecar template and replay command.
+
+The native I/O design, activation/bypass controls, queue policy, coordinate conversion and verification status are documented in [the Windows I/O prototype README](src/tremorshield_filter/windows_io/README.md). Do not enable it outside a controlled test; native behavior has not been verified in this environment.
 
 ## Review note
 The root overview describes implementation as in progress. Do not treat adaptive filtering or real-time stabilization as available functionality.
