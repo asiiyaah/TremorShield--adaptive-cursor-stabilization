@@ -191,9 +191,18 @@ Added isolated `src/tremorshield_filter/windows_io/` modules. `Win32MouseInputSo
 - Added Stage 6 comparison methods for six paths on identical inputs, a synthetic fast path, a synthetic fine/subpixel path, parameter stability, deterministic same-fixture repeatability and insufficient-calibration default fallback. `experiments/CALIBRATION.md` documents measures and interpretation limits.
 - Evidence: `tests/test_calibration.py` covers session transitions, invalid/order/injected samples, task/sampling/spectral quality gates, fallback/bounds, profile persistence/corruption/expiry/recalibration, explicit pipeline apply/reset, recorded-replay API compatibility and deterministic six-method replay. `run_stage6_personalization.py` produced 19 explicitly synthetic scenarios in `experiments/results/stage6_personalization_validation.json`; computational repeatability was exact for same-seed metrics/parameters. In the generated fast path, personalized RMS was 0.056 px versus default context-aware 2.753 px; in the fine path it was 0.164 px versus 0.188 px. These fixture-specific results are not user efficacy evidence. Existing Stage 2, Stage 3 and Stage 4 runners wrote 13, 18 and 19 reports respectively to temporary output paths. The complete Phase 06 suite passed **113/113** with CPython 3.12.14. No approved recorded dataset, real-user calibration or real-hardware validation was available/performed.
 
-### Stage 7 — Desktop host and settings
+### Stage 7 — Desktop host and settings: in progress
 
-Choose UI toolkit and package layout; add start/stop, enabled/bypass, filter mode, validated parameters and diagnostics without blocking processing. The UI consumes coalesced results and sends settings changes through a thread-safe control channel. Acceptance: lifecycle cleanup, accessible controls, bounded memory and recoverable adapter failure.
+The selected host is Python/PySide6 with Qt system tray APIs. Desktop code is organized under `07_DESKTOP_APPLICATION/src/tremorshield_desktop/`; it imports/reuses this phase's backend without duplicating it. The initial service foundation is implemented; tray/UI, worker orchestration, calibration views and packaging remain pending.
+
+#### Sub-step 7.1 — runtime/settings foundation: implemented
+
+- Added `07_DESKTOP_APPLICATION/src/tremorshield_desktop/runtime_controller.py`, an injected-factory lifecycle boundary over the existing `MouseIoRuntime` API. It starts in OFF without constructing native adapters, reports STARTING during explicit activation, and reports ON only after the backend confirms `enabled`. It exposes explicit OFF, BYPASS, ERROR and close paths; activation errors best-effort bypass and stop partial runtime resources. Reactivation after bypass requires an explicit activation call.
+- Added `07_DESKTOP_APPLICATION/src/tremorshield_desktop/settings.py` with schema-versioned local JSON preferences, atomic replacement, per-user configuration path selection (Windows APPDATA, XDG, or user config fallback), validated bounded filter strength and enumerated settings. Runtime enabled state is deliberately not persisted. Startup launch defaults off.
+- Added portable fake-runtime and temporary-directory tests for lazy construction, activation confirmation/failure cleanup, bypass/reactivation, shutdown status, settings defaults, validation, persistence and Windows config-path selection.
+- Evidence: desktop service tests passed **11/11** and the complete Phase 06 portable suite passed **113/113** using the repository Python 3.12.14 environment. These tests use fake runtime objects; no Windows hook or cursor output was activated. PySide6 and PyInstaller are not installed in that environment, so GUI and executable behavior remain unverified.
+
+Next sub-step: implement the PySide6 application/tray lifecycle and worker dispatch with mocked runtime integration. Keep application startup OFF; no tray action may activate the backend without an explicit user command.
 
 ### Stage 8 — Live ML adapter (independent handoff gate)
 
