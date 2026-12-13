@@ -1,9 +1,11 @@
-"""Lazy adapter assembling the existing Phase 06 core with Win32 I/O."""
+"""Lazy adapter assembling Phase 06 filters with optional Win32 I/O."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 import sys
 from pathlib import Path
+
 
 def ensure_phase06_importable() -> Path:
     """Add the existing filter source tree to this process when needed."""
@@ -17,7 +19,16 @@ def ensure_phase06_importable() -> Path:
 
 ensure_phase06_importable()
 
-from tremorshield_filter.types import FilterParameters  # noqa: E402
+from tremorshield_filter.context import ScriptedContextProvider  # noqa: E402
+from tremorshield_filter.filters.adaptive_kalman import AdaptiveKalmanFilter, RSAKFConfig  # noqa: E402
+from tremorshield_filter.filters.ema import EmaFilter  # noqa: E402
+from tremorshield_filter.filters.kalman import StandardKalmanFilter  # noqa: E402
+from tremorshield_filter.pipeline import ContextAwareAdaptiveFilter  # noqa: E402
+from tremorshield_filter.policy import ParameterPolicy  # noqa: E402
+from tremorshield_filter.profiles import ProfileLoadResult  # noqa: E402
+from tremorshield_filter.types import DiscontinuityReason, FilterParameters, MouseSample  # noqa: E402
+
+from .settings import AppSettings  # noqa: E402
 
 
 DEFAULT_FILTER_PARAMETERS = FilterParameters(
@@ -29,16 +40,79 @@ DEFAULT_FILTER_PARAMETERS = FilterParameters(
 )
 
 
-def create_default_runtime():
-    """Create native runtime on demand; importing this module installs nothing."""
-    ensure_phase06_importable()
+def parameters_for_settings(settings: AppSettings) -> FilterParameters:
+    """Map bounded strength to existing Q/R/EMA inputs; 50 preserves defaults."""
+    if not isinstance(settings, AppSettings):
+        raise TypeError("settings must be AppSettings.")
+    scale = 0.5 + settings.filter_strength / 100.0
+    return replace(
+        DEFAULT_FILTER_PARAMETERS,
+        process_noise=DEFAULT_FILTER_PARAMETERS.process_noise / scale,
+        measurement_noise_px2=DEFAULT_FILTER_PARAMETERS.measurement_noise_px2 * scale,
+        ema_alpha=min(1.0, DEFAULT_FILTER_PARAMETERS.ema_alpha / scale),
+    )
 
-    from tremorshield_filter.context import ScriptedContextProvider
-    from tremorshield_filter.pipeline import ContextAwareAdaptiveFilter
-    from tremorshield_filter.policy import ParameterPolicy
+
+class DesktopFilterPipeline:
+    """Desktop mode boundary over existing Phase 06 filter implementations."""
+
+    def __init__(self, mode: str):
+        if mode not in {"context_aware", "adaptive_kalman", "kalman", "ema"}:
+            raise ValueError(f"Unsupported desktop filter mode: {mode!r}.")
+        self.mode = mode
+        self._personalized = None
+        self._filter = self._create_filter()
+
+    def _create_filter(self):
+        if self.mode == "context_aware":
+            # Scripted empty contexts produce fallback status; they are not ML predictions.
+            return ContextAwareAdaptiveFilter(ScriptedContextProvider(()), ParameterPolicy())
+        if self.mode == "adaptive_kalman":
+            if self._personalized is None:
+                return AdaptiveKalmanFilter()
+            return AdaptiveKalmanFilter(config=RSAKFConfig(
+                initial_position_variance_px2=self._personalized.initial_position_variance_px2,
+                initial_velocity_variance_px2_s2=self._personalized.initial_velocity_variance_px2_s2,
+            ))
+        if self.mode == "kalman":
+            if self._personalized is None:
+                return StandardKalmanFilter()
+            return StandardKalmanFilter(
+                initial_position_variance_px2=self._personalized.initial_position_variance_px2,
+                initial_velocity_variance_px2_s2=self._personalized.initial_velocity_variance_px2_s2,
+            )
+        return EmaFilter()
+
+    def update(self, sample: MouseSample, parameters: FilterParameters):
+        effective = parameters
+        if self._personalized is not None and self.mode != "context_aware":
+            effective = self._personalized.filter_parameters(parameters)
+        return self._filter.update(sample, effective)
+
+    def reset(self, reason: DiscontinuityReason = DiscontinuityReason.MANUAL_RESET) -> None:
+        self._filter.reset(reason)
+
+    def apply_profile(self, loaded: ProfileLoadResult) -> None:
+        if not isinstance(loaded, ProfileLoadResult) or loaded.status != "loaded" or loaded.profile is None:
+            raise ValueError("Only a successfully loaded Phase 06 profile can be applied.")
+        if self.mode == "context_aware":
+            self._filter.apply_profile(loaded)
+        else:
+            self._personalized = loaded.profile.personalized_parameters
+            self._filter = self._create_filter()
+
+    def reset_personalization(self) -> None:
+        if self.mode == "context_aware":
+            self._filter.reset_personalization()
+        else:
+            self._personalized = None
+            self._filter = self._create_filter()
+
+
+def create_default_runtime(settings: AppSettings | None = None):
+    """Create native runtime on demand; importing this module installs nothing."""
     from tremorshield_filter.windows_io.win32 import create_win32_runtime
 
-    # Empty scripted provider deliberately yields fallback context. This is no
-    # classifier output and keeps live ML inference outside filter/runtime code.
-    pipeline = ContextAwareAdaptiveFilter(ScriptedContextProvider(()), ParameterPolicy())
-    return create_win32_runtime(pipeline, DEFAULT_FILTER_PARAMETERS)
+    settings = settings or AppSettings()
+    pipeline = DesktopFilterPipeline(settings.filter_mode)
+    return create_win32_runtime(pipeline, parameters_for_settings(settings))

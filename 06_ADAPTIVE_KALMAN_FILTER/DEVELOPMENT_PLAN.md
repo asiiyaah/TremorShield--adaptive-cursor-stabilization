@@ -193,7 +193,7 @@ Added isolated `src/tremorshield_filter/windows_io/` modules. `Win32MouseInputSo
 
 ### Stage 7 — Desktop host and settings: in progress
 
-The selected host is Python/PySide6 with Qt system tray APIs. Desktop code is organized under `07_DESKTOP_APPLICATION/src/tremorshield_desktop/`; it imports/reuses this phase's backend without duplicating it. The tray host, background runtime workers, calibration/profile services and calibration/profile views are implemented. Settings UI, diagnostics and packaging remain pending.
+The selected host is Python/PySide6 with Qt system tray APIs. Desktop code is organized under `07_DESKTOP_APPLICATION/src/tremorshield_desktop/`; it imports/reuses this phase's backend without duplicating it. The tray host, background runtime workers, calibration/profile services and calibration/profile views are implemented. Settings is implemented; diagnostics, About and packaging remain pending.
 
 #### Sub-step 7.1 — runtime/settings foundation: implemented
 
@@ -231,6 +231,15 @@ Stage 7 proceeds with the Qt tray shell and then the remaining screens and servi
 - Evidence: full desktop suite passed **40/40** using `QT_QPA_PLATFORM=offscreen` and fake input/runtime adapters; full Phase 06 suite passed **113/113** using the shared root `.venv`. Tests cover navigation, task progression, measured progress/results, save/update, load/apply/reset, invalid/missing/expired/corrupt profiles, cancellation confirmation and cleanup, Exit confirmation, and pending-profile application only after explicit activation. No native Windows hook, real cursor, or physical input was used; offscreen tests do not establish native Windows UI behavior.
 
 Next sub-step: build the settings and diagnostics screens and wire persisted preferences to bounded runtime configuration; then continue packaging and native verification gates.
+
+#### Sub-step 7.5a — settings UI, persistence and runtime configuration: implemented
+
+- Added a dashboard Settings tab and a tray shortcut. The page edits Windows sign-in launch, minimize-to-tray, notifications, filter mode, bounded filter strength, profile directory and log level. Saving runs off the GUI thread through the existing atomic `SettingsStore`; the application applies successful settings to the window, notifications, logger and profile path, and loads the same values on the next launch.
+- Added per-user Windows Run-key registration using standard-library `winreg`, with no elevation and no automatic startup registration. Registry changes occur only after an explicit opt-in; if writing the settings file fails, the prior registry state is restored best-effort. On non-Windows builds the option is disabled. The source-run command targets the repository's `scripts/run_desktop.ps1` and shared `.venv`.
+- Added a desktop adapter for the existing context-aware adaptive Kalman, RSA-KF, standard Kalman and EMA pipelines. The strength midpoint (50) preserves current defaults; the bounded range changes only the established Q/R/EMA parameter inputs. Profile application/reset remains supported and explicit across these modes. Changed runtime parameters take effect on the next explicit activation, not in the middle of a running session. No ML interface was added.
+- Evidence: focused settings tests passed **5/5** and the desktop application lifecycle tests passed **11/11**. Coverage includes settings UI candidates, atomic persistence and reload through a newly constructed application, profile-directory application, mocked Windows Run-key enable/disable, command quoting, bounded parameter mapping and first-sample operation of each desktop mode. Registry behavior was mocked; no Windows startup entry or native cursor I/O was changed/tested.
+
+Next sub-step: add live Diagnostics from actual `MouseIoRuntime.diagnostics()` snapshots, with clear unavailable states when no runtime exists, then add the About page and tray navigation.
 
 ### Stage 8 — Live ML adapter (independent handoff gate)
 

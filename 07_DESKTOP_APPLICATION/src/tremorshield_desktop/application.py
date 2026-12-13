@@ -16,11 +16,13 @@ from .runtime_factory import DEFAULT_FILTER_PARAMETERS, create_default_runtime
 from .settings import AppSettings, SettingsStore, default_config_directory
 from .calibration_widget import CalibrationWidget
 from .profiles_widget import ProfilesWidget
+from .settings_widget import SettingsWidget
 from .services.calibration_capture import CalibrationCaptureService
 from .services.calibration_profiles import CalibrationProfileService, default_profile_store
+from .startup import set_startup_registration
 from .tray import SystemTrayController
 from .widgets import DashboardWindow
-from .workers import RuntimeActionWorker, RuntimeWorkerResult
+from .workers import DesktopTaskResult, DesktopTaskWorker, RuntimeActionWorker, RuntimeWorkerResult
 
 
 class DesktopApplication(QObject):
@@ -32,8 +34,9 @@ class DesktopApplication(QObject):
         self,
         application: QApplication,
         *,
-        runtime_factory=create_default_runtime,
+        runtime_factory=None,
         settings_store: SettingsStore | None = None,
+        startup_registration=set_startup_registration,
     ):
         super().__init__(application)
         self.application = application
@@ -44,6 +47,9 @@ class DesktopApplication(QObject):
         config_dir = settings_store.path.parent if settings_store is not None else default_config_directory()
         self.settings_store = settings_store or SettingsStore(config_dir / "settings.json")
         self.settings: AppSettings = self.settings_store.load()
+        self.startup_registration = startup_registration
+        if runtime_factory is None:
+            runtime_factory = lambda: create_default_runtime(self.settings)
         self.logger = logging.getLogger("tremorshield.desktop")
         self.logger.setLevel(logging.INFO)
         self.logger.propagate = False
@@ -67,28 +73,33 @@ class DesktopApplication(QObject):
         self._snapshot = self.runtime_controller.snapshot
         self._workers: set[RuntimeActionWorker] = set()
         self._action_worker: RuntimeActionWorker | None = None
+        self._settings_worker: DesktopTaskWorker | None = None
         self._exit_requested = False
 
         self.dashboard = DashboardWindow()
         self.dashboard.minimize_to_tray = self.settings.minimize_to_tray
+        self.dashboard.set_filter_summary(self.settings.filter_mode, self.settings.filter_strength)
         self.dashboard.activateRequested.connect(self.activate)
         self.dashboard.deactivateRequested.connect(self.deactivate)
         self.dashboard.bypassRequested.connect(self.emergency_bypass)
 
         self.calibration_profiles = CalibrationProfileService(
             CalibrationCaptureService(),
-            default_profile_store(config_dir),
+            default_profile_store(self.settings.profile_directory or config_dir / "profiles"),
             self.runtime_controller,
             DEFAULT_FILTER_PARAMETERS,
         )
         self.calibration_widget = CalibrationWidget(self.calibration_profiles)
         self.profiles_widget = ProfilesWidget(self.calibration_profiles)
+        self.settings_widget = SettingsWidget(self.settings)
         self.dashboard.set_calibration_widget(self.calibration_widget)
         self.dashboard.set_profiles_widget(self.profiles_widget)
+        self.dashboard.set_settings_widget(self.settings_widget)
         self.calibration_widget.profileSaved.connect(self._on_profile_saved)
         self.calibration_widget.openProfilesRequested.connect(self.open_profiles)
         self.profiles_widget.profileChanged.connect(self.dashboard.set_profile_summary)
         self.profiles_widget.recalibrationRequested.connect(self.recalibrate_profile)
+        self.settings_widget.saveRequested.connect(self.save_settings)
 
         self.tray = SystemTrayController(self)
         self.tray.activateRequested.connect(self.activate)
@@ -97,6 +108,7 @@ class DesktopApplication(QObject):
         self.tray.dashboardRequested.connect(self.open_dashboard)
         self.tray.calibrationRequested.connect(self.open_calibration)
         self.tray.profilesRequested.connect(self.open_profiles)
+        self.tray.settingsRequested.connect(self.open_settings)
         self.tray.exitRequested.connect(self.request_exit)
         self.snapshotChanged.connect(self._apply_snapshot)
         self._apply_snapshot(self._snapshot)
@@ -149,6 +161,18 @@ class DesktopApplication(QObject):
         self.open_dashboard()
         self.dashboard.open_profiles()
 
+    def open_settings(self) -> None:
+        self.open_dashboard()
+        self.dashboard.open_settings()
+
+    def open_diagnostics(self) -> None:
+        self.open_dashboard()
+        self.dashboard.open_diagnostics()
+
+    def open_about(self) -> None:
+        self.open_dashboard()
+        self.dashboard.open_about()
+
     def recalibrate_profile(self, profile_id: str) -> None:
         self.calibration_widget.set_profile_id(profile_id)
         self.open_calibration()
@@ -156,6 +180,53 @@ class DesktopApplication(QObject):
     def _on_profile_saved(self, profile_id: str) -> None:
         self.dashboard.set_profile_summary(profile_id, "saved")
         self.profiles_widget.refresh()
+
+    def save_settings(self, settings: AppSettings) -> None:
+        if self._settings_worker is not None and self._settings_worker.isRunning():
+            return
+        worker = DesktopTaskWorker("save_settings", lambda: self._persist_settings(settings), self)
+        self._settings_worker = worker
+        worker.completed.connect(self._on_settings_saved)
+        worker.finished.connect(lambda worker=worker: self._release_settings_worker(worker))
+        worker.start()
+
+    def _persist_settings(self, settings: AppSettings) -> AppSettings:
+        previous = self.settings
+        startup_changed = settings.start_with_windows != previous.start_with_windows
+        if startup_changed:
+            self.startup_registration(settings.start_with_windows)
+        try:
+            self.settings_store.save(settings)
+        except Exception as save_error:
+            if startup_changed:
+                try:
+                    self.startup_registration(previous.start_with_windows)
+                except Exception as rollback_error:
+                    raise RuntimeError(
+                        f"Settings write failed ({save_error}); Windows startup rollback failed ({rollback_error})."
+                    ) from save_error
+            raise
+        return settings
+
+    def _on_settings_saved(self, result: DesktopTaskResult) -> None:
+        if result.error:
+            self.settings_widget.save_completed(self.settings, result.error)
+            self.logger.error("Settings save failed: %s", result.error)
+            return
+        self.settings = result.value
+        self.settings_widget.save_completed(self.settings)
+        self.dashboard.minimize_to_tray = self.settings.minimize_to_tray
+        self.dashboard.set_filter_summary(self.settings.filter_mode, self.settings.filter_strength)
+        self.logger.setLevel(getattr(logging, self.settings.log_level))
+        config_directory = self.settings_store.path.parent
+        profile_directory = self.settings.profile_directory or str(config_directory / "profiles")
+        self.calibration_profiles.profile_store.directory = Path(profile_directory)
+        self.profiles_widget.refresh()
+
+    def _release_settings_worker(self, worker: DesktopTaskWorker) -> None:
+        if self._settings_worker is worker:
+            self._settings_worker = None
+        worker.deleteLater()
 
     def request_exit(self) -> None:
         if self._exit_requested:
@@ -223,15 +294,25 @@ class DesktopApplication(QObject):
         self.snapshotChanged.emit(snapshot)
 
     def _apply_snapshot(self, snapshot: RuntimeSnapshot) -> None:
+        previous = self._snapshot
         self._snapshot = snapshot
         self.tray.set_runtime_snapshot(snapshot)
         self.dashboard.set_runtime_snapshot(snapshot)
+        if (
+            snapshot.status == RuntimeStatus.ERROR
+            and previous.status != RuntimeStatus.ERROR
+            and self.settings.notifications_enabled
+        ):
+            self.tray.tray_icon.showMessage(
+                "TREMORSHIELD runtime error",
+                snapshot.detail or "The runtime reported an error.",
+            )
 
 
 def create_application(
     argv: list[str] | None = None,
     *,
-    runtime_factory=create_default_runtime,
+    runtime_factory=None,
     settings_store: SettingsStore | None = None,
 ) -> tuple[QApplication, DesktopApplication]:
     application = QApplication.instance() or QApplication(argv if argv is not None else sys.argv)

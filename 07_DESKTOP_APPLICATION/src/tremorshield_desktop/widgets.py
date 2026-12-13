@@ -190,6 +190,18 @@ class DashboardWindow(QMainWindow, _StatusView):
         if self.tabs.indexOf(widget) < 0:
             self.tabs.addTab(widget, "Profiles")
 
+    def set_settings_widget(self, widget: QWidget) -> None:
+        if self.tabs.indexOf(widget) < 0:
+            self.tabs.addTab(widget, "Settings")
+
+    def set_diagnostics_widget(self, widget: QWidget) -> None:
+        if self.tabs.indexOf(widget) < 0:
+            self.tabs.addTab(widget, "Diagnostics")
+
+    def set_about_widget(self, widget: QWidget) -> None:
+        if self.tabs.indexOf(widget) < 0:
+            self.tabs.addTab(widget, "About")
+
     def open_calibration(self) -> None:
         for index in range(self.tabs.count()):
             if self.tabs.tabText(index) == "Calibration":
@@ -202,11 +214,35 @@ class DashboardWindow(QMainWindow, _StatusView):
                 self.tabs.setCurrentIndex(index)
                 break
 
+    def open_settings(self) -> None:
+        self._open_tab("Settings")
+
+    def open_diagnostics(self) -> None:
+        self._open_tab("Diagnostics")
+
+    def open_about(self) -> None:
+        self._open_tab("About")
+
+    def _open_tab(self, title: str) -> None:
+        for index in range(self.tabs.count()):
+            if self.tabs.tabText(index) == title:
+                self.tabs.setCurrentIndex(index)
+                break
+
     def set_profile_summary(self, profile_id: str, status: str) -> None:
         if status == "reset":
             self.profile_value.setText("Profile: personalization reset to defaults")
         elif profile_id:
             self.profile_value.setText(f"Profile: {profile_id} ({status})")
+
+    def set_filter_summary(self, mode: str, strength: int) -> None:
+        labels = {
+            "context_aware": "Context-aware adaptive Kalman",
+            "adaptive_kalman": "Adaptive Kalman",
+            "kalman": "Standard Kalman",
+            "ema": "EMA smoothing",
+        }
+        self.mode_value.setText(f"Filter: {labels.get(mode, mode)} · strength {strength}")
 
     def _toggle(self) -> None:
         if self._snapshot.status == RuntimeStatus.ON:
