@@ -1,6 +1,6 @@
 # Adaptive filtering architecture and module interfaces
 
-Status: design and Stage 1 contracts/replay foundation for `feature/adaptive-kalman-desktop` (2026-12-13). Stage 1 source exists under `src/tremorshield_filter/`; no filter algorithm or desktop runtime is implemented. The ML pipeline remains owned by its separate branch.
+Status: design plus Stage 1 contracts/replay and Stage 2 reference baselines for `feature/adaptive-kalman-desktop` (2026-12-13). Adaptive filtering, ML inference integration and desktop runtime are not implemented. The ML pipeline remains owned by its separate branch.
 
 ## Existing code and reuse
 
@@ -10,6 +10,7 @@ Status: design and Stage 1 contracts/replay foundation for `feature/adaptive-kal
 - `05_ML_MODELS/common/windowing.py` defines trial-local, 500 ms windows, 100 ms stride, causal button features and the four-label mapping. Its extraction path is pandas-oriented and intended for offline features; do not put it on the per-mouse-event critical path without measured evidence.
 - `05_ML_MODELS/scripts/predict_from_windows.py` is a batch CLI. It consumes feature CSVs plus a model and sibling `run_manifest.json`, returns hard labels only, and canonicalizes them to title-case labels. It does not yet define a live inference API, probabilities, calibrated confidence, update cadence or latency guarantee.
 - `06_ADAPTIVE_KALMAN_FILTER/` and `07_DESKTOP_APPLICATION/` otherwise contain documentation/placeholders only. There is no existing filter, settings UI, visualization, desktop hook or shared Python runtime to reuse.
+- Phase 06 now implements `MotionAnalyzer`, `StandardKalmanFilter`, `EmaFilter`, and a replay comparison harness under `src/tremorshield_filter/`. These are offline/testable components with no OS input/output or ML dependency.
 
 ## Proposed flow
 
@@ -91,16 +92,16 @@ stop() -> None
 
 Owns Windows capture, timestamp assignment and native-to-project coordinate conversion. The callback should only enqueue a small immutable record; it must not run feature extraction, ML inference, UI work or filtering. Capture and output interfaces are separate. The Windows source implementation/library is undecided; evaluate a low-level Windows hook through a small adapter (stdlib `ctypes` can avoid a package, while pywin32 is a candidate if it materially simplifies stable hook lifecycle). Do not assume the browser collector can capture system-wide movement.
 
-### Motion analysis: `analysis.MotionAnalyzer`
+### Motion analysis: `analysis.MotionAnalyzer` — implemented
 
 ```text
 update(sample: MouseSample) -> MotionMetrics
 reset() -> None
 ```
 
-Computes causal deltas/speed/acceleration and maintains a bounded rolling window for tremor-oriented diagnostics. It must not infer interaction labels. Tremor band definitions, window duration, irregular-sampling treatment and energy normalization require experiments; report diagnostics as estimates, not clinical measures. Reuse the synthetic generator only to construct known input trajectories and compare output behavior.
+Computes causal deltas/speed/signed acceleration and maintains a bounded rolling window. It does not infer interaction labels. Both tremor energy fields currently remain `None`: a frequency band and defensible irregular-sampling estimator have not been selected. This avoids labeling intentional turns as tremor. The analyzer reports a `TIMESTAMP_GAP` reset when the caller-supplied maximum interval is exceeded.
 
-### Filter strategies: `filters.*`
+### Filter strategies: `filters.*` — Stage 2 baselines implemented
 
 Common interface:
 
@@ -109,11 +110,23 @@ reset(sample: MouseSample | None = None) -> None
 update(sample: MouseSample, parameters: FilterParameters) -> FilterResult
 ```
 
-- `StandardKalmanFilter`: reference constant-velocity state `[x, y, vx, vy]`, position observation `[x, y]`, `dt`-derived transition matrix, documented process/measurement covariance and explicit initialization/reset behavior. It provides the non-adaptive baseline.
+- `StandardKalmanFilter`: state `[x, y, vx, vy]`, observation matrix `H=[[1,0,0,0],[0,1,0,0]]`, actual-`dt` transition, white-acceleration process covariance and isotropic position noise. It solves the innovation system without forming an inverse and uses the Joseph covariance update. It validates covariance symmetry and PSD and raises a controlled numerical error/reset on failure.
 - `AdaptiveKalmanFilter`: same state and result contract; accepts parameters chosen for the current sample/context. Filter mathematics should remain independent of labels and policy. Bound parameter values and changes to prevent unstable covariance or abrupt cursor jumps.
-- `EmaFilter`: reference EMA applied to coordinates with configurable `alpha`; define whether `alpha` is time-normalized for irregular samples. It is a comparison strategy and low-complexity option.
+- `EmaFilter`: independent coordinate EMA. `ema_alpha` is the new-observation weight at a reference interval (default 1/60 s); for actual interval `dt`, use `alpha_eff=1-(1-alpha)^(dt/reference_dt)`. It is not chained after Kalman.
 
-Select one strategy in the first comparison harness. Avoid stacking EMA after Kalman by default: that adds lag and makes attribution difficult. A later explicitly named cascade can be evaluated as a separate strategy.
+The comparison harness runs raw, EMA, and standard Kalman paths separately on identical replay samples. Avoid stacking EMA after Kalman by default: that adds lag and makes attribution difficult. A later explicitly named cascade can be evaluated as a separate strategy.
+
+### Numerical model and defaults
+
+For `dt` seconds, `F=[[1,0,dt,0],[0,1,0,dt],[0,0,1,0],[0,0,0,1]]`. Per axis position/velocity block, `Q=q*[[dt^3/3,dt^2/2],[dt^2/2,dt]]`; state indices are `(x,vx)` and `(y,vy)`. `R=r*I_2`, `H` selects x/y, `x0=[sample_x,sample_y,0,0]`, and `P0=diag(25 px²,25 px²,10000 px²/s²,10000 px²/s²)`. Prediction is `x_pred=F x`, `P_pred=F P F'+Q`; correction uses innovation `z-Hx_pred`, solves `S K'=H P_pred`, then `x_new=x_pred+K innovation` and Joseph form `P_new=(I-KH)P_pred(I-KH)'+KRK'`. Roundoff asymmetry is checked against tolerance before symmetrizing storage. Material symmetry/PSD violations, nonfinite values, or singular innovation raise `NumericalStabilityError` and reset the filter for the next sample.
+
+The comparison defaults are provisional: `q=600 px²/s³`, `r=4 px²`, EMA alpha `0.30` at `1/60 s`, accepted interval `[0.001,0.20] s`. They are experiment settings, not user-tuned or validated clinical settings. An interval above max resets velocity/covariance and initializes at that observed point; too-small/non-increasing timestamps are rejected. Initial state/covariance can be configured on the Kalman constructor.
+
+### Replay metrics and evidence
+
+`experiments/run_comparison.py` writes `experiments/results/stage2_reference_comparison.json`. `ReplayObservation` and CSV optional `intended_x_px,intended_y_px` preserve known intent separately from observed coordinates. Metric definitions are embedded in JSON: RMS and max Euclidean position error against supplied intent; sample-domain second-difference energy of output-minus-intent residual (a high-frequency proxy, not a spectral band); tracking lag from the nonnegative shift minimizing path MSE; endpoint overshoot/settling only when the intended path ends in a hold; measured mean/p95 update durations. Timing is machine-dependent. For irregular sampling, the second-difference metric is sample-domain only and lag uses timestamp interpolation.
+
+The seeded 13-scenario run uses the documented provisional settings. Example RMS position errors (px): stationary noise raw `1.24`, EMA `0.60`, Kalman `0.65`; synthetic tremor raw `0.67`, EMA `4.50`, Kalman `0.35`; fast intentional motion raw `0.00`, EMA `18.68`, Kalman `0.80`; sudden step-and-hold raw `0.00`, EMA `12.55`, Kalman `14.75`. These illustrate the stability/responsiveness tradeoff on generated fixtures, not real-user efficacy or a universal winner. Local measured Kalman mean update time ranged roughly `0.26–0.94 ms/sample` across scenarios in Python 3.11/NumPy 2.4; one scenario had a timing outlier. This is not a target-Windows real-time guarantee.
 
 ### Context policy: `context.ContextProvider` and `policy.ParameterPolicy`
 

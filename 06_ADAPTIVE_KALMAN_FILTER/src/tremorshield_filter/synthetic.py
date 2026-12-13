@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from dataclasses import replace
 import importlib
+from pathlib import Path
+import sys
 from typing import Iterable
 
-from .replay import ReplayTrajectory
+from .replay import ReplayObservation, ReplayTrajectory
 from .types import MouseSample, ValidationError, _finite
 
 
@@ -42,9 +44,17 @@ def add_synthetic_tremor(
 
         if find_spec("pandas") is None:
             raise ImportError("pandas is not installed")
-        generator = importlib.import_module(
-            "03_SYNTHETIC_TREMOR_GENERATION.src.tremor_model"
-        )
+        repository_root = str(Path(__file__).resolve().parents[3])
+        inserted_root = repository_root not in sys.path
+        if inserted_root:
+            sys.path.insert(0, repository_root)
+        try:
+            generator = importlib.import_module(
+                "03_SYNTHETIC_TREMOR_GENERATION.src.tremor_model"
+            )
+        finally:
+            if inserted_root:
+                sys.path.remove(repository_root)
     except (ImportError, ModuleNotFoundError, ValueError) as exc:
         raise RuntimeError(
             "Synthetic tremor fixtures require the repository's phase 03 "
@@ -64,9 +74,15 @@ def add_synthetic_tremor(
         dt, frequency_hz, amplitude_px, phase_rad, local_time, rng
     )
     tremored = tuple(
-        replace(point,
+        ReplayObservation(
+            sample=replace(
+                point,
                 x_px=point.x_px + float(offset[index] * normal_x[index]),
-                y_px=point.y_px + float(offset[index] * normal_y[index]))
+                y_px=point.y_px + float(offset[index] * normal_y[index]),
+            ),
+            intended_x_px=point.x_px,
+            intended_y_px=point.y_px,
+        )
         for index, point in enumerate(points)
     )
     return ReplayTrajectory(tremored)

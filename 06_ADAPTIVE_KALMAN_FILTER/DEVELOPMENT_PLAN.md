@@ -1,8 +1,8 @@
 # Adaptive Kalman and desktop development plan
 
 Branch: `feature/adaptive-kalman-desktop`  
-Status: Stage 1 foundation implemented; later stages remain planned, 2026-12-13  
-Scope: phase 06/07 development. No filtering runtime, desktop app, ML integration, or model prediction is implemented. Work in `05_ML_MODELS` is independent and must not be modified by this branch.
+Status: Stages 1–2 implemented; later stages remain planned, 2026-12-13
+Scope: phase 06/07 development. Adaptive filtering, desktop app, ML integration, and model prediction are not implemented. Work in `05_ML_MODELS` is independent and must not be modified by this branch.
 
 ## Readiness and boundaries
 
@@ -32,9 +32,28 @@ See [architecture and module interfaces](ARCHITECTURE.md) for detailed contracts
 
 Current contract decisions for this stage: parameter records use a positive finite scalar `process_noise` and positive `measurement_noise_px2`; matrix/covariance shape and positive-semidefinite validation belongs with the selected Kalman state model. Confidence is optional and constrained to a normalized `[0,1]` value if supplied, but Stage 1 does not calculate or claim an Interaction Confidence Score. Input coordinates remain caller-defined pixels; no desktop/browser coordinate conversion is assumed.
 
+### Stage 2 — motion analysis, standard Kalman and EMA: implemented
+
+- `analysis.MotionAnalyzer` calculates causal `dx/dy`, elapsed time, scalar speed and signed speed-difference acceleration. History is bounded and resets explicitly or when caller-configured `max_dt_s` is exceeded. Tremor energy fields stay `None`; no unselected frequency cutoff or clinical interpretation is implied.
+- `filters.StandardKalmanFilter` implements the 4-state constant-velocity model with actual-dt transition, continuous white-acceleration process noise, isotropic position observation noise, solve-based Kalman gain, Joseph covariance update, finite/symmetry/PSD checks and controlled reset/error behavior.
+- `filters.EmaFilter` is an independent baseline. Its alpha is the input weight at 1/60 s and is time-normalized for each actual sample interval. No cascade is applied.
+- `ReplayObservation` preserves intended coordinates separately from observed coordinates. The CSV replay contract now optionally accepts `intended_x_px,intended_y_px`.
+- `experiments/run_comparison.py` runs 13 seeded scenarios and produces [machine-readable Stage 2 results](experiments/results/stage2_reference_comparison.json). Metrics include RMS/max position error, sample-domain second-difference residual energy, time-shift tracking lag, endpoint overshoot/settling when an intended hold exists, and measured mean/p95 update time. Definitions and limitations are embedded in the JSON.
+
+Example RMS errors from the recorded synthetic run (raw / EMA / standard Kalman, px): stationary noise `1.24 / 0.60 / 0.65`; synthetic tremor `0.67 / 4.50 / 0.35`; fast intentional movement `0.00 / 18.68 / 0.80`; sudden step-and-hold `0.00 / 12.55 / 14.75`. This shows a stability/responsiveness tradeoff in these fixtures, not a universal ranking or real-user efficacy claim. Kalman timing in this local Python 3.11/NumPy 2.4.0 run ranged approximately `0.26–0.94 ms/sample` by scenario mean, with one timing outlier, and is not a target-machine guarantee.
+
+Verification on Python 3.11, NumPy 2.4.0 and pandas 2.3.3:
+
+```powershell
+python -B -m unittest discover -s 06_ADAPTIVE_KALMAN_FILTER\tests -v
+python -B 06_ADAPTIVE_KALMAN_FILTER\experiments\run_comparison.py
+```
+
+Both completed successfully: **33 Phase 06 tests passed** (all 15 Stage 1 tests plus Stage 2 coverage), and the experiment runner wrote 13 scenario reports.
+
 ### Remaining stages
 
-Stages 2–8 below are not implemented. Tests establish the Stage 1 contracts and replay behavior only; they do not establish filter quality, real-time performance, ML integration, or desktop safety.
+Stages 3–8 below are not implemented. Stage 2 evidence is generated/replayed input only; it does not establish real-user filter quality, target-machine real-time performance, ML integration, or desktop safety.
 
 ## Recommended directory structure
 
@@ -46,6 +65,8 @@ Stages 2–8 below are not implemented. Tests establish the Stage 1 contracts an
     __init__.py
     types.py                 # samples, labels, metrics, parameters, results
     analysis.py              # causal motion metrics and tremor diagnostics
+    comparison.py            # raw/EMA/Kalman metrics
+    experiments.py           # seeded scenarios and JSON result writer
     confidence.py            # optional, only after score semantics are agreed
     context.py               # context-provider protocol and simulator adapter
     policy.py                # bounded label/metrics to parameter mapping
@@ -78,11 +99,11 @@ Stages 2–8 below are not implemented. Tests establish the Stage 1 contracts an
   packaging/
 ```
 
-This is a target layout, not a request to create all these directories now. Keep the filter core independently importable and the desktop Windows adapters out of its package. The `src/` folder currently has a placeholder README; implementation can use a conventional `src` package layout when the first source is added.
+This is the evolving target layout. The Stage 1/2 filter core is independently importable and desktop Windows adapters remain outside its package.
 
 ## Dependency requirements
 
-- Core first pass: Python standard library plus existing NumPy. NumPy is already pinned in the ML environment; the filter should not depend on that ML environment itself.
+- Stage 2 core: Python standard library plus NumPy for Kalman matrix operations. NumPy is required by `StandardKalmanFilter`; do not require model-loading/training packages in the filter runtime.
 - Existing `scipy` may be used for offline spectral analysis only if needed. Keep it out of the runtime hot path unless profiling and implementation justify it.
 - Do not add pandas, scikit-learn, joblib, Matplotlib, FastAPI, WebSockets, or Hugging Face dependencies to the filter core. The current prediction script's pandas/joblib/model loading belongs behind a future adapter/process boundary.
 - Decide the Windows mouse hook/output mechanism and desktop UI toolkit before installing their dependencies. Evaluate stdlib `ctypes` against a maintained Windows API package for lifecycle reliability; select a UI with accessibility and packaging support. Keep desktop requirements separate from `05_ML_MODELS/requirements-lock.txt`.
@@ -100,7 +121,7 @@ Evidence is listed above. Follow-up: decide a coordinate-jump policy and whether
 
 ### 2. Motion analysis and reference filters
 
-Implement causal `MotionAnalyzer`, standard constant-velocity Kalman baseline, and EMA strategy. Specify irregular-dt equations and covariance initialization. Compare both to unfiltered replay. Acceptance: matrix/state tests, no NaN/negative covariance on supported inputs, stable reset behavior, and recorded metrics for lag and attenuation.
+Implemented; evidence and measurements are recorded above. Production parameter tuning and a defensible tremor frequency-band estimator remain open.
 
 ### 3. Adaptive policy and adaptive Kalman
 
@@ -135,9 +156,9 @@ Use seeded synthetic tremor trajectories and recorded mouse movement in a timest
 1. Windows support baseline and coordinate convention: per-monitor DPI awareness, physical vs logical pixels, virtual desktop origin, multiple displays and remote desktop.
 2. Capture/output API and permissions; low-level hook lifecycle, injected-event detection and cursor-write failure behavior.
 3. UI toolkit, accessibility requirements, startup behavior and packaging target (portable executable vs installer).
-4. State initialization, maximum supported sample gap, timestamp reset and filter reset policy on click/drag/display change.
-5. Kalman process/measurement covariance model and units; adaptive bounds, rate limits, hysteresis, and class-to-parameter defaults.
-6. Tremor diagnostics frequency band/window/normalization and whether they are needed for initial adaptation.
+4. Stage 2 initial state/covariance and maximum sample gap are provisional; decide production initialization and reset policy on click/drag/display change.
+5. Stage 2 scalar process/measurement settings are provisional; decide adaptive bounds, rate limits, hysteresis, and class-to-parameter defaults in Stage 3.
+6. Tremor diagnostics frequency band/window/normalization and whether they are needed for initial adaptation. Current energy fields intentionally remain unavailable.
 7. Meaning, formula, calibration and user-facing display of Interaction Confidence Score; currently unspecified and therefore unavailable.
 8. Queue capacity and overflow policy, event ordering guarantees, latency budget, sampling limits and target hardware.
 9. Whether filters are selectable modes or composed; EMA time-normalization and any evidence for a cascade.

@@ -28,6 +28,7 @@ class DiscontinuityReason(str, Enum):
     MANUAL_RESET = "manual_reset"
     COORDINATE_RESET = "coordinate_reset"
     DEVICE_RESTART = "device_restart"
+    NUMERICAL_FAILURE = "numerical_failure"
 
 
 def _finite(name: str, value: float) -> None:
