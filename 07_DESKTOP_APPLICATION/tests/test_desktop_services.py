@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+from threading import Event, Thread
 import unittest
 from unittest.mock import Mock
 
@@ -15,16 +16,22 @@ from tremorshield_desktop.settings import AppSettings, SettingsStore, default_co
 
 
 class FakeRuntime:
-    def __init__(self, *, fail_start=False, fail_enable=False, clean_stop=True):
+    def __init__(self, *, fail_start=False, fail_enable=False, clean_stop=True, block_start=False):
         self.fail_start = fail_start
         self.fail_enable = fail_enable
         self.clean_stop = clean_stop
+        self.block_start = block_start
+        self.start_entered = Event()
+        self.release_start = Event()
         self.started = False
         self.enabled = False
         self.calls = []
 
     def start(self):
         self.calls.append("start")
+        self.start_entered.set()
+        if self.block_start:
+            self.release_start.wait(timeout=2.0)
         if self.fail_start:
             raise OSError("hook initialization failed")
         self.started = True
@@ -128,6 +135,25 @@ class RuntimeControllerTests(unittest.TestCase):
         self.assertFalse(runtime.enabled)
         self.assertEqual(controller.activate().status, RuntimeStatus.ON)
         self.assertEqual(runtime.calls.count("start"), 1)
+
+    def test_bypass_during_initialization_cancels_activation(self):
+        runtime = FakeRuntime(block_start=True)
+        controller = RuntimeController(lambda: runtime)
+        activation_result = []
+        worker = Thread(target=lambda: activation_result.append(controller.activate()))
+        worker.start()
+        self.assertTrue(runtime.start_entered.wait(timeout=1.0))
+
+        bypass_result = controller.emergency_bypass("during_startup")
+        self.assertEqual(bypass_result.status, RuntimeStatus.BYPASS)
+        runtime.release_start.set()
+        worker.join(timeout=1.0)
+
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(activation_result[0].status, RuntimeStatus.BYPASS)
+        self.assertNotIn(("enable", False), runtime.calls)
+        self.assertEqual(controller.snapshot.status, RuntimeStatus.BYPASS)
+        self.assertFalse(runtime.enabled)
 
     def test_deactivate_and_close_stop_backend(self):
         runtime = FakeRuntime()
