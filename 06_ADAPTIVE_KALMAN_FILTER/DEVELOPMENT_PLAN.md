@@ -217,7 +217,13 @@ Stage 7 proceeds with the Qt tray shell and then the remaining screens and servi
 - Added explicit task progression using Stage 6 task requirements, progress reporting, cancellation/finalization, sample and queue limits, startup cleanup after partial hook failure, and observable stop failures. Queue overflow stops capture and fails the session while keeping native events pass-through. This service does not construct or enable a filtering/output runtime and does not persist profiles.
 - Evidence: `QT_QPA_PLATFORM=offscreen .venv/Scripts/python.exe -B -m unittest discover -s 07_DESKTOP_APPLICATION/tests -p test_calibration_capture.py -v` passed **7/7** with fake sources. Coverage includes lazy source construction, pass-through and injected-event behavior, four task transitions/finalization, incomplete-task resume, queue overflow, startup/cancel cleanup and observable cleanup errors. No native hook was started; native callback, Windows hook cleanup and user calibration quality remain unverified.
 
-Next sub-step: add navigable calibration and profile UI, including profile save/load actions connected to Stage 6 persistence while ensuring profile operations never activate filtering.
+#### Sub-step 7.4a — calibration/profile service orchestration: implemented; UI pending
+
+- Added `07_DESKTOP_APPLICATION/src/tremorshield_desktop/services/calibration_profiles.py`, which composes the pass-through capture service with Phase 06 `ProfileStore`, `create_profile`, `recalibrate_profile`, and validated `ProfileLoadResult`. It lists readable and malformed JSON records with explicit statuses, loads missing/corrupt/expired/recalibration-required states, creates/updates profiles through the existing schema, and exposes a configurable 365-day desktop expiry policy.
+- Applying a successfully loaded profile is an explicit operation gated to OFF/BYPASS; it applies only to an existing disabled pipeline or retains the validated result for the next runtime factory call. Reset similarly only clears/applies to an OFF/BYPASS pipeline. Neither action constructs or activates runtime input/output. Updating preserves the existing profile ID and original creation timestamp through Phase 06 `recalibrate_profile`.
+- Evidence: `test_calibration_profiles.py` passed **5/5** with temporary profile directories and fake runtime/pipelines. Tests cover create/update/list/load, invalid IDs, missing/expired/corrupt files, pending application without runtime construction, existing disabled-pipeline apply/reset, and rejection while filtering is ON. No native I/O was used.
+
+Next sub-step: add navigable calibration and profile screens with background workers, real progress/results, explicit save/update and safe load/apply/reset controls.
 
 ### Stage 8 — Live ML adapter (independent handoff gate)
 
