@@ -1,0 +1,175 @@
+"""Read-only diagnostics view backed by actual runtime snapshots."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .runtime_controller import RuntimeController
+from .workers import DesktopTaskResult, DesktopTaskWorker
+
+
+_DIAGNOSTIC_FIELDS = (
+    ("native_event_count", "Native events"),
+    ("intercepted_event_count", "Intercepted events"),
+    ("injected_event_count", "Injected events"),
+    ("callback_mean_us", "Callback mean (µs)"),
+    ("callback_max_us", "Callback maximum (µs)"),
+    ("queue_wait_mean_ms", "Queue wait mean (ms)"),
+    ("processing_mean_ms", "Filter processing mean (ms)"),
+    ("input_to_output_mean_ms", "Input-to-output mean (ms)"),
+    ("input_to_output_max_ms", "Input-to-output maximum (ms)"),
+    ("queue_depth", "Current queue depth"),
+    ("queue_max_depth", "Maximum queue depth"),
+    ("queue_capacity", "Queue capacity"),
+    ("overflow_count", "Queue overflows"),
+    ("coalesced_move_count", "Coalesced movements"),
+    ("dropped_movement_count", "Dropped movements"),
+    ("rejected_transition_count", "Rejected button transitions"),
+    ("cancelled_transition_count", "Canceled button transitions"),
+    ("stale_sample_count", "Stale samples"),
+    ("processing_delay_count", "Processing delays"),
+    ("input_order_error_count", "Input ordering errors"),
+    ("output_failure_count", "Output failures"),
+    ("output_faulted", "Output fault latched"),
+    ("last_output_error", "Last output error"),
+    ("raw_restoration_success_count", "Raw restoration successes"),
+    ("raw_restoration_failure_count", "Raw restoration failures"),
+    ("dropped_after_output_fault_count", "Dropped after output fault"),
+    ("uncertain_button_state", "Button state uncertain"),
+    ("worker_alive", "Runtime worker alive"),
+    ("shutdown_clean", "Clean shutdown confirmed"),
+    ("enabled", "Filtering enabled"),
+    ("bypass_reason", "Bypass reason"),
+)
+
+
+@dataclass(frozen=True)
+class DiagnosticsSnapshot:
+    runtime_status: str
+    available: bool
+    message: str
+    diagnostics: object | None = None
+
+
+def collect_diagnostics(runtime_controller: RuntimeController) -> DiagnosticsSnapshot:
+    """Read one backend snapshot; unavailable measurements stay unavailable."""
+    runtime_status = runtime_controller.snapshot.status.value.upper()
+    runtime = runtime_controller.runtime
+    if runtime is None:
+        return DiagnosticsSnapshot(
+            runtime_status,
+            False,
+            "Runtime has not been initialized. Native I/O diagnostics are unavailable until stabilization is explicitly started.",
+        )
+    reader = getattr(runtime, "diagnostics", None)
+    if not callable(reader):
+        return DiagnosticsSnapshot(runtime_status, False, "The current runtime does not expose diagnostics().")
+    try:
+        return DiagnosticsSnapshot(runtime_status, True, "Latest runtime diagnostics snapshot.", reader())
+    except Exception as exc:
+        return DiagnosticsSnapshot(runtime_status, False, f"Diagnostics read failed: {type(exc).__name__}: {exc}")
+
+
+class DiagnosticsWidget(QWidget):
+    def __init__(self, runtime_controller: RuntimeController, parent=None):
+        super().__init__(parent)
+        self.runtime_controller = runtime_controller
+        self._worker: DesktopTaskWorker | None = None
+        root = QVBoxLayout(self)
+        root.setContentsMargins(22, 20, 22, 20)
+        root.setSpacing(10)
+        title = QLabel("Runtime diagnostics", self)
+        title.setObjectName("brandTitle")
+        help_text = QLabel(
+            "Values come directly from the active MouseIoRuntime. No runtime is created by opening this page.",
+            self,
+        )
+        help_text.setWordWrap(True)
+        actions = QHBoxLayout()
+        self.refresh_button = QPushButton("Refresh diagnostics", self)
+        self.refresh_button.setObjectName("refreshDiagnostics")
+        self.refresh_button.clicked.connect(self.refresh)
+        actions.addWidget(self.refresh_button)
+        actions.addStretch(1)
+        self.runtime_state = QLabel("Status: not read", self)
+        self.runtime_state.setObjectName("diagnosticRuntimeState")
+        self.availability = QLabel("Select Refresh to read the current runtime.", self)
+        self.availability.setWordWrap(True)
+        self.rows = QFormLayout()
+        self.rows.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        frame = QFrame(self)
+        frame.setObjectName("diagnosticsCard")
+        frame.setLayout(self.rows)
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(frame)
+        root.addWidget(title)
+        root.addWidget(help_text)
+        root.addLayout(actions)
+        root.addWidget(self.runtime_state)
+        root.addWidget(self.availability)
+        root.addWidget(scroll, 1)
+
+    def refresh(self) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            return
+        worker = DesktopTaskWorker(
+            "diagnostics",
+            lambda: collect_diagnostics(self.runtime_controller),
+            self,
+        )
+        self._worker = worker
+        worker.completed.connect(self._on_completed)
+        worker.finished.connect(lambda worker=worker: self._release_worker(worker))
+        self.refresh_button.setEnabled(False)
+        self.availability.setText("Reading runtime diagnostics…")
+        worker.start()
+
+    def _on_completed(self, result: DesktopTaskResult) -> None:
+        self.refresh_button.setEnabled(True)
+        self._clear_rows()
+        if result.error:
+            self.runtime_state.setText("Status: diagnostics error")
+            self.availability.setText(result.error)
+            return
+        snapshot: DiagnosticsSnapshot = result.value
+        self.runtime_state.setText(f"Runtime status: {snapshot.runtime_status}")
+        self.availability.setText(snapshot.message)
+        if not snapshot.available or snapshot.diagnostics is None:
+            return
+        for field, label in _DIAGNOSTIC_FIELDS:
+            value = getattr(snapshot.diagnostics, field, None)
+            self.rows.addRow(label, QLabel(self._format(value), self))
+
+    def _clear_rows(self) -> None:
+        while self.rows.rowCount():
+            self.rows.removeRow(0)
+
+    @staticmethod
+    def _format(value) -> str:
+        if value is None:
+            return "Unavailable"
+        if isinstance(value, bool):
+            return "Yes" if value else "No"
+        if isinstance(value, float):
+            return f"{value:.3f}"
+        return str(value)
+
+    def _release_worker(self, worker: DesktopTaskWorker) -> None:
+        if self._worker is worker:
+            self._worker = None
+            self.refresh_button.setEnabled(True)
+        worker.deleteLater()
+

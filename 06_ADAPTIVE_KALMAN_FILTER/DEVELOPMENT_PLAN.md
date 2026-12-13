@@ -239,7 +239,13 @@ Next sub-step: build the settings and diagnostics screens and wire persisted pre
 - Added a desktop adapter for the existing context-aware adaptive Kalman, RSA-KF, standard Kalman and EMA pipelines. The strength midpoint (50) preserves current defaults; the bounded range changes only the established Q/R/EMA parameter inputs. Profile application/reset remains supported and explicit across these modes. Changed runtime parameters take effect on the next explicit activation, not in the middle of a running session. No ML interface was added.
 - Evidence: focused settings tests passed **5/5** and the desktop application lifecycle tests passed **11/11**. Coverage includes settings UI candidates, atomic persistence and reload through a newly constructed application, profile-directory application, mocked Windows Run-key enable/disable, command quoting, bounded parameter mapping and first-sample operation of each desktop mode. Registry behavior was mocked; no Windows startup entry or native cursor I/O was changed/tested.
 
-Next sub-step: add live Diagnostics from actual `MouseIoRuntime.diagnostics()` snapshots, with clear unavailable states when no runtime exists, then add the About page and tray navigation.
+#### Sub-step 7.5b — runtime Diagnostics: implemented; About pending
+
+- Added a dashboard Diagnostics page and system tray shortcut. It uses a background worker to read only the current runtime's `diagnostics()` snapshot; the page never creates runtime or hook objects. It presents callback, queue, processing/latency, stale/overflow/button transition, native event, output recovery, worker and shutdown fields from the existing `MouseIoDiagnostics` record.
+- When runtime is not initialized, the page explicitly reports native diagnostics unavailable. Runtime objects without a diagnostics API and exceptions from that API produce distinct error messages. Optional measurements with `None` values display “Unavailable”; no synthetic counters or timings are supplied.
+- Evidence: `test_desktop_diagnostics.py` passed **4/4** with fake controller/runtime snapshots. It covers uninitialized no-factory behavior, exact supplied metrics, optional unavailable values, unsupported diagnostics API, read errors and tray navigation without runtime creation. Native Windows hook/output diagnostics remain unverified.
+
+Next sub-step: add About information and tray navigation, then run the full Stage 7.5 verification suite and finalize documentation.
 
 ### Stage 8 — Live ML adapter (independent handoff gate)
 

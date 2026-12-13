@@ -45,6 +45,7 @@ class SystemTrayController(QObject):
     calibrationRequested = Signal()
     profilesRequested = Signal()
     settingsRequested = Signal()
+    diagnosticsRequested = Signal()
     exitRequested = Signal()
 
     def __init__(self, parent=None):
@@ -68,6 +69,8 @@ class SystemTrayController(QObject):
         self.profiles_action.setObjectName("trayProfiles")
         self.settings_action = QAction("Settings", self.menu)
         self.settings_action.setObjectName("traySettings")
+        self.diagnostics_action = QAction("Diagnostics", self.menu)
+        self.diagnostics_action.setObjectName("trayDiagnostics")
         self.exit_action = QAction("Exit TREMORSHIELD", self.menu)
         self.exit_action.setObjectName("trayExit")
         self.menu.addAction(self.activate_action)
@@ -78,6 +81,7 @@ class SystemTrayController(QObject):
         self.menu.addAction(self.calibration_action)
         self.menu.addAction(self.profiles_action)
         self.menu.addAction(self.settings_action)
+        self.menu.addAction(self.diagnostics_action)
         self.menu.addSeparator()
         self.menu.addAction(self.exit_action)
         self.tray_icon.setContextMenu(self.menu)
@@ -94,6 +98,7 @@ class SystemTrayController(QObject):
         self.calibration_action.triggered.connect(self.calibrationRequested)
         self.profiles_action.triggered.connect(self.profilesRequested)
         self.settings_action.triggered.connect(self.settingsRequested)
+        self.diagnostics_action.triggered.connect(self.diagnosticsRequested)
         self.exit_action.triggered.connect(self.exitRequested)
         self.set_runtime_snapshot(RuntimeSnapshot(RuntimeStatus.OFF))
 
