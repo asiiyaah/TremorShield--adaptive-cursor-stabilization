@@ -1,14 +1,14 @@
 # Phase 06 tests
 
-Stage 1–5 portable coverage is in `test_stage1_contracts.py`, `test_stage2_analysis_filters.py`, `test_stage3_adaptive_context.py`, `test_stage4_evaluation.py` and `test_windows_io_core.py`. Run from the repository root:
+Stage 1–6 portable coverage is in `test_stage1_contracts.py`, `test_stage2_analysis_filters.py`, `test_stage3_adaptive_context.py`, `test_stage4_evaluation.py`, `test_calibration.py` and `test_windows_io_core.py`. Run from the repository root:
 
 ```powershell
 python -B -m unittest discover -s 06_ADAPTIVE_KALMAN_FILTER\tests -v
 ```
 
-The tests cover data records, replay and resets; kinematics; EMA, standard and adaptive Kalman behavior; context freshness/fallback/hysteresis; covariance validity; provenance and consent checks; missing-ground-truth handling; offline spectral suitability; scenario metrics/aggregation; deterministic replay apart from measured timing; and mocked I/O lifecycle, queue pressure, button-state handling, bypass, loop prevention and signed coordinate mapping. They do not establish real-recording validity (no approved dataset is present), clinical tremor validity, user efficacy or native Windows hook/SendInput behavior.
+The tests cover data records, replay and resets; kinematics; EMA, standard and adaptive Kalman behavior; context freshness/fallback/hysteresis; covariance validity; provenance and consent checks; missing-ground-truth handling; offline spectral suitability; task calibration states and metrics; personalized parameter bounds/fallbacks; JSON profile validation/persistence/recalibration; pipeline application/reset; six-method deterministic replay apart from measured timing; and mocked I/O lifecycle, queue pressure, bypass and coordinate mapping. They do not establish real-recording validity (no approved dataset is present), clinical tremor validity, user efficacy or native Windows hook/SendInput behavior.
 
-Latest portable run in the current workspace with CPython 3.12.14: **96 tests passed**. Coordinate layout, metric refresh, DPI failure, sampling-rate, stale-ordering and output-recovery cases use synthetic inputs/mocks; the native Windows suite was not run in this verification pass.
+Latest portable run in the current workspace with CPython 3.12.14: **113 tests passed**. Coordinate layout, metric refresh, DPI failure, sampling-rate, calibration, profile persistence, stale-ordering and output-recovery cases use synthetic inputs/mocks; the native Windows suite was not run in this verification pass.
 
 The optional passive native Windows hook install/uninstall test is isolated under `tests_windows` and is skipped unless run from an interactive Windows session with explicit opt-in:
 

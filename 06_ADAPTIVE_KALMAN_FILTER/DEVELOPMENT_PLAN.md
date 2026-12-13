@@ -1,12 +1,12 @@
 # Adaptive Kalman and desktop development plan
 
 Branch: `feature/adaptive-kalman-desktop`
-Status: Stages 1–4 implemented; Stage 5 partially implemented (native behavior unverified); Stages 6–8 remain planned, 2026-12-13
+Status: Stages 1–4 and 6 implemented; Stage 5 partially implemented (native behavior unverified); Stages 7–9 remain planned, 2026-12-13
 Scope: Phase 06 filtering foundation and future Phase 07 desktop development. Offline adaptive filtering and a mock-tested Win32 I/O prototype are present; desktop app, live ML integration and real-time model prediction are not implemented. Work in `05_ML_MODELS` is independent and must not be modified by this branch.
 
 ## Readiness and boundaries
 
-This branch can build and validate the filter core using deterministic synthetic labels/trajectories without waiting on live inference. It also contains an optional disabled-by-default native input/output prototype behind a portable worker controller. Native behavior is not verified and there is still no desktop UI/packaged application. The ML phase presently exposes an offline CSV prediction CLI returning only hard labels; it does not yet offer a streaming inference interface or calibrated classifier confidence, and model provenance/manifest availability remains unresolved. Therefore:
+This branch can build and validate the filter core using deterministic synthetic labels/trajectories and task-driven calibration without waiting on live inference. It also contains an optional disabled-by-default native input/output prototype behind a portable worker controller. Native behavior is not verified and there is still no desktop UI/packaged application. The ML phase presently exposes an offline CSV prediction CLI returning only hard labels; it does not yet offer a streaming inference interface or calibrated classifier confidence, and model provenance/manifest availability remains unresolved. Therefore:
 
 - Build against a small typed interaction-context contract and a simulated provider first.
 - Do not import training/windowing scripts from the filter hot path or claim live ML integration.
@@ -68,7 +68,7 @@ No ML model, training/data/results path, Windows hook, or desktop UI was changed
 
 ### Remaining stages
 
-Stage 5 is partially implemented and native behavior is NOT VERIFIED. Stages 6–8 below are not implemented. Stage 1–5 mock/synthetic evidence does not establish real-user filter quality, target-machine real-time performance, live ML integration, native hook/output correctness or desktop safety. Recorded-data validation remains BLOCKED until an approved consented dataset is supplied.
+Stage 5 is partially implemented and native behavior is NOT VERIFIED. Stage 6 calibration is implemented and only synthetically exercised; no user efficacy or clinical validity is established. Stages 7–9 below remain planned. Stage 1–6 mock/synthetic evidence does not establish real-user filter quality, target-machine real-time performance, live ML integration, native hook/output correctness or desktop safety. Recorded-data validation remains BLOCKED until an approved consented dataset is supplied.
 
 ## Recommended directory structure
 
@@ -86,6 +86,10 @@ Stage 5 is partially implemented and native behavior is NOT VERIFIED. Stages 6�
     context.py               # context-provider protocol and simulator adapter
     policy.py                # bounded label/metrics to parameter mapping
     pipeline.py              # deterministic coordinator
+    calibration.py           # task-driven calibration session and metrics
+    personalization.py       # bounded calibration-to-parameter estimator
+    profiles.py              # versioned JSON profiles and atomic persistence
+    calibration_experiments.py # seeded synthetic profile/replay evaluation
     filters/
       base.py
       kalman.py              # standard constant-velocity baseline
@@ -94,9 +98,10 @@ Stage 5 is partially implemented and native behavior is NOT VERIFIED. Stages 6�
   configuration/
     defaults.toml            # after parameters and validation ranges are chosen
   tests/
-    unit/
-    integration/
-    replay/
+    test_calibration.py      # state, metrics, profiles, policy integration
+  experiments/
+    CALIBRATION.md
+    run_stage6_personalization.py
   examples/
     simulate_trajectories.py # optional offline comparison/plot entry point
 07_DESKTOP_APPLICATION/
@@ -118,7 +123,7 @@ This is the evolving target layout. The Stage 1/2 filter core is independently i
 
 ## Dependency requirements
 
-- Stage 2 core: Python standard library plus NumPy for Kalman matrix operations. NumPy is required by `StandardKalmanFilter`; do not require model-loading/training packages in the filter runtime.
+- Stage 2/6 core: Python standard library plus the existing NumPy dependency for Kalman matrix operations and the existing optional spectral diagnostic. Stage 6 adds no runtime dependency; JSON, atomic file replacement, statistics and timestamp handling use the standard library. Do not require model-loading/training packages in the filter runtime.
 - Existing `scipy` may be used for offline spectral analysis only if needed. Keep it out of the runtime hot path unless profiling and implementation justify it.
 - Do not add pandas, scikit-learn, joblib, Matplotlib, FastAPI, WebSockets, or Hugging Face dependencies to the filter core. The current prediction script's pandas/joblib/model loading belongs behind a future adapter/process boundary.
 - Decide the Windows mouse hook/output mechanism and desktop UI toolkit before installing their dependencies. Evaluate stdlib `ctypes` against a maintained Windows API package for lifecycle reliability; select a UI with accessibility and packaging support. Keep desktop requirements separate from `05_ML_MODELS/requirements-lock.txt`.
@@ -177,21 +182,30 @@ Added isolated `src/tremorshield_filter/windows_io/` modules. `Win32MouseInputSo
 - Input sequence/timestamps are checked strictly at enqueue and sequence checked again by the worker. Event age is checked again after filter computation. Any bypass restores movement using only the latest observed raw point and reconciles queued button state to the latest native state; this can cancel click transitions, which are counted. An output gate serializes bypass against output calls without waiting for filter computation.
 - New mock tests cover partial/rejected output, successful and failed raw restoration accounting, fault acknowledgement, uncertain button release, stale movement ordering, stale-in-worker events, button pressure, bypass during a blocked pipeline and shutdown during failure recovery. The complete portable suite passed **96/96** with CPython 3.12.14 after the stale-movement adjustment. No native hook/output test was run; mocks do not prove Windows acceptance, physical output recovery or button-state restoration. Stage 5 remains partial and controlled cursor testing is not approved by this test pass.
 
-### 6. Desktop host and settings
+### Stage 6 — calibration and user personalization: implemented; synthetic validation only
+
+- Added `CalibrationSession` states `created`, `collecting`, `completed` and `failed`, explicit baseline/precision/general/stationary tasks, configurable per-task sample requirements, optional duration gate, strict monotonic sample/sequence validation, injected-sample rejection, incomplete-task handling and progress reporting. Raw task samples are cleared after summary calculation and never enter the persisted profile.
+- Added sample-domain kinematic and variability estimators plus sampling rate/jitter diagnostics. Baseline/general variability is residual RMS from a linear path; precision variability is RMS perpendicular error to the task chord; stationary variability is variance around the mean. Optional spectral analysis requires an explicit band and reuses Stage 4 quality checks; it is never interpreted clinically.
+- Added bounded per-parameter personalization with safe-default fallback and provenance labels. Q uses reliable baseline median speed; R and initial position uncertainty may use stationary variance only when precision movement is reliable and under the configured fine-movement guard; initial velocity uncertainty uses reliable general p90 speed. The policy's context classification and RSA-KF residual adaptation remain independent. Applying a profile explicitly resets filter/policy state and keeps the first output at the first observed coordinate.
+- Added schema-v1 JSON profiles with task metrics, UTC timestamps, quality/status/recalibration state and personalized values, excluding raw trajectories and direct identity fields. Loads validate schema and finite/ranged values and report missing/corrupt/incompatible/expired/recalibration-required distinctly. Writes use same-directory temporary files and `os.replace`.
+- Added Stage 6 comparison methods for six paths on identical inputs, a synthetic fast path, a synthetic fine/subpixel path, parameter stability, deterministic same-fixture repeatability and insufficient-calibration default fallback. `experiments/CALIBRATION.md` documents measures and interpretation limits.
+- Evidence: `tests/test_calibration.py` covers session transitions, invalid/order/injected samples, task/sampling/spectral quality gates, fallback/bounds, profile persistence/corruption/expiry/recalibration, explicit pipeline apply/reset, recorded-replay API compatibility and deterministic six-method replay. `run_stage6_personalization.py` produced 19 explicitly synthetic scenarios in `experiments/results/stage6_personalization_validation.json`; computational repeatability was exact for same-seed metrics/parameters. In the generated fast path, personalized RMS was 0.056 px versus default context-aware 2.753 px; in the fine path it was 0.164 px versus 0.188 px. These fixture-specific results are not user efficacy evidence. Existing Stage 2, Stage 3 and Stage 4 runners wrote 13, 18 and 19 reports respectively to temporary output paths. The complete Phase 06 suite passed **113/113** with CPython 3.12.14. No approved recorded dataset, real-user calibration or real-hardware validation was available/performed.
+
+### Stage 7 — Desktop host and settings
 
 Choose UI toolkit and package layout; add start/stop, enabled/bypass, filter mode, validated parameters and diagnostics without blocking processing. The UI consumes coalesced results and sends settings changes through a thread-safe control channel. Acceptance: lifecycle cleanup, accessible controls, bounded memory and recoverable adapter failure.
 
-### 7. Live ML adapter (independent handoff gate)
+### Stage 8 — Live ML adapter (independent handoff gate)
 
 Wait for the ML branch to publish the real-time input-feature and output contract, label/version semantics, cadence, error/stale behavior and any confidence calibration. Implement only the adapter to `InteractionContext`; do not change model/training code here or assume the existing batch CLI meets real-time requirements. Acceptance: schema/version compatibility and fallback contract tests using stubs plus an authorized, provenance-checked model bundle when available. Integration is not complete until actual interface and packaging are verified.
 
-### 8. Windows packaging and release hardening
+### Stage 9 — Windows packaging and release hardening
 
 Package a minimal desktop build after runtime/API decisions. Verify clean-machine install/uninstall, offline model policy if applicable, code-signing/distribution requirements, configuration migration, permissions, crash logs/privacy and an immediate user bypass. Do not bundle current local model artifacts until provenance, manifest and distribution approval are established.
 
 ## Testing strategy
 
-Use seeded synthetic tremor trajectories and recorded mouse movement in a timestamp-preserving replay harness. Include stationary, straight/diagonal, curved, slow/fast, click/press/release, drag, tremor frequency/amplitude sweep, irregular sampling, missing events, long pauses, abrupt jumps, queue overflow and context transitions. Compare raw, EMA, standard Kalman and adaptive Kalman with identical inputs. Track intended-path RMS error, lag/cross-correlation, high-frequency residual energy, overshoot, settling time, button-event preservation, dropped samples and p50/p95/p99 processing/queue latency. Split unit, integration, replay and Windows hardware tests. Synthetic labels exercise policy only; record them as `source="simulated"`. Recorded movement needs explicit consent/source handling and must not be mistaken for ground truth tremor or ML output.
+Use seeded synthetic calibration/tremor trajectories and approved recorded mouse movement in a timestamp-preserving replay harness. Include stationary, straight/diagonal, curved, slow/fast, fine movement, click/press/release, drag, irregular sampling, missing events, long pauses, abrupt jumps, queue overflow and context transitions. Compare raw, EMA, standard Kalman, RSA-KF, default context-aware and personalized context-aware methods with identical inputs when personalization is supplied. Track intended-path RMS error, lag, high-frequency residual energy, overshoot, settling, fast/fine movement preservation, parameter stability, calibration repeatability, button-event preservation, dropped samples and p50/p95/p99 processing/queue latency. Split unit, integration, replay and Windows hardware tests. Synthetic labels exercise policy only; record them as `source="simulated"`. Recorded movement needs explicit consent/source handling and must not be mistaken for ground truth tremor or ML output.
 
 ## Unresolved design decisions
 
@@ -204,10 +218,10 @@ Use seeded synthetic tremor trajectories and recorded mouse movement in a timest
 7. Meaning/calibration/user display of Interaction Confidence Score; deferred and unavailable pending target construct and independent calibration evidence.
 8. Queue capacity and overflow policy, event ordering guarantees, latency budget, sampling limits and target hardware.
 9. Whether filters are selectable modes or composed; EMA time-normalization and any evidence for a cascade.
-10. User privacy, local log retention, consent for recorded replay, and whether samples ever leave-device.
+10. Calibration task UX/instructions, collection thresholds across coordinate scales, profile retention and backup/deletion policy, whether to require a recalibration age by default, consent for recorded replay, and whether any samples ever leave-device. Profiles currently store plaintext derived summaries only in the caller-selected local directory.
 11. ML live interface: event/window features, overlapping window update cadence, prediction freshness/TTL, fallback, model loading/versioning, process isolation and calibrated probability contract. The current batch CLI does not answer these.
 12. Offline model packaging and trustworthy model provenance. Existing audits identify missing live-contract and provenance details; do not bundle unverified artifacts.
 
 ## Branch work boundary
 
-Allowed in this plan: phase 06/07 design docs and later filter/desktop source/tests created on `feature/adaptive-kalman-desktop`. Do not modify `main`, ML source/data/results/model artifacts or ML requirements to force an interface. Coordinate future integration by consuming a versioned documented interface from the ML branch. No runtime implementation or inference integration is claimed by this planning change.
+Allowed on this branch: Phase 06 filtering/calibration/evaluation source, tests and documentation, plus future Phase 07 desktop work. Stage 6 calibration and personalization are implemented inside Phase 06; desktop host and live ML inference remain unimplemented. Do not modify `main`, ML source/data/results/model artifacts or ML requirements to force an interface. Coordinate future integration by consuming a versioned documented interface from the ML branch.

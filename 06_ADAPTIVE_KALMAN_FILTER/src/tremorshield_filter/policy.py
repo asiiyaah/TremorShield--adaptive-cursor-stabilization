@@ -90,6 +90,7 @@ class ParameterPolicy:
             if profile.process_noise_multiplier <= 0 or profile.measurement_noise_multiplier <= 0:
                 raise ValidationError("Profile multipliers must be positive.")
         self.config = config
+        self._default_config = config
         self.profiles = MappingProxyType(dict(profiles))
         self.reset()
 
@@ -108,6 +109,34 @@ class ParameterPolicy:
         self._current_q: Optional[float] = None
         self._current_r: Optional[float] = None
         self._history: list[ParameterHistoryEntry] = []
+
+    def configure_personalization(
+        self,
+        *,
+        speed_reference_px_s: float,
+        speed_gain: float,
+        max_relative_change_per_update: float,
+    ) -> None:
+        """Apply calibrated speed-policy settings without changing Q/R bounds."""
+        for name, value in (
+            ("speed_reference_px_s", speed_reference_px_s),
+            ("speed_gain", speed_gain),
+            ("max_relative_change_per_update", max_relative_change_per_update),
+        ):
+            _finite(name, value)
+        self.config = ParameterPolicyConfig(
+            **{
+                **self._default_config.__dict__,
+                "speed_reference_px_s": speed_reference_px_s,
+                "speed_gain": speed_gain,
+                "max_relative_change_per_update": max_relative_change_per_update,
+            }
+        )
+        self.reset()
+
+    def restore_default_configuration(self) -> None:
+        self.config = self._default_config
+        self.reset()
 
     def choose(
         self,

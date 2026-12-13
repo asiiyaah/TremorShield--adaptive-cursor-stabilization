@@ -9,6 +9,7 @@ from typing import Dict
 
 from .experiments import build_reference_scenarios, default_stage2_parameters
 from .policy import DEFAULT_PROFILES, ParameterPolicyConfig
+from .personalization import PersonalizedParameters
 from .stage3_comparison import Stage3ComparisonReport, compare_stage3_trajectory
 from .types import InteractionContext
 
@@ -17,7 +18,11 @@ def _context(label, observed_at=0.0, valid_until=None, source="simulated"):
     return InteractionContext(label, source, observed_at, valid_until)
 
 
-def run_stage3_suite(seed: int = 2027) -> Dict[str, Stage3ComparisonReport]:
+def run_stage3_suite(
+    seed: int = 2027,
+    *,
+    personalized_parameters: PersonalizedParameters | None = None,
+) -> Dict[str, Stage3ComparisonReport]:
     trajectories = build_reference_scenarios(seed)
     scripts = {
         "stationary_cursor_noise": (_context("idle", 0.0, 2.0),),
@@ -73,6 +78,7 @@ def run_stage3_suite(seed: int = 2027) -> Dict[str, Stage3ComparisonReport]:
             contexts=scripts[name],
             scenario=name,
             trajectory_source="synthetic",
+            personalized_parameters=personalized_parameters,
         )
         for name, trajectory in trajectories.items()
     }
@@ -149,7 +155,7 @@ def _aggregate_reports(reports):
             }
 
     adaptations = {}
-    for method in ("rsa_kalman", "context_aware_adaptive"):
+    for method in ("rsa_kalman", "context_aware_adaptive", "personalized_context_aware"):
         entries = [entry for report in reports.values() for entry in report.adaptation_history.get(method, [])]
         q_values = [item["q_scale"] for item in entries]
         omega_values = [item["adaptive_factor"] for item in entries]

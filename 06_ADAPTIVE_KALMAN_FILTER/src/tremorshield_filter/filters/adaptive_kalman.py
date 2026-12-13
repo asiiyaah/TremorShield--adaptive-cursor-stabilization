@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional, Tuple
 
 import numpy as np
@@ -24,6 +24,7 @@ class RSAKFConfig:
     """Numerical bounds for the paper's residual-driven covariance adaptation."""
 
     initial_velocity_variance_px2_s2: float = 10_000.0
+    initial_position_variance_px2: Optional[float] = None
     min_q_scale: float = 0.05
     max_q_scale: float = 20.0
     min_r_scale: float = 0.25
@@ -38,6 +39,10 @@ class RSAKFConfig:
             _finite(name, getattr(self, name))
         if self.initial_velocity_variance_px2_s2 <= 0:
             raise ValidationError("initial_velocity_variance_px2_s2 must be positive.")
+        if self.initial_position_variance_px2 is not None:
+            _finite("initial_position_variance_px2", self.initial_position_variance_px2)
+            if self.initial_position_variance_px2 <= 0:
+                raise ValidationError("initial_position_variance_px2 must be positive when supplied.")
         if self.min_q_scale <= 0 or self.max_q_scale < self.min_q_scale:
             raise ValidationError("Invalid Q adaptation scale bounds.")
         if self.min_r_scale <= 0 or self.max_r_scale < self.min_r_scale:
@@ -112,6 +117,32 @@ class AdaptiveKalmanFilter:
             raise ValidationError("reason must be a DiscontinuityReason.")
         self._clear_filter_state()
         self._analyzer.reset(reason)
+
+    def configure_initial_uncertainty(
+        self,
+        *,
+        position_variance_px2: Optional[float],
+        velocity_variance_px2_s2: float,
+    ) -> None:
+        """Set bounded initialization uncertainty and reset filter state.
+
+        This changes only the starting covariance; the RSA-KF update equations
+        and residual adaptation remain unchanged.
+        """
+        _finite("velocity_variance_px2_s2", velocity_variance_px2_s2)
+        if velocity_variance_px2_s2 <= 0:
+            raise ValidationError("velocity_variance_px2_s2 must be positive.")
+        if position_variance_px2 is not None:
+            _finite("position_variance_px2", position_variance_px2)
+            if position_variance_px2 <= 0:
+                raise ValidationError("position_variance_px2 must be positive when supplied.")
+        self.config = replace(
+            self.config,
+            initial_position_variance_px2=position_variance_px2,
+            initial_velocity_variance_px2_s2=velocity_variance_px2_s2,
+        )
+        self._clear_filter_state()
+        self._analyzer.reset()
 
     def _clear_filter_state(self) -> None:
         self._state = None
@@ -203,8 +234,8 @@ class AdaptiveKalmanFilter:
     def _initialize(self, sample, metrics, parameters, reset_reason):
         self._state = np.array([sample.x_px, sample.y_px, 0.0, 0.0], dtype=float)
         self._covariance = np.diag([
-            parameters.measurement_noise_px2,
-            parameters.measurement_noise_px2,
+            self.config.initial_position_variance_px2 or parameters.measurement_noise_px2,
+            self.config.initial_position_variance_px2 or parameters.measurement_noise_px2,
             self.config.initial_velocity_variance_px2_s2,
             self.config.initial_velocity_variance_px2_s2,
         ])

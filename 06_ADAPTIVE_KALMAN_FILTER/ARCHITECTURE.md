@@ -1,6 +1,6 @@
 # Adaptive filtering architecture and module interfaces
 
-Status: Stages 1–4 offline foundation implemented; Stage 5 Windows I/O prototype and mock tests implemented, but native Windows behavior is **NOT VERIFIED**. Real-recording validation is blocked on an approved dataset; ICS is deliberately unavailable pending calibration evidence. Desktop UI/installer and live ML integration are not implemented. The ML pipeline remains owned by its separate branch.
+Status: Stages 1–4 offline foundation and Stage 6 calibration/personalization are implemented; Stage 5 Windows I/O prototype has portable mocks but native Windows behavior is **NOT VERIFIED**. Calibration and six-method evaluation use synthetic evidence only; real-recording validation is blocked on an approved dataset. ICS remains unavailable because calibration alone does not define or validate that score. Desktop UI/installer and live ML integration are not implemented. The ML pipeline remains owned by its separate branch.
 
 ## Existing code and reuse
 
@@ -11,6 +11,7 @@ Status: Stages 1–4 offline foundation implemented; Stage 5 Windows I/O prototy
 - `05_ML_MODELS/scripts/predict_from_windows.py` is a batch CLI. It consumes feature CSVs plus a model and sibling `run_manifest.json`, returns hard labels only, and canonicalizes them to title-case labels. It does not yet define a live inference API, probabilities, calibrated confidence, update cadence or latency guarantee.
 - `06_ADAPTIVE_KALMAN_FILTER/` now contains the offline processing core plus an isolated optional Windows I/O prototype. There is no desktop UI, installer, live model adapter or native verification yet.
 - Phase 06 now implements `MotionAnalyzer`, `StandardKalmanFilter`, `EmaFilter`, and a replay comparison harness under `src/tremorshield_filter/`. These are offline/testable components with no OS input/output or ML dependency.
+- Phase 06 also implements optional task-driven calibration in `calibration.py`, bounded parameter estimation in `personalization.py`, and versioned local JSON profiles in `profiles.py`. Calibration stores task summaries and derived parameters, never persistent raw traces. These modules have no GUI, Windows API or ML loading dependency.
 
 ## Proposed flow
 
@@ -156,9 +157,9 @@ This repository retains its 2D constant-velocity cursor state, uses actual sampl
 
 `ContextProvider.latest(now_s)` supplies only a validated, fresh context record. `ScriptedContextProvider` accepts simulated/manual records for experiments; it does not infer or represent ML predictions. `ParameterPolicy.choose(metrics, context, base)` centrally maps the four labels to provisional profiles, applies parameter bounds, 10% per-sample rate limits and three-observation switch confirmation. Missing/expired contexts target the fallback profile; EMA alpha is not changed. Idle and navigation currently use neutral multipliers because this experiment provided no basis for stronger idle smoothing.
 
-Policy bounds, profiles and base filter parameters are constructor inputs, so a future settings layer can provide user-specific values. There is no current persistence, calibration flow or per-device profile, and defaults are not a universal tremor model. Motion speed adjusts policy target Q/R and RSA-KF residuals adjust covariance within configured bounds. Event timing uses timestamps rather than a fixed device polling rate; synthetic tests cover 60/125/500 Hz and irregular intervals, not OS hook scheduling.
+Policy bounds, profiles and base filter parameters remain configurable constructor inputs. Stage 6 adds local user calibration and profile persistence, but no device-specific model or universal tremor profile. Motion speed adjusts policy target Q/R, personalized values provide bounded initialization, and RSA-KF residuals adjust covariance within configured bounds. Event timing uses timestamps rather than a fixed device polling rate; synthetic tests cover 60/125/500 Hz and irregular intervals, not OS hook scheduling.
 
-`ContextAwareAdaptiveFilter` composes analysis, provider, policy and RSA-KF while preserving context status/source metadata. The Stage 3 comparison executes raw, EMA, standard Kalman, RSA-KF and context-aware adaptive paths over the same 18 seeded scenarios, including context expiry/missing/incorrect-label/rapid-flip cases. The report is `experiments/results/stage3_reference_comparison.json`; it includes per-sample Q/R/covariance diagnostics and local timing. Results show scenario-dependent stability/responsiveness tradeoffs; context gains in selected fixtures do not establish universal improvement, cursor efficacy, or target-machine real-time performance. Simulated labels remain explicitly marked `source="simulated"`.
+`ContextAwareAdaptiveFilter` composes analysis, provider, policy and RSA-KF while preserving context status/source metadata. The Stage 3 comparison executes five base paths over the same 18 seeded scenarios; when personalized parameters are supplied, it adds a sixth personalized-context path using an independent provider with the same context script. The report is `experiments/results/stage3_reference_comparison.json`; it includes per-sample Q/R/covariance diagnostics and local timing. Results show scenario-dependent stability/responsiveness tradeoffs; fixture results do not establish universal improvement, cursor efficacy, or target-machine real-time performance. Simulated labels remain explicitly marked `source="simulated"`.
 
 ### Stage 4 recorded replay and spectral diagnostics
 
@@ -185,6 +186,18 @@ ParameterPolicy.choose(
 
 Initial hypotheses to evaluate, not approved tuning: preserve responsiveness during dragging/clicking and permit stronger attenuation during idle or low-speed navigation; use measured tremor metrics only after defining robust units. A wrong or stale class must not cause an unbounded freeze. Context transitions should be rate-limited/hysteretic to avoid parameter chatter.
 
+### Calibration and personalization: Stage 6 implemented, synthetic-only validation
+
+`CalibrationSession` is a GUI-independent state manager with `created`, `collecting`, `ready`, `completed` and `failed` states. It requires explicit baseline movement, precision movement, general movement and stationary observation tasks; minimum sample counts are configurable per task and a minimum duration is optional. Configurable task checks distinguish nonzero intentional baseline/general movement, adequate precision path length and excessive movement in stationary observation; these are collection-quality checks, not tremor thresholds. Sequence/timestamp order is strict across a session, injected samples are rejected, invalid task transitions raise typed errors, incomplete tasks remain collectable, and cancellation can move the session to `FAILED`. Session raw samples are held only in memory and cleared after each task; a finalized `CalibrationResult` contains summaries only.
+
+`CalibrationMetrics` report mean/median/p90 speed, mean/p90 absolute acceleration, directional consistency, direction-change count, task-specific positional variability, stationary x/y variance, mean/median interval, sample rate, maximum relative interval jitter and sample-domain second-difference energy. Baseline/general variability is residual RMS around a least-squares linear path; precision variability is perpendicular RMS from the endpoint chord; stationary variability is RMS about the task mean. These are descriptive task-conditioned measures, not tremor diagnoses. Optional spectral energy reuses `spectral.analyze_tremor_band`, and is attempted only when a caller explicitly supplies a band; its own sample-count, regularity, Nyquist and frequency-resolution gates can report unavailable.
+
+`estimate_personalized_parameters(result, defaults, policy_defaults, bounds)` uses reliable baseline median speed for a bounded Q responsiveness adjustment; reliable general p90 speed squared for initial velocity uncertainty; and stationary coordinate variance for R/initial position uncertainty only when precision movement is reliable and below a configurable variability guard. Otherwise each affected parameter keeps its safe default. Fine-movement variability never increases R; stationary variance can only reduce R to the configured lower bound and never above default. Estimates are clipped to the intersection of declared personalization and context-policy Q/R bounds. Parameter source labels make fallback choices observable. Context labels remain an independent `ParameterPolicy` input; RSA-KF residual Q/R adaptation remains the numerical filter's responsibility.
+
+`UserCalibrationProfile` schema v1 stores UTC creation/calibration metadata, task summaries/quality, parameter provenance, status and recalibration indicators, without raw samples or direct identifiers. `ProfileStore` uses strict JSON validation and same-directory atomic replace. Missing/corrupt/incompatible/expired/recalibration-required states are explicit. Expiration is checked only when a consumer configures `max_age_days`; no silent default expiry is assumed. A complete but low-quality session can produce `ready_with_fallbacks`: unreliable estimates use safe defaults and their reasons are retained, while the caller may prompt for recalibration. Applying a profile requires an explicit `ProfileLoadResult(status="loaded")` through `ContextAwareAdaptiveFilter.apply_profile`; reset is explicit through `reset_personalization`. Application resets filter/policy state so the next filter output initializes at its observed coordinate; it does not start or enable Windows I/O. The desktop caller must serialize profile changes on the pipeline's owner/control boundary.
+
+`experiments/run_stage6_personalization.py` creates only seeded synthetic calibration trajectories and compares six methods over identical replay frames: raw, EMA, standard Kalman, RSA-KF, context-aware default and personalized context-aware. It includes synthetic fast and subpixel fine-movement paths, parameter stability, same-fixture computational repeatability and an insufficient-calibration fallback case. Results are engineering fixtures, not participant evidence or efficacy claims. Recorded trajectories can use the comparison API when approved inputs become available; no recorded user dataset is currently present.
+
 ### Interaction Confidence Score: deferred, unavailable
 
 ```text
@@ -194,14 +207,14 @@ update(metrics: MotionMetrics, context: InteractionContext | None,
 
 The score is currently unavailable (`FilterResult.confidence_score=None`). There is no established target construct, independently annotated reference outcome, or calibration set. Combining motion consistency, sample regularity, residuals, context freshness or prediction quality with guessed weights would produce a number without a validated interpretation; residual magnitude, RSA-KF `Omega`, and classifier confidence are not ICS. A future calibration plan must first define what the score means, obtain consented independent annotations/outcomes, pre-register candidate indicators, fit/calibrate on training participants/sessions, and report calibration/generalization on held-out participants/sessions. Keep any future classifier probability separate and document its own calibration.
 
-### Pipeline coordinator: `pipeline.CursorPipeline`
+### Pipeline coordinator: `pipeline.ContextAwareAdaptiveFilter`
 
 ```text
 process(sample: MouseSample) -> FilterResult
 reset(reason: str) -> None
 ```
 
-`ContextAwareAdaptiveFilter.update(sample, base_parameters) -> FilterResult` coordinates motion analysis → latest context → parameter policy → RSA-KF. It owns no OS handles or UI. The offline `compare_stage3_trajectory` runs raw/EMA/Kalman/RSA-KF/context-aware paths on identical replay frames. ICS remains unavailable, so `FilterResult.confidence_score` is `None`. Results can be sent to a future output consumer/diagnostics queue. Stateful modules expose explicit reset behavior.
+`ContextAwareAdaptiveFilter.update(sample, base_parameters) -> FilterResult` coordinates motion analysis → latest context → parameter policy → RSA-KF. It owns no OS handles or UI. `apply_profile(ProfileLoadResult)` and `reset_personalization()` are explicit, reset stateful components and do not control the native runtime. The offline `compare_stage3_trajectory` runs raw/EMA/Kalman/RSA-KF/context-aware paths, plus personalized context-aware when requested, over identical replay frames. ICS remains unavailable, so `FilterResult.confidence_score` is `None`. Results can be sent to a future output consumer/diagnostics queue. Stateful modules expose explicit reset behavior.
 
 ### Desktop host: `07_DESKTOP_APPLICATION`
 

@@ -9,6 +9,8 @@ from .analysis import MotionAnalyzer
 from .context import ContextProvider
 from .filters.adaptive_kalman import AdaptiveKalmanFilter
 from .policy import ParameterPolicy
+from .personalization import PersonalizedParameters
+from .profiles import ProfileLoadResult
 from .types import DiscontinuityReason, FilterParameters, FilterResult, InteractionContext, MouseSample, ValidationError
 
 
@@ -38,6 +40,8 @@ class ContextAwareAdaptiveFilter:
         self.context_provider = context_provider
         self.policy = policy
         self.filter = adaptive_filter or AdaptiveKalmanFilter(history_size=history_size)
+        self._default_filter_config = self.filter.config
+        self._personalized_parameters: Optional[PersonalizedParameters] = None
         self._analyzer = MotionAnalyzer(history_size=history_size)
         self.last_context_status = "missing"
 
@@ -53,6 +57,44 @@ class ContextAwareAdaptiveFilter:
         self.filter.reset(reason)
         self.context_provider.reset()
         self.last_context_status = "reset"
+
+    @property
+    def personalized_parameters(self) -> Optional[PersonalizedParameters]:
+        return self._personalized_parameters
+
+    def apply_personalized_parameters(self, parameters: PersonalizedParameters) -> None:
+        """Explicitly apply calibrated initialization; this never enables I/O."""
+        if not isinstance(parameters, PersonalizedParameters):
+            raise ValidationError("parameters must be PersonalizedParameters.")
+        self._personalized_parameters = parameters
+        self.policy.configure_personalization(
+            speed_reference_px_s=parameters.policy_speed_reference_px_s,
+            speed_gain=parameters.policy_speed_gain,
+            max_relative_change_per_update=parameters.max_relative_change_per_update,
+        )
+        self.filter.configure_initial_uncertainty(
+            position_variance_px2=parameters.initial_position_variance_px2,
+            velocity_variance_px2_s2=parameters.initial_velocity_variance_px2_s2,
+        )
+        self.reset()
+
+    def apply_profile(self, loaded: ProfileLoadResult) -> None:
+        """Apply a successful, current store result; never starts native I/O."""
+        if not isinstance(loaded, ProfileLoadResult):
+            raise ValidationError("loaded must be ProfileLoadResult from ProfileStore.load().")
+        if loaded.status != "loaded" or loaded.profile is None:
+            raise ValidationError(f"Profile is not eligible for application (status={loaded.status!r}).")
+        self.apply_personalized_parameters(loaded.profile.personalized_parameters)
+
+    def reset_personalization(self) -> None:
+        """Restore constructor defaults and reset stateful filter components."""
+        self._personalized_parameters = None
+        self.policy.restore_default_configuration()
+        self.filter.configure_initial_uncertainty(
+            position_variance_px2=self._default_filter_config.initial_position_variance_px2,
+            velocity_variance_px2_s2=self._default_filter_config.initial_velocity_variance_px2_s2,
+        )
+        self.reset()
 
     def update(self, sample: MouseSample, parameters: FilterParameters) -> FilterResult:
         if not isinstance(sample, MouseSample):
@@ -80,7 +122,14 @@ class ContextAwareAdaptiveFilter:
             context = None
             self.last_context_status = "invalid"
 
-        selected = self.policy.choose(metrics, context, parameters, now_s=sample.timestamp_s)
+        policy_base = parameters
+        if self._personalized_parameters is not None:
+            policy_base = replace(
+                parameters,
+                process_noise=self._personalized_parameters.process_noise,
+                measurement_noise_px2=self._personalized_parameters.measurement_noise_px2,
+            )
+        selected = self.policy.choose(metrics, context, policy_base, now_s=sample.timestamp_s)
         result = self.filter.update(sample, selected)
         return replace(
             result,

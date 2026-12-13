@@ -4,7 +4,7 @@
 Develop an adaptive cursor filter that reduces tremor-related movement while keeping intended movement responsive.
 
 ## Current status
-**Stages 1–4 implemented; Stage 5 partially implemented.** The optional Win32 I/O prototype, portable worker/queue controller and mock tests are present, but native hooks, DPI behavior and SendInput have not been verified. It is disabled by default. Real-recording validation is **BLOCKED** because no approved consented dataset is available. ICS remains unavailable pending a defensible target and calibration data. Desktop UI, installer and live ML inference are not implemented.
+**Stages 1–4 and Stage 6 implemented; Stage 5 partially implemented.** Stage 6 adds optional task-based user calibration, bounded personalized initialization, validated JSON profile storage and a six-method synthetic evaluation. No real-user calibration has been performed. The optional Win32 I/O prototype is disabled by default; native hooks, DPI behavior and SendInput have not been verified. Real-recording validation is **BLOCKED** because no approved consented dataset is available. ICS remains unavailable: calibration metrics do not define or validate an ICS. Desktop UI, installer and live ML inference are not implemented.
 
 - [Architecture and proposed module interfaces](ARCHITECTURE.md)
 - [Adaptive Kalman and desktop development plan](DEVELOPMENT_PLAN.md)
@@ -25,7 +25,11 @@ Recorded CSV replay requires a separate provenance JSON with explicit consent, p
 
 See [recorded data use and provenance](experiments/RECORDED_DATA.md) for the CSV schema, consent handling, sidecar template and replay command.
 
+See [Stage 6 calibration and personalization](experiments/CALIBRATION.md) for the task workflow, metric estimators and assumptions, parameter bounds/fallbacks, local profile schema, public APIs and synthetic evaluation. Start with `CalibrationSession`, `create_profile`, `ProfileStore`, then explicitly apply a `ProfileLoadResult` to `ContextAwareAdaptiveFilter`; profile application does not activate native input/output.
+
 The native I/O design, activation/bypass controls, queue policy, coordinate conversion and verification status are documented in [the Windows I/O prototype README](src/tremorshield_filter/windows_io/README.md). Do not enable it outside a controlled test; native behavior has not been verified in this environment.
+
+Run the seeded Stage 6 synthetic calibration and six-method comparison with `python -B 06_ADAPTIVE_KALMAN_FILTER\experiments\run_stage6_personalization.py`. Its results are synthetic engineering evidence, not real-user validation or clinical evidence.
 
 ## Review note
 The root overview describes implementation as in progress. Do not treat adaptive filtering or real-time stabilization as available functionality.

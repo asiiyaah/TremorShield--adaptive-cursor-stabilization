@@ -14,6 +14,7 @@ from .comparison import MethodMetrics, _measure
 from .context import ScriptedContextProvider
 from .filters import AdaptiveKalmanFilter, EmaFilter, StandardKalmanFilter
 from .pipeline import ContextAwareAdaptiveFilter
+from .personalization import PersonalizedParameters
 from .policy import ParameterPolicy, ParameterPolicyConfig
 from .replay import ReplayTrajectory
 from .spectral import analyze_tremor_band
@@ -31,6 +32,7 @@ class Stage3ComparisonReport:
     methods: Dict[str, MethodMetrics]
     adaptation_history: Dict[str, list[dict]]
     spectral_residual_diagnostics: Dict[str, dict]
+    parameter_stability: Dict[str, dict]
 
     def to_dict(self) -> dict:
         return {
@@ -53,6 +55,7 @@ class Stage3ComparisonReport:
             "methods": {name: asdict(metrics) for name, metrics in self.methods.items()},
             "adaptation_history": self.adaptation_history,
             "spectral_residual_diagnostics": self.spectral_residual_diagnostics,
+            "parameter_stability": self.parameter_stability,
         }
 
     def write_json(self, path: str | Path) -> None:
@@ -73,11 +76,14 @@ def compare_stage3_trajectory(
     settling_tolerance_px: float = 2.0,
     spectral_band_hz: tuple[float, float] | None = None,
     spectral_min_samples: int = 64,
+    personalized_parameters: PersonalizedParameters | None = None,
 ) -> Stage3ComparisonReport:
     if not isinstance(trajectory, ReplayTrajectory):
         raise ValidationError("trajectory must be ReplayTrajectory.")
     if not isinstance(parameters, FilterParameters):
         raise ValidationError("parameters must be FilterParameters.")
+    if personalized_parameters is not None and not isinstance(personalized_parameters, PersonalizedParameters):
+        raise ValidationError("personalized_parameters must be PersonalizedParameters or None.")
     if trajectory_source not in {"synthetic", "manual", "recorded"}:
         raise ValidationError("trajectory_source must be synthetic, manual or recorded.")
     frames = tuple(trajectory.replay())
@@ -89,9 +95,18 @@ def compare_stage3_trajectory(
         "rsa_kalman": AdaptiveKalmanFilter(),
     }
     combined = ContextAwareAdaptiveFilter(provider, ParameterPolicy(policy_config))
+    personalized_pipeline = None
+    if personalized_parameters is not None:
+        personalized_pipeline = ContextAwareAdaptiveFilter(
+            ScriptedContextProvider(context_values), ParameterPolicy(policy_config),
+        )
+        personalized_pipeline.apply_personalized_parameters(personalized_parameters)
     outputs = {"raw": [(frame, frame.sample.x_px, frame.sample.y_px) for frame in frames]}
     durations = {"ema": [], "standard_kalman": [], "rsa_kalman": [], "context_aware_adaptive": []}
     histories = {"rsa_kalman": [], "context_aware_adaptive": []}
+    if personalized_pipeline is not None:
+        durations["personalized_context_aware"] = []
+        histories["personalized_context_aware"] = []
 
     for name, filter_instance in filters.items():
         method_output = []
@@ -128,6 +143,28 @@ def compare_stage3_trajectory(
         })
     outputs["context_aware_adaptive"] = method_output
 
+    if personalized_pipeline is not None:
+        method_output = []
+        for frame in frames:
+            if frame.reset_reason is not None:
+                personalized_pipeline.reset(frame.reset_reason)
+            start = perf_counter_ns()
+            result = personalized_pipeline.update(frame.sample, parameters)
+            durations["personalized_context_aware"].append(perf_counter_ns() - start)
+            method_output.append((frame, result.x_px, result.y_px))
+            snapshot = personalized_pipeline.adaptation_snapshot
+            policy_entry = personalized_pipeline.policy.history[-1]
+            histories["personalized_context_aware"].append({
+                **_snapshot_record(snapshot, frame.sample.timestamp_s),
+                "context_status": personalized_pipeline.last_context_status,
+                "context_label": policy_entry.context_label,
+                "context_source": policy_entry.context_source,
+                "active_policy_label": policy_entry.active_label,
+                "base_process_noise": policy_entry.parameters.process_noise,
+                "base_measurement_noise_px2": policy_entry.parameters.measurement_noise_px2,
+            })
+        outputs["personalized_context_aware"] = method_output
+
     metrics = {
         name: _measure(values, durations.get(name), max_lag_s, settling_tolerance_px)
         for name, values in outputs.items()
@@ -159,6 +196,11 @@ def compare_stage3_trajectory(
                 residuals, band_hz=spectral_band_hz, min_samples=spectral_min_samples
             )
             spectral[method] = asdict(diagnostic)
+    parameter_stability = {
+        method: _parameter_stability(histories[method])
+        for method in ("context_aware_adaptive", "personalized_context_aware")
+        if method in histories
+    }
     context_script = [
         {
             "label": item.label,
@@ -170,8 +212,21 @@ def compare_stage3_trajectory(
     ]
     return Stage3ComparisonReport(
         scenario, trajectory_source, len(frames), max_lag_s, settling_tolerance_px,
-        context_script, metrics, histories, spectral,
+        context_script, metrics, histories, spectral, parameter_stability,
     )
+
+
+def _parameter_stability(entries: list[dict]) -> dict:
+    output = {}
+    for name, key in (("process_noise", "base_process_noise"), ("measurement_noise_px2", "base_measurement_noise_px2")):
+        values = [float(item[key]) for item in entries if key in item]
+        changes = [abs(b - a) / max(abs(a), 1e-12) for a, b in zip(values, values[1:])]
+        output[name] = {
+            "minimum": min(values) if values else None,
+            "maximum": max(values) if values else None,
+            "maximum_relative_step": max(changes) if changes else 0.0,
+        }
+    return output
 
 
 def _snapshot_record(snapshot, timestamp_s):

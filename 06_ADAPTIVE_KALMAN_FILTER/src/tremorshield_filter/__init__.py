@@ -1,6 +1,19 @@
 """Stage 1 contracts and replay utilities for TremorShield filtering."""
 
 from .analysis import MotionAnalyzer
+from .calibration import (
+    CalibrationConfig,
+    CalibrationIncompleteError,
+    CalibrationMetrics,
+    CalibrationResult,
+    CalibrationSession,
+    CalibrationState,
+    CalibrationTask,
+    CalibrationValidation,
+    SamplingQuality,
+    calculate_calibration_metrics,
+)
+from .calibration_experiments import build_synthetic_calibration, run_stage6_validation
 from .comparison import ComparisonReport, MethodMetrics, compare_trajectory
 from .experiments import build_reference_scenarios, run_reference_suite
 from .filters import (
@@ -13,6 +26,19 @@ from .filters import (
 )
 from .context import ContextProvider, ScriptedContextProvider
 from .pipeline import ContextAwareAdaptiveFilter
+from .personalization import (
+    PersonalizedParameters,
+    PersonalizationBounds,
+    estimate_personalized_parameters,
+)
+from .profiles import (
+    ProfileError,
+    ProfileLoadResult,
+    ProfileStore,
+    UserCalibrationProfile,
+    create_profile,
+    recalibrate_profile,
+)
 from .policy import ParameterHistoryEntry, ParameterPolicy, ParameterPolicyConfig
 from .recorded import DatasetProvenance, RecordedTrajectory
 from .recorded_experiments import compare_recorded_trajectory, write_recorded_comparison
@@ -32,11 +58,32 @@ from .types import (
 )
 
 __all__ = [
+    "CalibrationConfig",
+    "CalibrationIncompleteError",
+    "CalibrationMetrics",
+    "CalibrationResult",
+    "CalibrationSession",
+    "CalibrationState",
+    "CalibrationTask",
+    "CalibrationValidation",
+    "SamplingQuality",
+    "calculate_calibration_metrics",
+    "build_synthetic_calibration",
+    "run_stage6_validation",
     "DiscontinuityReason",
     "AdaptiveKalmanFilter",
     "AdaptationSnapshot",
     "ComparisonReport",
     "ContextAwareAdaptiveFilter",
+    "PersonalizedParameters",
+    "PersonalizationBounds",
+    "estimate_personalized_parameters",
+    "ProfileError",
+    "ProfileLoadResult",
+    "ProfileStore",
+    "UserCalibrationProfile",
+    "create_profile",
+    "recalibrate_profile",
     "ContextProvider",
     "DatasetProvenance",
     "FilterParameters",

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Iterable
 
 from .experiments import default_stage2_parameters
+from .personalization import PersonalizedParameters
 from .recorded import RecordedTrajectory
 from .stage3_comparison import compare_stage3_trajectory
 from .types import FilterParameters, InteractionContext, ValidationError
@@ -19,10 +20,13 @@ def compare_recorded_trajectory(
     contexts: Iterable[InteractionContext] = (),
     max_lag_s: float = 0.5,
     settling_tolerance_px: float = 2.0,
+    personalized_parameters: PersonalizedParameters | None = None,
 ) -> dict:
     if not isinstance(dataset, RecordedTrajectory):
         raise ValidationError("dataset must be a provenance-validated RecordedTrajectory.")
     params = parameters or default_stage2_parameters()
+    if personalized_parameters is not None and not isinstance(personalized_parameters, PersonalizedParameters):
+        raise ValidationError("personalized_parameters must be PersonalizedParameters or None.")
     context_rows = tuple(contexts)
     report = compare_stage3_trajectory(
         dataset.trajectory,
@@ -32,6 +36,7 @@ def compare_recorded_trajectory(
         trajectory_source="recorded",
         max_lag_s=max_lag_s,
         settling_tolerance_px=settling_tolerance_px,
+        personalized_parameters=personalized_parameters,
     )
     return {
         "schema_version": 1,
@@ -47,6 +52,10 @@ def compare_recorded_trajectory(
             },
             "max_lag_s": max_lag_s,
             "settling_tolerance_px": settling_tolerance_px,
+            "personalized_parameters": None if personalized_parameters is None else {
+                name: getattr(personalized_parameters, name)
+                for name in PersonalizedParameters.__dataclass_fields__
+            },
             "context_script": [
                 {
                     "label": item.label,
