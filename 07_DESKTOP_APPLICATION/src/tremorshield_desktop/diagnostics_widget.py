@@ -172,4 +172,3 @@ class DiagnosticsWidget(QWidget):
             self._worker = None
             self.refresh_button.setEnabled(True)
         worker.deleteLater()
-
