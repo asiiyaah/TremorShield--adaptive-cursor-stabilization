@@ -2,6 +2,8 @@
 
 from pathlib import Path
 from typing import Dict, List, Tuple
+from datetime import datetime, timezone
+from time import perf_counter
 
 import numpy as np
 import pandas as pd
@@ -27,33 +29,23 @@ TRIAL_KEYS = [
 
 TASK_TO_FINAL_LABEL = {
     # Navigation
-    "normal": "navigation",
-    "fast": "navigation",
-    "slow": "navigation",
+    "normal": "Navigation",
+    "fast": "Navigation",
+    "slow": "Navigation",
 
-    # Clicking
-    "click": "clicking",
-    "double_click": "clicking",
+    # Clicking + target selection merged
+    "click": "Clicking",
+    "double_click": "Clicking",
+    "precision": "Clicking",
+    "target_selection": "Clicking",
 
-    "drag": "dragging",
+    "drag": "Dragging",
 
-    "precision": "target_selection",
-
-    "target_selection": "target_selection",
-
-    "idle": "idle",
+    "idle": "Idle",
 }
 
 
-FINAL_LABELS = [
-    "navigation",
-    "clicking",
-    "dragging",
-    "precision",
-    "target_selection",
-    "idle"
-]
-
+FINAL_LABELS = ["Navigation", "Clicking", "Dragging", "Idle"]
 
 # REQUIRED SOURCE COLUMNS
 
@@ -82,13 +74,21 @@ OBSERVED_KINEMATIC_COLUMNS = [
 
 # TIMESTAMP HANDLING
 
-def add_elapsed_seconds(trial_df: pd.DataFrame) -> pd.DataFrame:
+def add_elapsed_seconds(
+    trial_df: pd.DataFrame,
+    timestamp_unit: str,
+) -> pd.DataFrame:
     """
     Create elapsed_sec relative to the beginning of one trial.
 
-    Handles timestamps represented approximately in seconds
-    or milliseconds.
+    The caller must declare whether source timestamps are seconds
+    or milliseconds. The unit is never inferred from sample intervals.
     """
+
+    if timestamp_unit not in {"seconds", "milliseconds"}:
+        raise ValueError(
+            "timestamp_unit must be 'seconds' or 'milliseconds'."
+        )
 
     df = trial_df.copy()
 
@@ -97,9 +97,9 @@ def add_elapsed_seconds(trial_df: pd.DataFrame) -> pd.DataFrame:
         errors="coerce",
     )
 
-    if timestamp.isna().all():
+    if timestamp.isna().any() or not np.isfinite(timestamp.to_numpy(dtype=float)).all():
         raise ValueError(
-            "Timestamp column contains no valid numeric values."
+            "Timestamp column must contain only finite numeric values."
         )
 
     df["_timestamp_numeric"] = timestamp
@@ -113,19 +113,7 @@ def add_elapsed_seconds(trial_df: pd.DataFrame) -> pd.DataFrame:
         dtype=float
     )
 
-    positive_dt = np.diff(t)
-    positive_dt = positive_dt[positive_dt > 0]
-
-    if len(positive_dt) == 0:
-        scale = 1.0
-    else:
-        median_dt = float(
-            np.median(positive_dt)
-        )
-
-        # ~0.016 sec -> seconds
-        # ~16 ms     -> milliseconds
-        scale = 1000.0 if median_dt > 1.0 else 1.0
+    scale = 1000.0 if timestamp_unit == "milliseconds" else 1.0
 
     df["elapsed_sec"] = (
         df["_timestamp_numeric"]
@@ -195,130 +183,137 @@ def safe_max(values):
     return float(np.max(values))
 
 
+# BUTTON STATE (computed on the whole trial, before windowing)
+
+MAX_TIME_SEC = 5.0   # cap for "never pressed/released yet"
+
+
+def add_button_state_features(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Rebuild the button state from press/release events.
+    Restarts at 0 for each trial and looks only backward in time.
+    Expects df sorted by time with an 'elapsed_sec' column.
+    """
+
+    if "event" not in df.columns:
+        df["button_down"] = 0.0
+        df["time_since_press"] = MAX_TIME_SEC
+        df["time_since_release"] = MAX_TIME_SEC
+        df["hold_duration"] = 0.0
+        return df
+
+    ev = df["event"].astype(str).str.lower().to_numpy()
+    t = df["elapsed_sec"].to_numpy(dtype=float)
+    n = len(df)
+
+    held = np.zeros(n)
+    since_press = np.full(n, MAX_TIME_SEC)
+    since_release = np.full(n, MAX_TIME_SEC)
+
+    cur = 0
+    last_press = None
+    last_release = None
+
+    for i in range(n):
+        if ev[i] == "press":
+            cur = 1
+            last_press = t[i]
+        elif ev[i] == "release":
+            cur = 0
+            last_release = t[i]
+
+        held[i] = cur
+
+        if last_press is not None:
+            since_press[i] = min(t[i] - last_press, MAX_TIME_SEC)
+        if last_release is not None:
+            since_release[i] = min(t[i] - last_release, MAX_TIME_SEC)
+
+    df["button_down"] = held
+    df["time_since_press"] = since_press
+    df["time_since_release"] = since_release
+    df["hold_duration"] = np.where(held == 1, since_press, 0.0)
+
+    return df
+
 # WINDOW CREATION
 
-def create_trial_windows(
+def _prepare_trial_for_windowing(
     trial_df: pd.DataFrame,
+    timestamp_unit: str,
+) -> pd.DataFrame:
+    """Sort once, compute elapsed time, and derive causal button state."""
+    if trial_df.empty:
+        return trial_df.copy()
+    df = add_elapsed_seconds(trial_df, timestamp_unit=timestamp_unit)
+    df = df.reset_index(drop=False).rename(
+        columns={"index": "_original_row_index"}
+    )
+    return add_button_state_features(df)
+
+
+def _iter_trial_window_bounds(
+    df: pd.DataFrame,
     window_size_sec: float = WINDOW_SIZE_SEC,
     stride_sec: float = STRIDE_SEC,
     min_events: int = MIN_EVENTS,
     min_duration_sec: float = MIN_WINDOW_DURATION_SEC,
-) -> Tuple[List[pd.DataFrame], List[Dict]]:
+):
+    """Yield positional [start, stop) slices matching the legacy mask rules."""
+    if df.empty:
+        return
 
-    if trial_df.empty:
-        return [], []
-
-    df = add_elapsed_seconds(
-        trial_df
-    )
-
-    df = df.reset_index(
-        drop=False
-    ).rename(
-        columns={
-            "index": "_original_row_index"
-        }
-    )
-
-    t = df["elapsed_sec"].to_numpy(
-        dtype=float
-    )
-
-    if len(t) == 0:
-        return [], []
-
-    trial_start = float(t.min())
-    trial_end = float(t.max())
-
+    times = df["elapsed_sec"].to_numpy(dtype=float)
+    trial_start = float(times.min())
+    trial_end = float(times.max())
     duration = trial_end - trial_start
 
     if duration < min_duration_sec:
-
         if len(df) >= min_events:
-
-            metadata = {
+            yield 0, len(df), {
                 "window_start_sec": trial_start,
                 "window_end_sec": trial_end,
                 "window_duration_sec": duration,
                 "n_events": len(df),
             }
+        return
 
-            return [df.copy()], [metadata]
-
-        return [], []
-
-    windows = []
-    metadata_rows = []
-
-    starts = np.arange(
-        trial_start,
-        trial_end + stride_sec,
-        stride_sec,
-    )
-
-    for start in starts:
-
-        end = (
-            start
-            + window_size_sec
-        )
-
-        mask = (
-            (df["elapsed_sec"] >= start)
-            &
-            (df["elapsed_sec"] < end)
-        )
-
-        window = df.loc[mask].copy()
-
-        if window.empty:
+    # times are sorted by add_elapsed_seconds(); searchsorted finds the same
+    # inclusive-start/exclusive-end rows as the old full-column Boolean mask.
+    for start in np.arange(trial_start, trial_end + stride_sec, stride_sec):
+        end = start + window_size_sec
+        lo = int(np.searchsorted(times, start, side="left"))
+        hi = int(np.searchsorted(times, end, side="left"))
+        if hi <= lo or hi - lo < min_events:
             continue
-
-        actual_start = float(
-            window["elapsed_sec"].min()
-        )
-
-        actual_end = float(
-            window["elapsed_sec"].max()
-        )
-
-        actual_duration = (
-            actual_end
-            - actual_start
-        )
-
-        if len(window) < min_events:
+        actual_duration = float(times[hi - 1] - times[lo])
+        if actual_duration < min_duration_sec:
             continue
+        yield lo, hi, {
+            "window_start_sec": float(start),
+            "window_end_sec": float(end),
+            "window_duration_sec": actual_duration,
+            "n_events": hi - lo,
+        }
 
-        if (
-            actual_duration
-            < min_duration_sec
-        ):
-            continue
 
-        windows.append(window)
-
-        metadata_rows.append(
-            {
-                "window_start_sec": float(
-                    start
-                ),
-                "window_end_sec": float(
-                    end
-                ),
-                "window_duration_sec": float(
-                    actual_duration
-                ),
-                "n_events": int(
-                    len(window)
-                ),
-            }
-        )
-
-    return (
-        windows,
-        metadata_rows,
-    )
+def create_trial_windows(
+    trial_df: pd.DataFrame,
+    timestamp_unit: str,
+    window_size_sec: float = WINDOW_SIZE_SEC,
+    stride_sec: float = STRIDE_SEC,
+    min_events: int = MIN_EVENTS,
+    min_duration_sec: float = MIN_WINDOW_DURATION_SEC,
+) -> Tuple[List[pd.DataFrame], List[Dict]]:
+    """Return the existing DataFrame API using efficient sorted row slices."""
+    df = _prepare_trial_for_windowing(trial_df, timestamp_unit)
+    windows, metadata_rows = [], []
+    for lo, hi, metadata in _iter_trial_window_bounds(
+        df, window_size_sec, stride_sec, min_events, min_duration_sec
+    ):
+        windows.append(df.iloc[lo:hi].copy())
+        metadata_rows.append(metadata)
+    return windows, metadata_rows
 
 
 # FEATURE EXTRACTION
@@ -736,8 +731,248 @@ def extract_window_features(
         features[
             "y_range"
         ] = np.nan
+        # Button-state features
 
+    if "button_down" in window.columns:
+
+        bd = window["button_down"].to_numpy(dtype=float)
+
+        features["held_fraction"] = float(np.mean(bd))
+        features["held_at_start"] = float(bd[0])
+        features["held_at_end"] = float(bd[-1])
+        features["n_button_changes"] = int(
+            np.abs(np.diff(bd)).sum()
+        )
+
+        features["hold_duration_end"] = float(
+            window["hold_duration"].iloc[-1]
+        )
+        features["time_since_press_end"] = float(
+            window["time_since_press"].iloc[-1]
+        )
+        features["time_since_release_end"] = float(
+            window["time_since_release"].iloc[-1]
+        )
+
+        path_held = 0.0
+        held_ratio = 0.0
+
+        if (
+            len(bd) > 1
+            and "observed_x" in window.columns
+            and "observed_y" in window.columns
+        ):
+            xs = pd.to_numeric(
+                window["observed_x"], errors="coerce"
+            ).to_numpy(dtype=float)
+            ys = pd.to_numeric(
+                window["observed_y"], errors="coerce"
+            ).to_numpy(dtype=float)
+
+            step = np.hypot(np.diff(xs), np.diff(ys))
+            held_step = bd[1:] == 1
+
+            path_held = float(np.nansum(step[held_step]))
+            total_path = float(np.nansum(step))
+
+            if total_path > 0:
+                held_ratio = path_held / total_path
+
+        features["path_while_held"] = path_held
+        features["held_move_ratio"] = held_ratio
     return features
+
+
+# PREPARED ARRAY FEATURE EXTRACTION
+
+_FEATURE_NUMERIC_COLUMNS = (
+    "elapsed_sec", "velocity_observed", "vx_observed", "vy_observed",
+    "dx_observed", "dy_observed", "acceleration_observed",
+    "direction_change_observed", "observed_x", "observed_y",
+    "button_down", "hold_duration", "time_since_press",
+    "time_since_release",
+)
+
+
+def _prepare_feature_arrays(df: pd.DataFrame) -> Dict[str, np.ndarray]:
+    """Convert each trial column once instead of once per overlapping window."""
+    prepared = {}
+    for column in _FEATURE_NUMERIC_COLUMNS:
+        if column in df.columns:
+            prepared[column] = pd.to_numeric(
+                df[column], errors="coerce"
+            ).to_numpy(dtype=float, na_value=np.nan)
+    if "event" in df.columns:
+        prepared["_event_lower"] = (
+            df["event"].astype(str).str.lower().to_numpy()
+        )
+    return prepared
+
+
+def _feature_values(
+    arrays: Dict[str, np.ndarray], column: str, start: int, stop: int
+) -> np.ndarray:
+    values = arrays.get(column)
+    if values is None:
+        return np.array([], dtype=float)
+    values = values[start:stop]
+    return values[np.isfinite(values)]
+
+
+def _feature_mean(values: np.ndarray) -> float:
+    return float(np.mean(values)) if len(values) else np.nan
+
+
+def _feature_std(values: np.ndarray) -> float:
+    return float(np.std(values)) if len(values) else np.nan
+
+
+def _feature_median(values: np.ndarray) -> float:
+    return float(np.median(values)) if len(values) else np.nan
+
+
+def _feature_percentile(values: np.ndarray, percentile: float) -> float:
+    return float(np.percentile(values, percentile)) if len(values) else np.nan
+
+
+def _extract_window_features_from_arrays(
+    arrays: Dict[str, np.ndarray], start: int, stop: int
+) -> Dict:
+    """Fast equivalent of extract_window_features over a prepared trial slice."""
+    features = {}
+    elapsed = _feature_values(arrays, "elapsed_sec", start, stop)
+    features["window_duration_sec"] = (
+        float(np.max(elapsed) - np.min(elapsed)) if len(elapsed) else np.nan
+    )
+    features["n_events"] = int(stop - start)
+
+    events = arrays.get("_event_lower")
+    if events is None:
+        features["n_move_events"] = 0
+        features["n_press_events"] = 0
+        features["n_release_events"] = 0
+        features["n_double_click_events"] = 0
+    else:
+        event_slice = events[start:stop]
+        features["n_move_events"] = int(np.count_nonzero(event_slice == "move"))
+        features["n_press_events"] = int(np.count_nonzero(event_slice == "press"))
+        features["n_release_events"] = int(np.count_nonzero(event_slice == "release"))
+        features["n_double_click_events"] = int(
+            np.count_nonzero(event_slice == "double_click")
+        )
+
+    velocity = _feature_values(arrays, "velocity_observed", start, stop)
+    features["velocity_mean"] = _feature_mean(velocity)
+    features["velocity_std"] = _feature_std(velocity)
+    features["velocity_median"] = _feature_median(velocity)
+    features["velocity_p10"] = _feature_percentile(velocity, 10)
+    features["velocity_p90"] = _feature_percentile(velocity, 90)
+    features["velocity_max"] = float(np.max(velocity)) if len(velocity) else np.nan
+
+    vx = _feature_values(arrays, "vx_observed", start, stop)
+    vy = _feature_values(arrays, "vy_observed", start, stop)
+    features["vx_mean"] = _feature_mean(vx)
+    features["vx_std"] = _feature_std(vx)
+    features["vy_mean"] = _feature_mean(vy)
+    features["vy_std"] = _feature_std(vy)
+
+    dx = _feature_values(arrays, "dx_observed", start, stop)
+    dy = _feature_values(arrays, "dy_observed", start, stop)
+    features["dx_mean"] = _feature_mean(dx)
+    features["dx_std"] = _feature_std(dx)
+    features["dy_mean"] = _feature_mean(dy)
+    features["dy_std"] = _feature_std(dy)
+
+    acceleration = _feature_values(arrays, "acceleration_observed", start, stop)
+    features["acceleration_mean"] = _feature_mean(acceleration)
+    features["acceleration_std"] = _feature_std(acceleration)
+    features["acceleration_median"] = _feature_median(acceleration)
+    features["acceleration_p90"] = _feature_percentile(acceleration, 90)
+    features["acceleration_max"] = (
+        float(np.max(acceleration)) if len(acceleration) else np.nan
+    )
+
+    direction = _feature_values(arrays, "direction_change_observed", start, stop)
+    features["direction_change_mean"] = _feature_mean(direction)
+    features["direction_change_std"] = _feature_std(direction)
+    features["direction_change_median"] = _feature_median(direction)
+    features["direction_change_p90"] = _feature_percentile(direction, 90)
+
+    if len(dx) and len(dy):
+        n = min(len(dx), len(dy))
+        path_length = float(np.sum(np.sqrt(dx[:n] ** 2 + dy[:n] ** 2)))
+        net_dx, net_dy = float(np.sum(dx)), float(np.sum(dy))
+        net_displacement = float(np.sqrt(net_dx ** 2 + net_dy ** 2))
+    else:
+        path_length = np.nan
+        net_displacement = np.nan
+    features["path_length"] = path_length
+    features["net_displacement"] = net_displacement
+    features["path_straightness"] = (
+        net_displacement / path_length
+        if np.isfinite(path_length) and np.isfinite(net_displacement) and path_length > 0
+        else np.nan
+    )
+
+    if len(velocity):
+        positive_velocity = velocity[velocity > 0]
+        if len(positive_velocity):
+            threshold = 0.10 * np.median(positive_velocity)
+            features["pause_ratio"] = float(np.mean(velocity <= threshold))
+        else:
+            features["pause_ratio"] = 1.0
+    else:
+        features["pause_ratio"] = np.nan
+
+    x = _feature_values(arrays, "observed_x", start, stop)
+    y = _feature_values(arrays, "observed_y", start, stop)
+    features["x_std"] = _feature_std(x)
+    features["y_std"] = _feature_std(y)
+    features["x_range"] = float(np.max(x) - np.min(x)) if len(x) else np.nan
+    features["y_range"] = float(np.max(y) - np.min(y)) if len(y) else np.nan
+
+    if "button_down" in arrays:
+        bd = arrays["button_down"][start:stop]
+        features["held_fraction"] = float(np.mean(bd))
+        features["held_at_start"] = float(bd[0])
+        features["held_at_end"] = float(bd[-1])
+        features["n_button_changes"] = int(np.abs(np.diff(bd)).sum())
+        features["hold_duration_end"] = float(arrays["hold_duration"][stop - 1])
+        features["time_since_press_end"] = float(arrays["time_since_press"][stop - 1])
+        features["time_since_release_end"] = float(arrays["time_since_release"][stop - 1])
+
+        path_held = 0.0
+        held_ratio = 0.0
+        if len(bd) > 1 and "observed_x" in arrays and "observed_y" in arrays:
+            xs = arrays["observed_x"][start:stop]
+            ys = arrays["observed_y"][start:stop]
+            step = np.hypot(np.diff(xs), np.diff(ys))
+            held_step = bd[1:] == 1
+            path_held = float(np.nansum(step[held_step]))
+            total_path = float(np.nansum(step))
+            if total_path > 0:
+                held_ratio = path_held / total_path
+        features["path_while_held"] = path_held
+        features["held_move_ratio"] = held_ratio
+    return features
+
+
+def _flush_event_window_batch(
+    event_rows: List[pd.DataFrame],
+    event_path: Path,
+    append: bool,
+) -> bool:
+    if not event_rows:
+        return append
+    batch = pd.concat(event_rows, ignore_index=True)
+    batch.to_csv(
+        event_path,
+        mode="a" if append else "w",
+        header=not append,
+        index=False,
+    )
+    event_rows.clear()
+    return True
 
 
 # PROCESS ONE DATASET
@@ -746,8 +981,11 @@ def process_dataset(
     input_csv: str,
     output_dir: str,
     split_name: str,
+    timestamp_unit: str,
+    write_event_windows: bool = True,
 ) -> None:
 
+    processing_started = perf_counter()
     input_path = Path(input_csv)
     output_path = Path(output_dir)
 
@@ -764,7 +1002,8 @@ def process_dataset(
     print("=" * 75)
 
     df = pd.read_csv(
-        input_path
+        input_path,
+        dtype={"drag": "boolean"},
     )
 
     print(
@@ -813,21 +1052,32 @@ def process_dataset(
             f"{unknown_tasks}"
         )
 
-    # Deterministic ordering
+    # Keep clean and synthetic-tremor renderings separate when a split contains
+    # both versions of the same participant/session/trial (notably test A/B).
+    condition_column = next(
+        (name for name in ("tremor_status", "tremor_applied") if name in df.columns),
+        None,
+    )
+    window_group_keys = list(TRIAL_KEYS)
+    if condition_column is not None:
+        window_group_keys.append(condition_column)
 
+    # Deterministic ordering
     df = df.sort_values(
-        TRIAL_KEYS + ["timestamp"],
+        window_group_keys + ["timestamp"],
         kind="mergesort",
     ).reset_index(
         drop=True
     )
 
     # Window storage
-    
-
     ml_rows = []
-    event_window_rows = []
+    event_window_rows = [] if write_event_windows else None
     window_index_rows = []
+    event_path = output_path / f"{split_name}_windowed_events.csv"
+    if write_event_windows and event_path.exists():
+        raise FileExistsError(f"Refusing to overwrite existing event windows: {event_path}")
+    event_file_started = False
 
     total_trials = 0
     trials_with_windows = 0
@@ -836,7 +1086,7 @@ def process_dataset(
     excluded_idle_windows = 0
 
     grouped = df.groupby(
-        TRIAL_KEYS,
+        window_group_keys,
         sort=False,
         dropna=False,
     )
@@ -847,15 +1097,8 @@ def process_dataset(
 
         total_trials += 1
 
-        trial_df = trial_df.copy()
-
-        task = (
-            str(
-                trial_df["task"].iloc[0]
-            )
-            .lower()
-            .strip()
-        )
+        original_task = trial_df["task"].iloc[0]
+        task = str(original_task).lower().strip()
 
         final_label = (
             TASK_TO_FINAL_LABEL[
@@ -865,16 +1108,17 @@ def process_dataset(
             else None
         )
 
-        windows, metadata = (
-            create_trial_windows(
-                trial_df
-            )
+        prepared_trial = _prepare_trial_for_windowing(
+            trial_df,
+            timestamp_unit=timestamp_unit,
         )
+        window_bounds = list(_iter_trial_window_bounds(prepared_trial))
 
-        if not windows:
+        if not window_bounds:
             continue
 
         trials_with_windows += 1
+        feature_arrays = _prepare_feature_arrays(prepared_trial)
 
         participant_id = (
             trial_df[
@@ -897,23 +1141,15 @@ def process_dataset(
         # Tremor status
 
         if "tremor_status" in trial_df.columns:
-
-            tremor_status = int(
-                trial_df[
-                    "tremor_status"
-                ].iloc[0]
-            )
+            status_value = trial_df["tremor_status"].iloc[0]
+            tremor_status = int(status_value) if pd.notna(status_value) else np.nan
 
         elif (
             "tremor_applied"
             in trial_df.columns
         ):
-
-            tremor_status = int(
-                trial_df[
-                    "tremor_applied"
-                ].iloc[0]
-            )
+            status_value = trial_df["tremor_applied"].iloc[0]
+            tremor_status = int(status_value) if pd.notna(status_value) else np.nan
 
         else:
 
@@ -921,21 +1157,19 @@ def process_dataset(
 
         # Window loop
 
-        for local_idx, (
-            window,
-            meta,
-        ) in enumerate(
-            zip(
-                windows,
-                metadata,
-            )
-        ):
+        for local_idx, (start_pos, stop_pos, meta) in enumerate(window_bounds):
 
+            condition_token = (
+                f"TS{int(tremor_status)}_"
+                if pd.notna(tremor_status)
+                else ""
+            )
             window_id = (
                 f"{split_name}_"
                 f"{participant_id}_"
                 f"{session_id}_"
                 f"{trial_id}_"
+                f"{condition_token}"
                 f"W{local_idx:04d}"
             )
 
@@ -943,71 +1177,26 @@ def process_dataset(
 
             # Event-level window data
 
-            event_window = (
-                window.copy()
+            features = _extract_window_features_from_arrays(
+                feature_arrays, start_pos, stop_pos
             )
-
-            event_window[
-                "window_id"
-            ] = window_id
-
-            event_window[
-                "window_task"
-            ] = task
-
-            event_window[
-                "final_label"
-            ] = (
-                final_label
-                if final_label is not None
-                else "excluded"
-            )
-
-            event_window[
-                "window_tremor_status"
-            ] = tremor_status
-
-            event_window[
-                "window_start_sec"
-            ] = meta[
-                "window_start_sec"
-            ]
-
-            event_window[
-                "window_end_sec"
-            ] = meta[
-                "window_end_sec"
-            ]
-
-            event_window[
-                "window_duration_sec"
-            ] = meta[
-                "window_duration_sec"
-            ]
-
-            event_window[
-                "window_n_events"
-            ] = meta[
-                "n_events"
-            ]
-
-            event_window_rows.append(
-                event_window
-            )
-
-            
-
-            
-
-          
-
-            features = (
-                extract_window_features(
-                    window
+            if write_event_windows:
+                event_window = prepared_trial.iloc[start_pos:stop_pos].copy()
+                event_metadata = pd.DataFrame(
+                    {
+                        "window_id": window_id,
+                        "window_task": original_task,
+                        "final_label": final_label or "excluded",
+                        "window_tremor_status": tremor_status,
+                        "window_start_sec": meta["window_start_sec"],
+                        "window_end_sec": meta["window_end_sec"],
+                        "window_duration_sec": meta["window_duration_sec"],
+                        "window_n_events": meta["n_events"],
+                    },
+                    index=event_window.index,
                 )
-            )
-
-           
+                event_window = pd.concat([event_window, event_metadata], axis=1)
+                event_window_rows.append(event_window)
 
             row = {
                 "window_id": window_id,
@@ -1026,9 +1215,9 @@ def process_dataset(
                 # Original task retained
                 # for traceability.
                 "original_task":
-                    task,
+                    original_task,
 
-                # Final five-class label.
+                # Approved final four-class label.
                 "label":
                     final_label,
 
@@ -1077,7 +1266,7 @@ def process_dataset(
                         trial_id,
 
                     "original_task":
-                        task,
+                        original_task,
 
                     "label":
                         final_label,
@@ -1107,6 +1296,11 @@ def process_dataset(
                 }
             )
 
+            if write_event_windows and len(event_window_rows) >= 256:
+                event_file_started = _flush_event_window_batch(
+                    event_window_rows, event_path, event_file_started
+                )
+
     # CREATE DATAFRAMES
 
     if not ml_rows:
@@ -1120,26 +1314,16 @@ def process_dataset(
         ml_rows
     )
 
-    event_df = pd.concat(
-        event_window_rows,
-        ignore_index=True,
-    )
+    if write_event_windows:
+        event_file_started = _flush_event_window_batch(
+            event_window_rows, event_path, event_file_started
+        )
 
     index_df = pd.DataFrame(
         window_index_rows
     )
 
     # SAVE COMPLETE EVENT-LEVEL WINDOWS
-
-    event_path = (
-        output_path
-        / f"{split_name}_windowed_events.csv"
-    )
-
-    event_df.to_csv(
-        event_path,
-        index=False,
-    )
 
     # SAVE ML DATASET
 
@@ -1211,6 +1395,11 @@ def process_dataset(
     )
 
     print(
+        f"Processing duration    : "
+        f"{perf_counter() - processing_started:.2f} seconds"
+    )
+
+    print(
         f"Trials with windows    : "
         f"{trials_with_windows:,}"
     )
@@ -1250,9 +1439,8 @@ def process_dataset(
 
     print()
     print("Files written:")
-    print(
-        f"  {event_path}"
-    )
+    if write_event_windows:
+        print(f"  {event_path}")
 
     print(
         f"  {ml_path}"
@@ -1300,8 +1488,22 @@ def main():
 
     parser.add_argument(
         "--outdir",
-        default="data/final/windows",
+        default=None,
         help="Output directory",
+    )
+
+    parser.add_argument(
+        "--train-timestamp-unit",
+        required=True,
+        choices=("seconds", "milliseconds"),
+        help="Declared unit for timestamps in the training combined CSV.",
+    )
+
+    parser.add_argument(
+        "--test-timestamp-unit",
+        required=True,
+        choices=("seconds", "milliseconds"),
+        help="Declared unit for timestamps in the test combined CSV.",
     )
 
     parser.add_argument(
@@ -1332,7 +1534,35 @@ def main():
         help="Minimum window duration.",
     )
 
+    parser.add_argument(
+        "--skip-event-windows",
+        action="store_true",
+        help=(
+            "Skip the large event-level expanded CSV; feature rows and window "
+            "index are unchanged."
+        ),
+    )
+
     args = parser.parse_args()
+
+    ml_root = Path(__file__).resolve().parents[1]
+    repo_root = ml_root.parent
+    if args.outdir is None:
+        output_dir = (
+            ml_root / "runs"
+            / ("windowing_" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"))
+        )
+    else:
+        output_dir = Path(args.outdir).expanduser()
+        if not output_dir.is_absolute():
+            output_dir = repo_root / output_dir
+    output_dir = output_dir.resolve()
+    if output_dir.exists() and any(output_dir.iterdir()):
+        raise FileExistsError(
+            f"Refusing to overwrite a non-empty window output directory: {output_dir}. "
+            "Choose a new --outdir."
+        )
+    args.outdir = str(output_dir)
 
     # Global configuration.
     global WINDOW_SIZE_SEC
@@ -1362,6 +1592,8 @@ def main():
         input_csv=args.train,
         output_dir=args.outdir,
         split_name="train",
+        timestamp_unit=args.train_timestamp_unit,
+        write_event_windows=not args.skip_event_windows,
     )
 
  
@@ -1370,6 +1602,8 @@ def main():
         input_csv=args.test,
         output_dir=args.outdir,
         split_name="test",
+        timestamp_unit=args.test_timestamp_unit,
+        write_event_windows=not args.skip_event_windows,
     )
 
     print()

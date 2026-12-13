@@ -43,14 +43,12 @@ def _unit_normals(x: np.ndarray, y: np.ndarray, dt: np.ndarray) -> Tuple[np.ndar
     nx[valid] = -vy[valid] / speed[valid]
     ny[valid] = vx[valid] / speed[valid]
 
-    nx_s = pd.Series(nx).ffill().bfill()
-    ny_s = pd.Series(ny).ffill().bfill()
+    # Carry the most recent observed direction forward. Leading samples with
+    # no prior direction use a fixed neutral fallback; backfilling here would
+    # use future trajectory observations to orient earlier synthetic rows.
+    nx_s = pd.Series(nx).ffill().fillna(0.0)
+    ny_s = pd.Series(ny).ffill().fillna(1.0)
     nx = nx_s.to_numpy().copy()  # .copy(): to_numpy() can return a read-only view
     ny = ny_s.to_numpy().copy()
-
-    still_nan = np.isnan(nx)
-    if still_nan.any():
-        nx[still_nan] = 0.0
-        ny[still_nan] = 1.0
 
     return nx, ny

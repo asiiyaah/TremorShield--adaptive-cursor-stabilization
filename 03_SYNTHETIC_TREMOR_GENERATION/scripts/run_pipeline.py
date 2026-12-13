@@ -22,18 +22,30 @@ The original source CSV is never modified.
 
 Usage:
 
-    python run_pipeline.py \
-        --input data/raw/all_participants_cleaned.csv \
-        --outdir data/final
+    python -B 03_SYNTHETIC_TREMOR_GENERATION/scripts/run_pipeline.py \
+        --input 03_SYNTHETIC_TREMOR_GENERATION/data/all_participants_cleaned.csv \
+        --outdir 03_SYNTHETIC_TREMOR_GENERATION/data/runs/<new-run-folder>
 """
 
 import argparse
+import hashlib
+import json
 import os
+import platform
 import subprocess
 import sys
+from pathlib import Path
+from datetime import datetime, timezone
 
 import pandas as pd
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(errors="replace")
+PROJECT_DIR = os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__))
+)
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
+sys.path.insert(0, PROJECT_DIR)
 from src.config import TremorConfig, TRIAL_KEYS
 from src.data_loader import load_data
 from src.anonymize import rename_participants
@@ -48,17 +60,79 @@ from src.validation import validate_dataset
 from src.io_writer import save_outputs
 
 
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def manifest_path(path):
+    path = Path(path).resolve()
+    try:
+        return str(path.relative_to(REPO_ROOT))
+    except ValueError:
+        return path.name
+
+
+def write_pipeline_manifest(input_path, output_dir, cfg, original_df, train_users,
+                            test_users, train_combined, test_combined,
+                            timestamp_unit):
+    """Record data/config provenance without storing participant identity lists."""
+    output_dir = Path(output_dir)
+    train_path = output_dir / "train_combined.csv"
+    test_path = output_dir / "test_combined.csv"
+    try:
+        source_revision = subprocess.check_output(
+            ["git", "-c", f"safe.directory={REPO_ROOT.as_posix()}", "rev-parse", "HEAD"],
+            cwd=REPO_ROOT, text=True, stderr=subprocess.DEVNULL
+        ).strip()
+        working_tree_dirty = bool(subprocess.check_output(
+            ["git", "-c", f"safe.directory={REPO_ROOT.as_posix()}", "status", "--porcelain"],
+            cwd=REPO_ROOT, text=True, stderr=subprocess.DEVNULL
+        ).strip())
+    except (OSError, subprocess.CalledProcessError):
+        source_revision = None
+        working_tree_dirty = None
+    manifest = {
+        "manifest_version": "1.0.0",
+        "created_utc": datetime.now(timezone.utc).isoformat(),
+        "python_version": platform.python_version(),
+        "pandas_version": pd.__version__,
+        "source_revision": source_revision,
+        "working_tree_dirty": working_tree_dirty,
+        "input_path": manifest_path(input_path),
+        "input_sha256": sha256_file(input_path),
+        "input_size_bytes": Path(input_path).stat().st_size,
+        "timestamp_unit": timestamp_unit,
+        "input_rows": int(len(original_df)),
+        "participant_count": int(len(train_users) + len(test_users)),
+        "train_participant_count": len(train_users),
+        "test_participant_count": len(test_users),
+        "train_participant_set_sha256": hashlib.sha256(
+            "\n".join(sorted(train_users)).encode("utf-8")
+        ).hexdigest(),
+        "test_participant_set_sha256": hashlib.sha256(
+            "\n".join(sorted(test_users)).encode("utf-8")
+        ).hexdigest(),
+        "train_output_rows": int(len(train_combined)),
+        "test_output_rows": int(len(test_combined)),
+        "train_output_sha256": sha256_file(train_path),
+        "test_output_sha256": sha256_file(test_path),
+        "configuration": cfg.__dict__,
+    }
+    manifest_file_path = output_dir / "pipeline_manifest.json"
+    with manifest_file_path.open("w", encoding="utf-8") as manifest_file:
+        json.dump(manifest, manifest_file, indent=2)
+    return manifest_file_path
+
+
 # ============================================================
 # IDLE RECONSTRUCTION CONFIGURATION
 # ============================================================
 
-IDLE_SCRIPT = "add_idle_rows.py"
-
-IDLE_FILLED_FILE = os.path.join(
-    "data",
-    "final",
-    "all_participant_cleaned_idle_filled.csv"
-)
+IDLE_SCRIPT = Path(__file__).resolve().with_name("add_idle_rows.py")
 
 
 # ============================================================
@@ -68,6 +142,7 @@ IDLE_FILLED_FILE = os.path.join(
 def run_idle_reconstruction(
     input_file,
     output_file,
+    timestamp_unit,
 ):
     """
     Run add_idle_rows.py before the main TREMORSHIELD pipeline.
@@ -100,7 +175,10 @@ def run_idle_reconstruction(
     # Verify the idle reconstruction script exists
     # --------------------------------------------------------
 
-    if not os.path.exists(IDLE_SCRIPT):
+    input_file = Path(input_file).expanduser().resolve()
+    output_file = Path(output_file).expanduser().resolve()
+
+    if not IDLE_SCRIPT.is_file():
 
         raise FileNotFoundError(
             f"Idle reconstruction script not found:\n"
@@ -114,7 +192,14 @@ def run_idle_reconstruction(
     result = subprocess.run(
         [
             sys.executable,
-            IDLE_SCRIPT,
+            "-B",
+            str(IDLE_SCRIPT),
+            "--input",
+            str(input_file),
+            "--output",
+            str(output_file),
+            "--timestamp-unit",
+            timestamp_unit,
         ],
         check=True,
     )
@@ -151,12 +236,20 @@ def main():
 
     parser.add_argument(
         "--input",
-        default="data/raw/all_participants_cleaned.csv",
+        default=str(REPO_ROOT / "03_SYNTHETIC_TREMOR_GENERATION" / "data" / "all_participants_cleaned.csv"),
+    )
+
+    parser.add_argument(
+        "--timestamp-unit",
+        required=True,
+        choices=("seconds", "milliseconds"),
+        help="Declared unit for timestamps in the cleaned input CSV.",
     )
 
     parser.add_argument(
         "--outdir",
-        default="data/final",
+        default=None,
+        help="Output folder. Defaults to a new timestamped folder under generation data/runs.",
     )
 
     parser.add_argument(
@@ -184,6 +277,34 @@ def main():
     )
 
     args = parser.parse_args()
+
+    input_path = Path(args.input).expanduser()
+    if not input_path.is_absolute():
+        input_path = REPO_ROOT / input_path
+    input_path = input_path.resolve()
+
+    if args.outdir is None:
+        output_dir = (
+            REPO_ROOT / "03_SYNTHETIC_TREMOR_GENERATION" / "data" / "runs"
+            / datetime.now(timezone.utc).strftime("run_%Y%m%dT%H%M%S%fZ")
+        )
+    else:
+        output_dir = Path(args.outdir).expanduser()
+        if not output_dir.is_absolute():
+            output_dir = REPO_ROOT / output_dir
+    output_dir = output_dir.resolve()
+    idle_filled_file = output_dir / "all_participant_cleaned_idle_filled.csv"
+    if not input_path.is_file():
+        raise FileNotFoundError(f"Input cleaned CSV does not exist: {input_path}")
+    if input_path == idle_filled_file:
+        raise ValueError("Pipeline input and idle-reconstruction output must differ.")
+    if output_dir.exists() and any(output_dir.iterdir()):
+        raise FileExistsError(
+            f"Refusing to overwrite a non-empty output directory: {output_dir}. "
+            "Choose a new --outdir."
+        )
+    args.input = str(input_path)
+    args.outdir = str(output_dir)
 
     # ========================================================
     # CONFIGURATION
@@ -227,7 +348,8 @@ def main():
 
     run_idle_reconstruction(
         args.input,
-        IDLE_FILLED_FILE,
+        idle_filled_file,
+        args.timestamp_unit,
     )
 
     # ========================================================
@@ -239,7 +361,7 @@ def main():
     print("=" * 70)
 
     df_idle_filled = load_data(
-        IDLE_FILLED_FILE
+        str(idle_filled_file)
     )
 
     print(
@@ -464,6 +586,18 @@ def main():
         cfg,
     )
 
+    pipeline_manifest_path = write_pipeline_manifest(
+        args.input,
+        args.outdir,
+        cfg,
+        df_original,
+        train_users,
+        test_users,
+        train_combined,
+        test_combined,
+        args.timestamp_unit,
+    )
+
     # ========================================================
     # FINAL SUMMARY
     # ========================================================
@@ -527,6 +661,11 @@ def main():
     print(
         f"Outputs                  : "
         f"{os.path.abspath(args.outdir)}"
+    )
+
+    print(
+        f"Run manifest             : "
+        f"{pipeline_manifest_path}"
     )
 
     print(

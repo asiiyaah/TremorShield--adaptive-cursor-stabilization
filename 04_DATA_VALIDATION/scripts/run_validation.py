@@ -21,23 +21,38 @@ Runs, in order:
 This stage does NOT re-run the tremor injection pipeline.
 It only reads the CSVs already produced by run_pipeline.py.
 
-RobustPDX is optional.
-
-Example:
-
-    python run_validation.py ^
-        --train data/final/train_combined.csv ^
-        --test data/final/test_combined.csv ^
-        --metadata data/final/tremor_metadata.csv ^
-        --outdir data/final/validation ^
-        --robustpdx data/robustpdx/01_raw_dataset.csv
+By default, the runner uses the RobustPDX raw CSV in this phase's data
+folder and the synthetic datasets produced by Phase 03. Command-line paths
+can override those defaults.
 """
 
 
 import argparse
+import sys
 from pathlib import Path
 
 import pandas as pd
+
+# Resolve this stage's source package and the shared generation package from
+# the repository layout, independent of the caller's current working folder.
+VALIDATION_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
+VALIDATION_DATA_ROOT = VALIDATION_ROOT / "data"
+SYNTHETIC_DATA_ROOT = (
+    REPO_ROOT
+    / "03_SYNTHETIC_TREMOR_GENERATION"
+    / "data"
+    / "final"
+)
+ROBUSTPDX_RAW_PATH = (
+    VALIDATION_DATA_ROOT
+    / "robustpdx"
+    / "raw"
+    / "01_raw_dataset (1).csv"
+)
+
+if str(VALIDATION_ROOT) not in sys.path:
+    sys.path.insert(0, str(VALIDATION_ROOT))
 
 from src.config import TremorConfig
 from src.validation_signal import run_signal_validation
@@ -64,25 +79,25 @@ def main():
 
     parser.add_argument(
         "--train",
-        default="data/final/train_combined.csv",
+        default=str(SYNTHETIC_DATA_ROOT / "train_combined.csv"),
         help="Training combined dataset.",
     )
 
     parser.add_argument(
         "--test",
-        default="data/final/test_combined.csv",
+        default=str(SYNTHETIC_DATA_ROOT / "test_combined.csv"),
         help="Testing combined dataset.",
     )
 
     parser.add_argument(
         "--metadata",
-        default="data/final/tremor_metadata.csv",
+        default=str(SYNTHETIC_DATA_ROOT / "tremor_metadata.csv"),
         help="Tremor metadata CSV.",
     )
 
     parser.add_argument(
         "--outdir",
-        default="data/final/validation",
+        default=str(VALIDATION_DATA_ROOT / "results"),
         help="Directory for validation outputs.",
     )
 
@@ -111,10 +126,10 @@ def main():
 
     parser.add_argument(
         "--robustpdx",
-        default=None,
+        default=str(ROBUSTPDX_RAW_PATH),
         help=(
             "Path to the RobustPDX raw CSV "
-            "(01_raw_dataset.csv). Optional."
+            f"(default: {ROBUSTPDX_RAW_PATH})."
         ),
     )
 
@@ -259,10 +274,8 @@ def main():
     print("=" * 70)
 
     # ------------------------------------------------------------
-    # RobustPDX is optional.
-    #
-    # If --robustpdx is not supplied, the validation function
-    # will skip RobustPDX.
+    # The CLI defaults to the local RobustPDX raw CSV. The option remains
+    # overrideable for a different compatible raw dataset.
     # ------------------------------------------------------------
 
     robustpdx_colmap = RobustPDXColumnMap(

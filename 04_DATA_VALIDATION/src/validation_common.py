@@ -4,8 +4,10 @@ from typing import Optional, Tuple
 
 import numpy as np
 
-from src.tremor_model import _unit_normals as compute_unit_normals  # re-export, see below
-from src.config import EPS_DT
+from src._generation_bridge import (
+    EPS_DT,
+    _unit_normals as compute_unit_normals,
+)
 
 
 def transverse_residual(trial_df) -> np.ndarray:

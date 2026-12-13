@@ -17,30 +17,36 @@ Guarantees
 - 30-second idle interval filled
 - prints rows added per participant/trial
 
-Input:
-    data/raw/all_participants_cleaned.csv
+Default input:
+    03_SYNTHETIC_TREMOR_GENERATION/data/all_participants_cleaned.csv
 
-Output:
-    data/final/all_participant_cleaned_idle_filled.csv
+Default output:
+    03_SYNTHETIC_TREMOR_GENERATION/data/final/all_participant_cleaned_idle_filled.csv
+
+Use --input and --output to select explicit files. Input and output must differ.
 """
 
 from pathlib import Path
 from collections import defaultdict
+import argparse
+import sys
+from numbers import Number
 
 import numpy as np
 import pandas as pd
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(errors="replace")
 
 
 # ============================================================
 # CONFIGURATION
 # ============================================================
 
-INPUT_FILE = Path(
-    "data/raw/all_participants_cleaned.csv"
-)
-
-OUTPUT_FILE = Path(
-    "data/final/all_participant_cleaned_idle_filled.csv"
+PROJECT_DIR = Path(__file__).resolve().parents[1]
+DEFAULT_INPUT_FILE = PROJECT_DIR / "data" / "all_participants_cleaned.csv"
+DEFAULT_OUTPUT_FILE = (
+    PROJECT_DIR / "data" / "final" / "all_participant_cleaned_idle_filled.csv"
 )
 
 IDLE_TASK = "idle"
@@ -48,9 +54,24 @@ IDLE_TASK = "idle"
 # Every task is designed for 30 seconds.
 IDLE_DURATION_SEC = 30.0
 
-# 100 Hz = one row every 10 ms.
+# 100 Hz = one row every 10 ms (the timestamp column's unit is preserved).
 SAMPLE_INTERVAL_SEC = 0.010
-SAMPLE_INTERVAL_MS = SAMPLE_INTERVAL_SEC * 1000.0
+
+
+def ensure_nullable_drag(df: pd.DataFrame) -> pd.DataFrame:
+    """Keep drag as pandas BooleanDtype without turning missing into False."""
+    result = df.copy()
+    if "drag" in result.columns:
+        try:
+            result["drag"] = pd.array(result["drag"], dtype="boolean")
+        except (TypeError, ValueError) as exc:
+            raise ValueError("drag must contain only Boolean or missing values.") from exc
+    return result
+
+
+def read_csv_preserving_drag(path) -> pd.DataFrame:
+    """Read CSV with nullable Boolean semantics for drag."""
+    return pd.read_csv(path, dtype={"drag": "boolean"})
 
 
 # ============================================================
@@ -136,16 +157,37 @@ def validate_input(df):
 # DETERMINE IDLE TASK START
 # ============================================================
 
-def get_idle_task_start_ms(trial):
+def get_timestamp_scale(trial, timestamp_unit):
+    """Return timestamp units per second from the declared unit."""
+    if timestamp_unit not in {"seconds", "milliseconds"}:
+        raise ValueError("timestamp_unit must be 'seconds' or 'milliseconds'.")
+    scale = 1000.0 if timestamp_unit == "milliseconds" else 1.0
+    valid = trial[
+        trial["timestamp"].notna() & trial["elapsed_sec"].notna()
+    ]
+    if len(valid) >= 2:
+        timestamp = valid["timestamp"].astype(float).to_numpy()
+        elapsed = valid["elapsed_sec"].astype(float).to_numpy()
+        starts = timestamp - elapsed * scale
+        if not np.isfinite(starts).all() or not np.allclose(
+            starts, np.median(starts), rtol=1e-5, atol=1e-3
+        ):
+            raise ValueError(
+                "Declared timestamp unit conflicts with timestamp/elapsed_sec values."
+            )
+    return scale
+
+
+def get_idle_task_start(trial, timestamp_scale):
     """
     Determine the absolute beginning of the idle task.
 
-    timestamp is in milliseconds.
+    timestamp may be in seconds or milliseconds.
 
     elapsed_sec is relative to task start.
 
         task_start =
-            timestamp - elapsed_sec * 1000
+            timestamp - elapsed_sec * timestamp_scale
 
     We calculate this for all valid rows and use the median.
     """
@@ -163,7 +205,7 @@ def get_idle_task_start_ms(trial):
 
     starts = (
         valid["timestamp"].astype(float)
-        - valid["elapsed_sec"].astype(float) * 1000.0
+        - valid["elapsed_sec"].astype(float) * timestamp_scale
     )
 
     return float(starts.median())
@@ -175,8 +217,9 @@ def get_idle_task_start_ms(trial):
 
 def make_stationary_row(
     previous_row,
-    timestamp_ms,
-    task_start_ms,
+    timestamp_value,
+    task_start,
+    timestamp_scale,
 ):
     """
     Construct one NEW stationary row.
@@ -193,11 +236,11 @@ def make_stationary_row(
     # TIME
     # --------------------------------------------------------
 
-    row["timestamp"] = timestamp_ms
+    row["timestamp"] = timestamp_value
 
     row["elapsed_sec"] = (
-        timestamp_ms - task_start_ms
-    ) / 1000.0
+        timestamp_value - task_start
+    ) / timestamp_scale
 
     row["dt"] = SAMPLE_INTERVAL_SEC
     row["dt_raw"] = SAMPLE_INTERVAL_SEC
@@ -218,7 +261,7 @@ def make_stationary_row(
     row["action_type"] = np.nan
     row["event"] = np.nan
     row["button"] = np.nan
-    row["drag"] = np.nan
+    row["drag"] = pd.NA
 
     # --------------------------------------------------------
     # RAW KINEMATICS
@@ -279,7 +322,7 @@ def make_stationary_row(
 # GENERATE NEW ROWS FOR ONE IDLE TRIAL
 # ============================================================
 
-def generate_idle_rows(trial):
+def generate_idle_rows(trial, timestamp_unit):
     """
     Generate ONLY new stationary rows for one idle trial.
 
@@ -292,11 +335,12 @@ def generate_idle_rows(trial):
         kind="stable"
     ).reset_index(drop=True)
 
-    task_start_ms = get_idle_task_start_ms(trial)
+    timestamp_scale = get_timestamp_scale(trial, timestamp_unit)
+    task_start = get_idle_task_start(trial, timestamp_scale)
 
-    task_end_ms = (
-        task_start_ms
-        + IDLE_DURATION_SEC * 1000.0
+    task_end = (
+        task_start
+        + IDLE_DURATION_SEC * timestamp_scale
     )
 
     new_rows = []
@@ -314,7 +358,7 @@ def generate_idle_rows(trial):
         )
 
         # Do not generate before task start.
-        if current_time < task_start_ms:
+        if current_time < task_start:
             continue
 
         # ----------------------------------------------------
@@ -329,14 +373,14 @@ def generate_idle_rows(trial):
 
             gap_end = min(
                 next_time,
-                task_end_ms
+                task_end
             )
 
         else:
 
             # Last observation:
             # fill until the known 30-second task end.
-            gap_end = task_end_ms
+            gap_end = task_end
 
         # ----------------------------------------------------
         # Add stationary rows every 10 ms.
@@ -344,20 +388,21 @@ def generate_idle_rows(trial):
 
         t = (
             current_time
-            + SAMPLE_INTERVAL_MS
+            + SAMPLE_INTERVAL_SEC * timestamp_scale
         )
 
         while t < gap_end:
 
             new_row = make_stationary_row(
                 previous_row=current,
-                timestamp_ms=t,
-                task_start_ms=task_start_ms,
+                timestamp_value=t,
+                task_start=task_start,
+                timestamp_scale=timestamp_scale,
             )
 
             new_rows.append(new_row)
 
-            t += SAMPLE_INTERVAL_MS
+            t += SAMPLE_INTERVAL_SEC * timestamp_scale
 
     # --------------------------------------------------------
     # Return only newly generated rows.
@@ -365,14 +410,16 @@ def generate_idle_rows(trial):
 
     if not new_rows:
 
-        return pd.DataFrame(
+        empty = pd.DataFrame(
             columns=EXPECTED_COLUMNS
         )
+        return ensure_nullable_drag(empty)
 
-    return pd.DataFrame(
+    generated = pd.DataFrame(
         new_rows,
         columns=EXPECTED_COLUMNS
     )
+    return ensure_nullable_drag(generated)
 
 
 # ============================================================
@@ -389,6 +436,11 @@ def canonical_value(value):
 
     if pd.isna(value):
         return "<NA>"
+
+    # Concatenating generated rows can promote an integer column to float.
+    # Compare equivalent numeric values consistently (e.g. 1000 == 1000.0).
+    if isinstance(value, Number) and not isinstance(value, bool):
+        return format(float(value), ".17g")
 
     return str(value)
 
@@ -487,6 +539,37 @@ def verify_original_rows(original_df, output_df):
 
 def main():
 
+    parser = argparse.ArgumentParser(
+        description="Reconstruct stationary rows inside idle trials."
+    )
+    parser.add_argument(
+        "--input",
+        type=Path,
+        default=DEFAULT_INPUT_FILE,
+        help="Input cleaned CSV (default: generation data folder).",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=DEFAULT_OUTPUT_FILE,
+        help="Output CSV (default: generation data/final folder).",
+    )
+    parser.add_argument(
+        "--timestamp-unit",
+        required=True,
+        choices=("seconds", "milliseconds"),
+        help="Declared unit for the input CSV timestamp column.",
+    )
+    args = parser.parse_args()
+    input_file = args.input.expanduser().resolve()
+    output_file = args.output.expanduser().resolve()
+    if input_file == output_file:
+        raise ValueError("Input and output must be different files; source data is immutable.")
+    if not input_file.is_file():
+        raise FileNotFoundError(f"Input cleaned CSV not found: {input_file}")
+    if output_file.exists():
+        raise FileExistsError(f"Refusing to overwrite existing idle reconstruction output: {output_file}")
+
     print("=" * 75)
     print(
         "TREMORSHIELD - "
@@ -500,7 +583,7 @@ def main():
 
     print("\nLoading input CSV...")
 
-    df = pd.read_csv(INPUT_FILE)
+    df = read_csv_preserving_drag(input_file)
 
     print(
         f"Original rows   : {len(df):,}"
@@ -590,7 +673,8 @@ def main():
         ].copy()
 
         new_rows = generate_idle_rows(
-            trial
+            trial,
+            timestamp_unit=args.timestamp_unit,
         )
 
         n_added = len(new_rows)
@@ -821,6 +905,7 @@ def main():
             new_by_trial[key],
             columns=EXPECTED_COLUMNS
         )
+        generated_trial = ensure_nullable_drag(generated_trial)
 
         combined_trial = pd.concat(
             [
@@ -848,6 +933,7 @@ def main():
         output_parts,
         ignore_index=True
     )
+    result = ensure_nullable_drag(result)
 
     # ========================================================
     # SAFETY CHECK 5
@@ -958,13 +1044,13 @@ def main():
     # SAVE OUTPUT
     # ========================================================
 
-    OUTPUT_FILE.parent.mkdir(
+    output_file.parent.mkdir(
         parents=True,
         exist_ok=True
     )
 
     result.to_csv(
-        OUTPUT_FILE,
+        output_file,
         index=False
     )
 
@@ -998,7 +1084,7 @@ def main():
 
     print(
         f"Output file   : "
-        f"{OUTPUT_FILE}"
+        f"{output_file}"
     )
 
     print("\nVerified:")

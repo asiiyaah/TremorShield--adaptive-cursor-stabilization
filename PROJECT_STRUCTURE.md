@@ -1,27 +1,38 @@
-# TremorShield project structure
+# TREMORSHIELD repository structure
 
-This archive reorganizes the existing project files into numbered phases.
-Existing file contents have been copied byte-for-byte; files were moved, not
-rewritten. The original Git metadata is retained at the project root.
+This inventory reflects a local inspection on 2026-12-13. The cleaned dataset, generated feature CSVs, and the owner-supplied Random Forest file exist locally but are ignored by Git. Their source/generation lineage is not established, so their presence does not mean they are approved canonical inputs or model releases.
 
-## Phases
+## Top-level folders
 
-- `01_DATA_COLLECTION/`: mouse-event collection backend, frontend and deployment files.
-- `02_DATA_CLEANING/`: reserved for the cleaning phase. The uploaded repository did not
-  contain a dedicated data-cleaning implementation, so no cleaning code was invented.
-- `03_SYNTHETIC_TREMOR_GENERATION/`: synthetic tremor generation pipeline and scripts.
-- `04_DATA_VALIDATION/`: signal, spatial, RobustPDX-reference and statistical validation.
-- `05_ML_MODELS/`: task-classification training, feature data, per-model results,
-  comparison outputs and exploratory experiments.
-- `06_APPLICATION/`: the HTML application.
-- `99_ARCHIVE_REVIEW/`: legacy Parkinson's-disease-related files, stale outputs,
-  empty logs and files that should be reviewed before reuse.
+- `01_DATA_COLLECTION/`: browser collector, FastAPI/WebSocket backend, frontend, deployment instructions.
+- `02_DATA_CLEANING/`: cleaning script and empty raw data folder; no original participant CSVs are available.
+- `03_SYNTHETIC_TREMOR_GENERATION/`: synthetic generation source/scripts and a local ignored cleaned candidate dataset.
+- `04_DATA_VALIDATION/`: validation source and checked-in RobustPDX reference/result files; licensing/provenance still requires confirmation.
+- `05_ML_MODELS/`: window features, training/prediction code, historical results, metadata, and four supplied model binaries. Local four-label train/test features are present and participant-disjoint; generation lineage is unverified. The Random Forest model is ignored by Git and its provenance remains unresolved.
+- `05_ML_MODALS/`: legacy misspelled local data folder, untracked and ignored; do not use as a canonical project location.
+- `06_ADAPTIVE_KALMAN_FILTER/`: scaffold documentation and empty markers; no filter source implementation.
+- `07_DESKTOP_APPLICATION/`: scaffold documentation and empty markers; no desktop runtime.
+- `08_WEBSITE/`: static HTML preview.
+- `docs/`: repository audit, schema contract, historical local data manifest, remediation report, and second audit.
+- `tests/`: focused data/ML contract tests added during remediation.
+- `src/`: README only; no shared Python implementation.
 
-## Important note
+## Current execution flow
 
-Because the request was to leave file contents unchanged, Python imports, relative paths,
-deployment references and README instructions were not rewritten. Some scripts may
-therefore still refer to their old locations and may need path/import updates before
-running from this new layout. The task-feature CSVs were moved out of the old
-`models/robustpdx/` directory based on their use by task-classification scripts; their
-contents were not changed.
+The intended path is collector exports → cleaning → synthetic generation and participant split → overlapping-window feature extraction → model training/evaluation → optional hard-label prediction. The cleaned candidate dataset and four-label feature tables exist locally, but raw files and their provenance/consent are unavailable. A fresh result run may exercise code, but cannot be accepted as canonical evaluation until source and class-mapping decisions are verified.
+
+The current four-class mapping in windowing/training code is provisional: navigation, clicking, dragging, idle. Historical evaluation artifacts show a separate `target_selection` label and are not current four-class evidence.
+
+## Known artifact state
+
+- KNN, Logistic Regression, SVM, and Random Forest `.joblib` files are present locally; the Random Forest copy is ignored by the root `.gitignore`. All four supplied models were loaded in the pinned ML environment and each passed a one-row schema/class prediction smoke check; training provenance and accuracy remain unverified.
+- `docs/LOCAL_DATASET_MANIFEST.md` records the local cleaned candidate and feature tables, checksums, counts, and unresolved source provenance.
+- Historical CSV metrics and predictions are retained; they are not a substitute for a fresh canonical four-class evaluation.
+
+## Further documentation
+
+- [Current audit](docs/SECOND_REPOSITORY_AUDIT.md)
+- [Prior remediation audit](docs/REPOSITORY_AUDIT.md)
+- [ML remediation evidence](docs/ML_PHASE_REMEDIATION_REPORT.md)
+- [Data and ML schema contract](docs/DATA_AND_ML_SCHEMA_CONTRACT.md)
+- [Pre-next-phase checklist and verification statuses](docs/PRE_NEXT_PHASE_FIX_LIST.md)

@@ -10,7 +10,10 @@ def load_data(path: str) -> pd.DataFrame:
     if not os.path.exists(path):
         raise FileNotFoundError(f"Input CSV not found: {path}")
 
-    df = pd.read_csv(path)
+    # Idle reconstruction leaves drag missing on synthetic stationary rows.
+    # Parse it as nullable Boolean so True/False/<NA> stay distinct and pandas
+    # does not infer mixed types chunk-by-chunk.
+    df = pd.read_csv(path, dtype={"drag": "boolean"})
     
     missing = [c for c in REQUIRED_COLUMNS if c not in df.columns]
     if missing:

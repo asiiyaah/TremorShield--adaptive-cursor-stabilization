@@ -81,9 +81,9 @@ Two options, not mutually exclusive:
   Brevo's HTTPS API, so it does not require SMTP ports 465/587.
 - **Manual pull, no email setup needed:**
   ```
-  GET https://your-host/admin/sessions?token=YOUR_ADMIN_TOKEN        # list
-  GET https://your-host/admin/download/<name>.zip?token=YOUR_ADMIN_TOKEN
-  GET https://your-host/admin/download_all?token=YOUR_ADMIN_TOKEN    # everything, one zip
+  curl -H "X-Admin-Token: YOUR_ADMIN_TOKEN" https://your-host/admin/sessions
+  curl -H "X-Admin-Token: YOUR_ADMIN_TOKEN" -O https://your-host/admin/download/<name>.zip
+  curl -H "X-Admin-Token: YOUR_ADMIN_TOKEN" -O https://your-host/admin/download_all
   ```
   Bookmark `download_all` and just refresh it whenever you want the latest
   batch.
@@ -101,6 +101,11 @@ No installs, no `sudo apt install python3-tk` — just a browser.
 - **Consent & anonymity:** the frontend doesn't collect anything beyond a
   participant ID you assign; make sure that ID isn't personally
   identifying if your ethics approval requires anonymity.
+- **Admin security:** the server has no fallback admin password. Configure a
+  strong `ADMIN_TOKEN` as a deployment secret; admin endpoints return 503
+  until it is configured and require it in the `X-Admin-Token` header. Do not
+  put the token in a URL or commit it. Terminate production traffic with HTTPS
+  and apply rate limiting at the reverse proxy.
 - **Tab-switch / focus loss:** browsers pause `mousemove` firing while the
   tab isn't focused, which is actually cleaner than the old "ask
   participants not to switch apps" caveat — but you may still want to
