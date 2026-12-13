@@ -111,7 +111,7 @@ update(sample: MouseSample, parameters: FilterParameters) -> FilterResult
 ```
 
 - `StandardKalmanFilter`: state `[x, y, vx, vy]`, observation matrix `H=[[1,0,0,0],[0,1,0,0]]`, actual-`dt` transition, white-acceleration process covariance and isotropic position noise. It solves the innovation system without forming an inverse and uses the Joseph covariance update. It validates covariance symmetry and PSD and raises a controlled numerical error/reset on failure.
-- `AdaptiveKalmanFilter`: same state and result contract; accepts parameters chosen for the current sample/context. Filter mathematics should remain independent of labels and policy. Bound parameter values and changes to prevent unstable covariance or abrupt cursor jumps.
+- `AdaptiveKalmanFilter`: same state and result contract; implements the residual-adaptive RSA-KF update documented below. It has no label/provider/ML dependency. Context policy selects base parameters in the pipeline and the numerical filter adapts its Q/R covariance separately.
 - `EmaFilter`: independent coordinate EMA. `ema_alpha` is the new-observation weight at a reference interval (default 1/60 s); for actual interval `dt`, use `alpha_eff=1-(1-alpha)^(dt/reference_dt)`. It is not chained after Kalman.
 
 The comparison harness runs raw, EMA, and standard Kalman paths separately on identical replay samples. Avoid stacking EMA after Kalman by default: that adds lag and makes attribution difficult. A later explicitly named cascade can be evaluated as a separate strategy.
@@ -128,7 +128,17 @@ The comparison defaults are provisional: `q=600 px²/s³`, `r=4 px²`, EMA alpha
 
 The seeded 13-scenario run uses the documented provisional settings. Example RMS position errors (px): stationary noise raw `1.24`, EMA `0.60`, Kalman `0.65`; synthetic tremor raw `0.67`, EMA `4.50`, Kalman `0.35`; fast intentional motion raw `0.00`, EMA `18.68`, Kalman `0.80`; sudden step-and-hold raw `0.00`, EMA `12.55`, Kalman `14.75`. These illustrate the stability/responsiveness tradeoff on generated fixtures, not real-user efficacy or a universal winner. Local measured Kalman mean update time ranged roughly `0.26–0.94 ms/sample` across scenarios in Python 3.11/NumPy 2.4; one scenario had a timing outlier. This is not a target-Windows real-time guarantee.
 
-### Context policy: `context.ContextProvider` and `policy.ParameterPolicy`
+### Stage 3 residual adaptation and context policy — implemented, experimental
+
+`AdaptiveKalmanFilter` follows the robust self-adaptive Kalman method of Chen and Tu (2022): the pre-fit innovation magnitude and previous measurement scale set `Omega`; the measurement covariance update uses the **previous post-fit residual** and previous corrected observation covariance; after correction, the current post-fit residual contributes to process covariance adaptation. See [the paper (DOI 10.1177/00202940221083548)](https://doi.org/10.1177/00202940221083548). The paper's target-tracking model is not cursor validation.
+
+This repository retains its 2D constant-velocity cursor state, uses actual sample `dt`, and projects the paper's matrix Q update onto the existing continuous-white-acceleration Q template by scalar trace ratio. That projection, Euclidean 2D innovation norm/RMS per-axis sigma, initial conditions and configured Q/R bounds are explicit implementation choices requiring further evaluation; they are not claims made by the paper. R is checked for symmetry/PSD before configured eigenvalue bounds are applied. State covariance correction uses Joseph form. Numerical failures reset filter state.
+
+`ContextProvider.latest(now_s)` supplies only a validated, fresh context record. `ScriptedContextProvider` accepts simulated/manual records for experiments; it does not infer or represent ML predictions. `ParameterPolicy.choose(metrics, context, base)` centrally maps the four labels to provisional profiles, applies parameter bounds, 10% per-sample rate limits and three-observation switch confirmation. Missing/expired contexts target the fallback profile; EMA alpha is not changed. Idle and navigation currently use neutral multipliers because this experiment provided no basis for stronger idle smoothing.
+
+`ContextAwareAdaptiveFilter` composes analysis, provider, policy and RSA-KF while preserving context status/source metadata. The Stage 3 comparison executes raw, EMA, standard Kalman, RSA-KF and context-aware adaptive paths over the same 18 seeded scenarios, including context expiry/missing/incorrect-label/rapid-flip cases. The report is `experiments/results/stage3_reference_comparison.json`; it includes per-sample Q/R/covariance diagnostics and local timing. Results show scenario-dependent stability/responsiveness tradeoffs; context gains in selected fixtures do not establish universal improvement, cursor efficacy, or target-machine real-time performance. Simulated labels remain explicitly marked `source="simulated"`.
+
+### Context policy: `context.ContextProvider` and `policy.ParameterPolicy` — Stage 3 implemented
 
 ```text
 ContextProvider.latest(now_s: float) -> InteractionContext | None
@@ -139,7 +149,7 @@ ParameterPolicy.choose(
 ) -> FilterParameters
 ```
 
-`SimulatedContextProvider` belongs to test/demo support and supplies scripted labels with timestamps and expiry. It does not claim inference. Future `MLContextProvider` is an adapter that validates an external prediction and publishes the latest context; it may not call into filter implementation. Missing, expired, unknown or delayed context uses a configured conservative base profile and is exposed as fallback. The policy owns the mapping from label/metrics to bounded noise/EMA settings. It must not assume classifier confidence exists.
+`ScriptedContextProvider` belongs to test/demo support and supplies scripted labels with timestamps and expiry. It does not claim inference. Future ML integration is a separate adapter that validates an external prediction and publishes the latest context; it may not call into filter implementation. Missing, expired, unknown or delayed context uses the configured fallback profile and is exposed as fallback. The implemented policy maps simulated/manual labels to bounded process and measurement noise parameters; it does not alter EMA alpha or assume classifier confidence exists.
 
 Initial hypotheses to evaluate, not approved tuning: preserve responsiveness during dragging/clicking and permit stronger attenuation during idle or low-speed navigation; use measured tremor metrics only after defining robust units. A wrong or stale class must not cause an unbounded freeze. Context transitions should be rate-limited/hysteretic to avoid parameter chatter.
 

@@ -1,12 +1,12 @@
 # Adaptive Kalman and desktop development plan
 
-Branch: `feature/adaptive-kalman-desktop`  
-Status: Stages 1–2 implemented; later stages remain planned, 2026-12-13
+Branch: `feature/adaptive-kalman-desktop`
+Status: Stages 1–3 implemented; Stages 4–8 remain planned, 2026-12-13
 Scope: phase 06/07 development. Adaptive filtering, desktop app, ML integration, and model prediction are not implemented. Work in `05_ML_MODELS` is independent and must not be modified by this branch.
 
 ## Readiness and boundaries
 
-This branch can build and validate the filter core using deterministic synthetic labels/trajectories without waiting on live inference. The current repository has no filter source or desktop runtime. Its ML phase presently exposes an offline CSV prediction CLI returning only hard labels. It does not yet offer a streaming inference interface or calibrated classifier confidence, and its model provenance/manifest availability is documented as unresolved in the audits. Therefore:
+This branch can build and validate the filter core using deterministic synthetic labels/trajectories without waiting on live inference. The filter source now includes the Stage 1/2 replay and baselines plus Stage 3 residual-adaptive filtering and scripted context policy. There is still no desktop runtime. The ML phase presently exposes an offline CSV prediction CLI returning only hard labels; it does not yet offer a streaming inference interface or calibrated classifier confidence, and model provenance/manifest availability remains unresolved. Therefore:
 
 - Build against a small typed interaction-context contract and a simulated provider first.
 - Do not import training/windowing scripts from the filter hot path or claim live ML integration.
@@ -51,9 +51,24 @@ python -B 06_ADAPTIVE_KALMAN_FILTER\experiments\run_comparison.py
 
 Both completed successfully: **33 Phase 06 tests passed** (all 15 Stage 1 tests plus Stage 2 coverage), and the experiment runner wrote 13 scenario reports.
 
+### Stage 3 — residual-adaptive Kalman and context policy: implemented, experimental
+
+- Added `filters.AdaptiveKalmanFilter` as a separate RSA-KF strategy based on Chen & Tu, “Robust self-adaptive Kalman filter with application in target tracking” (2022), [DOI 10.1177/00202940221083548](https://doi.org/10.1177/00202940221083548). The method uses pre-fit innovation magnitude to calculate `Omega`; R adaptation uses the previous post-fit residual and previous corrected covariance; Q adaptation uses the current post-fit residual after correction. It retains the Phase 06 2D constant-velocity state and actual `dt`; scalar trace projection of the paper's matrix Q candidate back to the continuous-white-acceleration template is a repository-specific variable-interval adaptation, not a paper equation.
+- Configured Q scale `[0.05,20]`, R eigenvalue scale `[0.25,25]`, finite/symmetry/PSD checks, Joseph covariance update, and reset-on-numerical-failure are implemented. These bounds and initialization choices are provisional. No cursor-specific performance claim follows from the target-tracking paper.
+- Added `ScriptedContextProvider`, `ParameterPolicy` and `ContextAwareAdaptiveFilter`. Manual/simulated contexts only are supported here. Context mapping is centralized, bounded, rate-limited (10% per sample) and hysteretic (3 confirmations); stale/missing labels use fallback. Navigation and idle are neutral; clicking/dragging profiles are experimental. Context never enters the RSA-KF math, and EMA remains a separate comparison path.
+- `experiments/run_stage3_comparison.py` replays five methods across 18 seeded scenarios and records adaptation/covariance history in [stage3_reference_comparison.json](experiments/results/stage3_reference_comparison.json). Scenarios include context transitions, stale/missing/incorrect labels and rapid flips. Findings are mixed and scenario-dependent; smoothing can reduce generated tremor error but increases lag/error in intentional fast or sudden motion. The results are simulated fixtures, not clinical efficacy, real-user benefit, or proof of Windows real-time behavior. Timing in JSON is local and machine-dependent.
+- Verification after the final pre-fit/post-fit residual distinction correction: **13 Stage 3 tests passed**; the full Phase 06 suite passed **46 tests**. The seeded Stage 3 runner wrote **18 reports**. The tests cover all four labels, context provenance/expiry/fallback, parameter bounds and switching, residual Q/R adaptation, covariance diagnostics, resets/gaps, pipeline behavior and comparison artifact structure.
+
+```powershell
+& '~\AppData\Local\Programs\Python\Python311\python.exe' -B -m unittest discover -s 06_ADAPTIVE_KALMAN_FILTER\tests -v
+& '~\AppData\Local\Programs\Python\Python311\python.exe' -B 06_ADAPTIVE_KALMAN_FILTER\experiments\run_stage3_comparison.py
+```
+
+No ML model, training/data/results path, Windows hook, or desktop UI was changed or integrated. Keep later stages planned.
+
 ### Remaining stages
 
-Stages 3–8 below are not implemented. Stage 2 evidence is generated/replayed input only; it does not establish real-user filter quality, target-machine real-time performance, ML integration, or desktop safety.
+Stages 4–8 below are not implemented. Stage 1–3 evidence is generated/replayed input only; it does not establish real-user filter quality, target-machine real-time performance, ML integration, or desktop safety.
 
 ## Recommended directory structure
 
@@ -123,11 +138,11 @@ Evidence is listed above. Follow-up: decide a coordinate-jump policy and whether
 
 Implemented; evidence and measurements are recorded above. Production parameter tuning and a defensible tremor frequency-band estimator remain open.
 
-### 3. Adaptive policy and adaptive Kalman
+### 3. Adaptive policy and adaptive Kalman — implemented (experimental)
 
-Implement `ContextProvider` protocol plus scripted `SimulatedContextProvider`; then bounded `ParameterPolicy` and adaptive filter. Evaluate per-label behavior, missing/stale fallback, transition hysteresis and rapid label flips. Acceptance: all four labels and fallback covered; responsiveness/stability tradeoff measured against the baseline on shared trajectories. The simulator is explicitly test/demo-only and is not an inferred label source.
+Implementation and evidence are recorded in Stage 3 above and the architecture document. Follow-up tuning requires more representative, consented recordings and target task/latency criteria; do not present the current policy values as validated defaults. The scripted provider is explicitly test/demo-only and is not an inferred label source.
 
-### 4. Filter comparison, recorded replay and score decision
+### 4. Filter comparison, recorded replay and score decision — next stage
 
 Replay approved, consented recorded movement alongside simulated paths. Report lag, RMS error, high-frequency attenuation, overshoot/settling, and event timing. Agree on an Interaction Confidence Score definition and validation before enabling it; until then expose `None`. Choose whether EMA remains a standalone mode or merits an independently evaluated cascade.
 
