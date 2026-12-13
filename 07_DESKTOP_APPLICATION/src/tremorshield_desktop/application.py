@@ -18,6 +18,7 @@ from .calibration_widget import CalibrationWidget
 from .profiles_widget import ProfilesWidget
 from .settings_widget import SettingsWidget
 from .diagnostics_widget import DiagnosticsWidget
+from .about_widget import AboutWidget
 from .services.calibration_capture import CalibrationCaptureService
 from .services.calibration_profiles import CalibrationProfileService, default_profile_store
 from .startup import set_startup_registration
@@ -94,10 +95,12 @@ class DesktopApplication(QObject):
         self.profiles_widget = ProfilesWidget(self.calibration_profiles)
         self.settings_widget = SettingsWidget(self.settings)
         self.diagnostics_widget = DiagnosticsWidget(self.runtime_controller)
+        self.about_widget = AboutWidget()
         self.dashboard.set_calibration_widget(self.calibration_widget)
         self.dashboard.set_profiles_widget(self.profiles_widget)
         self.dashboard.set_settings_widget(self.settings_widget)
         self.dashboard.set_diagnostics_widget(self.diagnostics_widget)
+        self.dashboard.set_about_widget(self.about_widget)
         self.calibration_widget.profileSaved.connect(self._on_profile_saved)
         self.calibration_widget.openProfilesRequested.connect(self.open_profiles)
         self.profiles_widget.profileChanged.connect(self.dashboard.set_profile_summary)
@@ -113,6 +116,7 @@ class DesktopApplication(QObject):
         self.tray.profilesRequested.connect(self.open_profiles)
         self.tray.settingsRequested.connect(self.open_settings)
         self.tray.diagnosticsRequested.connect(self.open_diagnostics)
+        self.tray.aboutRequested.connect(self.open_about)
         self.tray.exitRequested.connect(self.request_exit)
         self.snapshotChanged.connect(self._apply_snapshot)
         self._apply_snapshot(self._snapshot)

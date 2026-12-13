@@ -4,11 +4,10 @@
 Provide the user-facing desktop application for TremorShield.
 
 ## Current status
-**In progress; native Windows tray and cursor operation have not been verified.** The desktop package in `src/tremorshield_desktop/` includes validated persistent settings, a lazy Phase 06 runtime adapter, a PySide6 system-tray controller, compact controls, Overview/Calibration/Profiles/Settings tabs, Qt workers and a pass-through-only calibration capture service. Startup stays OFF. Windows sign-in launch is opt-in; calibration capture starts only after the user selects Start calibration; profile apply/reset never activates filtering. Diagnostics, About and executable packaging remain pending.
+**In progress; native Windows tray and cursor operation have not been verified.** The desktop package in `src/tremorshield_desktop/` includes validated persistent settings, a lazy Phase 06 runtime adapter, a PySide6 system-tray controller, compact controls, Overview/Calibration/Profiles/Settings/Diagnostics/About tabs, Qt workers and a pass-through-only calibration capture service. Startup stays OFF. Windows sign-in launch is opt-in; calibration capture starts only after the user selects Start calibration; profile apply/reset never activates filtering. Executable packaging remains pending.
 
 ## Planned work
-- Add diagnostics and About views connected to existing runtime data.
-- Add remaining Qt workers around diagnostics operations.
+- Prepare executable packaging and target-machine verification.
 - Integrate ML interaction predictions only after a live interface is published by the independent ML workstream.
 - Add accessible controls and connect bounded settings to backend behavior.
 - Prepare, but do not claim verified, PyInstaller packaging.

@@ -245,7 +245,12 @@ Next sub-step: build the settings and diagnostics screens and wire persisted pre
 - When runtime is not initialized, the page explicitly reports native diagnostics unavailable. Runtime objects without a diagnostics API and exceptions from that API produce distinct error messages. Optional measurements with `None` values display “Unavailable”; no synthetic counters or timings are supplied.
 - Evidence: `test_desktop_diagnostics.py` passed **4/4** with fake controller/runtime snapshots. It covers uninitialized no-factory behavior, exact supplied metrics, optional unavailable values, unsupported diagnostics API, read errors and tray navigation without runtime creation. Native Windows hook/output diagnostics remain unverified.
 
-Next sub-step: add About information and tray navigation, then run the full Stage 7.5 verification suite and finalize documentation.
+#### Sub-step 7.5c — About page and navigation: implemented
+
+- Added an About dashboard page and tray entry. It shows the packaged application version, the existing `assets/tremorshield.svg` brand mark, the research/experimental status, OFF-at-start behavior and the current native Windows verification caveat.
+- Evidence: `test_about_widget.py` passed **1/1**, confirming branding, version text and native verification status; `test_desktop_application.py` passed **11/11**, including all tray navigation routes and asserting no filter runtime or calibration capture starts from navigation.
+
+The next desktop step after the complete Stage 7.5 verification is packaging and target-system verification planning. Native Windows tray, registry, input-hook and output behavior are not verified by the portable suites.
 
 ### Stage 8 — Live ML adapter (independent handoff gate)
 

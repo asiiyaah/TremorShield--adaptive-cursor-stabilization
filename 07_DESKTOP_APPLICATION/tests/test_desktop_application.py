@@ -170,7 +170,7 @@ class DesktopApplicationTests(unittest.TestCase):
             object_names,
             {
                 "trayActivate", "trayDeactivate", "trayBypass", "trayDashboard",
-                "trayCalibration", "trayProfiles", "traySettings", "trayDiagnostics", "trayExit",
+                "trayCalibration", "trayProfiles", "traySettings", "trayDiagnostics", "trayAbout", "trayExit",
             },
         )
 
@@ -198,6 +198,10 @@ class DesktopApplicationTests(unittest.TestCase):
         self.assertEqual(self.factory_calls, 0)
         self.desktop.tray.diagnostics_action.trigger()
         self.assertEqual(self.desktop.dashboard.tabs.currentWidget(), self.desktop.diagnostics_widget)
+        self.assertIsNone(self.desktop.calibration_profiles.capture._source)
+        self.assertEqual(self.factory_calls, 0)
+        self.desktop.tray.about_action.trigger()
+        self.assertEqual(self.desktop.dashboard.tabs.currentWidget(), self.desktop.about_widget)
         self.assertIsNone(self.desktop.calibration_profiles.capture._source)
         self.assertEqual(self.factory_calls, 0)
 
