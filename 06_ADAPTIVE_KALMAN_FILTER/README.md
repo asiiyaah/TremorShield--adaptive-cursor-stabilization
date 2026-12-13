@@ -4,7 +4,10 @@
 Develop an adaptive cursor filter that reduces tremor-related movement while keeping intended movement responsive.
 
 ## Current status
-**In progress; not completed.** This phase currently has configuration, integration, src, and tests folders containing only .gitkeep placeholders. There is no filter implementation code or test suite in this folder yet.
+**Stage 1 foundation implemented; filtering is not implemented.** Typed contracts, sample validation, deterministic trajectory replay and a seeded adapter to the existing synthetic generator are present. No Kalman/EMA filter, live ML inference or desktop runtime is available.
+
+- [Architecture and proposed module interfaces](ARCHITECTURE.md)
+- [Adaptive Kalman and desktop development plan](DEVELOPMENT_PLAN.md)
 
 ## Intended work
 - Estimate and smooth cursor position.
@@ -12,5 +15,7 @@ Develop an adaptive cursor filter that reduces tremor-related movement while kee
 - Integrate ML predictions from 05_ML_MODELS.
 - Measure the balance between stability, responsiveness, and delay.
 
+The initial filter work uses simulated or manually supplied contexts. These are not ML predictions. Real ML output remains behind a future adapter; the existing ML prediction CLI is batch-only and returns hard labels.
+
 ## Review note
-The repository website and root overview describe this work as still being built. Do not treat adaptive filtering or real-time stabilization as available functionality.
+The root overview describes implementation as in progress. Do not treat adaptive filtering or real-time stabilization as available functionality.

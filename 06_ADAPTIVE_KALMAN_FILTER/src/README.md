@@ -1,10 +1,11 @@
 # 06_ADAPTIVE_KALMAN_FILTER/src
 
 ## Purpose
-Reserved for adaptive filtering implementation; no implementation source is present yet.
+Stage 1 typed contracts and deterministic replay package for subsequent filtering work.
 
 ## Contents
-- .gitkeep
+- `tremorshield_filter/types.py`: validated immutable sample/context/metrics/parameter/result records.
+- `tremorshield_filter/replay.py`: ordered sample validation, explicit discontinuity/reset markers, repeatable CSV/manual trajectory replay.
+- `tremorshield_filter/synthetic.py`: optional lazy adapter to the existing phase 03 synthetic tremor generator.
 
-## Review notes
-This is a scaffold placeholder; no executable implementation files were present when reviewed.
+Kalman, adaptive policy, EMA and desktop/input code are not implemented here.

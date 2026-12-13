@@ -1,10 +1,9 @@
-# 06_ADAPTIVE_KALMAN_FILTER/tests
+# Phase 06 tests
 
-## Purpose
-Reserved for tests; no test files are present yet.
+Stage 1 unit coverage is in `test_stage1_contracts.py`. Run from the repository root:
 
-## Contents
-- .gitkeep
+```powershell
+python -B -m unittest discover -s 06_ADAPTIVE_KALMAN_FILTER\tests -v
+```
 
-## Review notes
-This is a scaffold placeholder; no executable implementation files were present when reviewed.
+The tests cover record validation, finite values, labels, parameter ranges, sequence/timestamp ordering, timestamp gaps, explicit reset, CSV replay, and deterministic reuse of the phase 03 synthetic generator. They do not test a filter or desktop runtime.
