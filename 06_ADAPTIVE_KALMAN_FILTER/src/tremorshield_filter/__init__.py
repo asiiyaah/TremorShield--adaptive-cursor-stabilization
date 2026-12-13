@@ -14,6 +14,9 @@ from .filters import (
 from .context import ContextProvider, ScriptedContextProvider
 from .pipeline import ContextAwareAdaptiveFilter
 from .policy import ParameterHistoryEntry, ParameterPolicy, ParameterPolicyConfig
+from .recorded import DatasetProvenance, RecordedTrajectory
+from .recorded_experiments import compare_recorded_trajectory, write_recorded_comparison
+from .spectral import SamplingDiagnostics, TremorBandDiagnostic, analyze_tremor_band, sampling_diagnostics
 from .stage3_comparison import Stage3ComparisonReport, compare_stage3_trajectory
 from .stage3_experiments import run_stage3_suite
 from .replay import ReplayFrame, ReplayObservation, ReplayTrajectory, SampleSequenceValidator
@@ -35,6 +38,7 @@ __all__ = [
     "ComparisonReport",
     "ContextAwareAdaptiveFilter",
     "ContextProvider",
+    "DatasetProvenance",
     "FilterParameters",
     "FilterResult",
     "EmaFilter",
@@ -50,16 +54,23 @@ __all__ = [
     "ReplayFrame",
     "ReplayObservation",
     "ReplayTrajectory",
+    "RecordedTrajectory",
+    "SamplingDiagnostics",
     "SampleSequenceValidator",
     "ScriptedContextProvider",
     "StandardKalmanFilter",
     "Stage3ComparisonReport",
+    "TremorBandDiagnostic",
     "RSAKFConfig",
     "NumericalStabilityError",
     "ValidationError",
     "build_reference_scenarios",
     "compare_trajectory",
     "compare_stage3_trajectory",
+    "compare_recorded_trajectory",
     "run_reference_suite",
     "run_stage3_suite",
+    "analyze_tremor_band",
+    "sampling_diagnostics",
+    "write_recorded_comparison",
 ]

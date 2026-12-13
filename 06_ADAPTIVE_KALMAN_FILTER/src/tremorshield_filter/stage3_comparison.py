@@ -16,22 +16,26 @@ from .filters import AdaptiveKalmanFilter, EmaFilter, StandardKalmanFilter
 from .pipeline import ContextAwareAdaptiveFilter
 from .policy import ParameterPolicy, ParameterPolicyConfig
 from .replay import ReplayTrajectory
-from .types import FilterParameters, InteractionContext, ValidationError
+from .spectral import analyze_tremor_band
+from .types import FilterParameters, InteractionContext, MouseSample, ValidationError
 
 
 @dataclass(frozen=True)
 class Stage3ComparisonReport:
     scenario: str
+    trajectory_source: str
     sample_count: int
     max_lag_s: float
     settling_tolerance_px: float
     context_script: list[dict]
     methods: Dict[str, MethodMetrics]
     adaptation_history: Dict[str, list[dict]]
+    spectral_residual_diagnostics: Dict[str, dict]
 
     def to_dict(self) -> dict:
         return {
             "scenario": self.scenario,
+            "trajectory_source": self.trajectory_source,
             "sample_count": self.sample_count,
             "max_lag_s": self.max_lag_s,
             "settling_tolerance_px": self.settling_tolerance_px,
@@ -48,6 +52,7 @@ class Stage3ComparisonReport:
             },
             "methods": {name: asdict(metrics) for name, metrics in self.methods.items()},
             "adaptation_history": self.adaptation_history,
+            "spectral_residual_diagnostics": self.spectral_residual_diagnostics,
         }
 
     def write_json(self, path: str | Path) -> None:
@@ -63,13 +68,18 @@ def compare_stage3_trajectory(
     contexts: Iterable[InteractionContext] = (),
     policy_config: ParameterPolicyConfig = ParameterPolicyConfig(),
     scenario: str = "unnamed",
+    trajectory_source: str = "manual",
     max_lag_s: float = 0.5,
     settling_tolerance_px: float = 2.0,
+    spectral_band_hz: tuple[float, float] | None = None,
+    spectral_min_samples: int = 64,
 ) -> Stage3ComparisonReport:
     if not isinstance(trajectory, ReplayTrajectory):
         raise ValidationError("trajectory must be ReplayTrajectory.")
     if not isinstance(parameters, FilterParameters):
         raise ValidationError("parameters must be FilterParameters.")
+    if trajectory_source not in {"synthetic", "manual", "recorded"}:
+        raise ValidationError("trajectory_source must be synthetic, manual or recorded.")
     frames = tuple(trajectory.replay())
     context_values = tuple(contexts)
     provider = ScriptedContextProvider(context_values)
@@ -122,6 +132,33 @@ def compare_stage3_trajectory(
         name: _measure(values, durations.get(name), max_lag_s, settling_tolerance_px)
         for name, values in outputs.items()
     }
+    spectral = {}
+    if spectral_band_hz is not None:
+        has_complete_intent = all(
+            frame.intended_x_px is not None and frame.intended_y_px is not None
+            for frame in frames
+        )
+        has_resets = any(frame.reset_reason is not None for frame in frames[1:])
+        for method, values in outputs.items():
+            if not has_complete_intent:
+                spectral[method] = {"available": False, "unavailable_reason": "intended_coordinates_unavailable"}
+                continue
+            if has_resets:
+                spectral[method] = {"available": False, "unavailable_reason": "multiple_segments_not_combined"}
+                continue
+            residuals = tuple(
+                MouseSample(
+                    frame.sample.timestamp_s,
+                    x - frame.intended_x_px,
+                    y - frame.intended_y_px,
+                    frame.sample.sequence,
+                )
+                for frame, x, y in values
+            )
+            diagnostic = analyze_tremor_band(
+                residuals, band_hz=spectral_band_hz, min_samples=spectral_min_samples
+            )
+            spectral[method] = asdict(diagnostic)
     context_script = [
         {
             "label": item.label,
@@ -132,8 +169,8 @@ def compare_stage3_trajectory(
         for item in context_values
     ]
     return Stage3ComparisonReport(
-        scenario, len(frames), max_lag_s, settling_tolerance_px,
-        context_script, metrics, histories,
+        scenario, trajectory_source, len(frames), max_lag_s, settling_tolerance_px,
+        context_script, metrics, histories, spectral,
     )
 
 

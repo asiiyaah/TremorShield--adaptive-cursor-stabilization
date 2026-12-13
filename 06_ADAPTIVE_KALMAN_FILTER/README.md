@@ -4,7 +4,7 @@
 Develop an adaptive cursor filter that reduces tremor-related movement while keeping intended movement responsive.
 
 ## Current status
-**Stages 1–2 baseline foundation implemented.** Typed contracts, motion analysis, deterministic replay, standard constant-velocity Kalman and independent EMA baselines are present with comparison experiments. Adaptive Kalman, live ML inference and desktop runtime are not implemented.
+**Stages 1–4 implemented as an offline experimental foundation.** Typed contracts, deterministic replay, motion analysis, EMA/Kalman/RSA-KF baselines, simulated context policy, five-path evaluation, provenance-gated recorded replay infrastructure and optional offline spectral diagnostics are present. Real-recording validation is **BLOCKED** because no approved consented dataset is available. Interaction Confidence Score (ICS) remains unavailable pending a defensible target and calibration data. Live ML inference and desktop runtime are not implemented.
 
 - [Architecture and proposed module interfaces](ARCHITECTURE.md)
 - [Adaptive Kalman and desktop development plan](DEVELOPMENT_PLAN.md)
@@ -16,6 +16,14 @@ Develop an adaptive cursor filter that reduces tremor-related movement while kee
 - Measure the balance between stability, responsiveness, and delay.
 
 The baselines do not infer or consume interaction labels. Simulated/manual contexts remain explicit fixture inputs and are not ML predictions. Real ML output remains behind a future adapter; the existing ML prediction CLI is batch-only and returns hard labels.
+
+Run the reproducible seeded validation with `python 06_ADAPTIVE_KALMAN_FILTER/experiments/run_stage4_validation.py`. It writes a 19-scenario five-method report (the 18 prior fixtures plus curved motion) and synthetic spectral diagnostic to `experiments/results/stage4_validation.json`. Timings are machine-dependent; synthetic results are not evidence of user efficacy or clinical validation.
+
+Example RMS errors (raw/EMA/standard Kalman/RSA-KF/context-aware, px) were `0.672/4.496/0.351/0.378/0.410` for the generated tremor scenario and `0.000/18.679/0.796/3.319/2.753` for fast intentional motion. These are fixture-specific tradeoffs; the raw path has zero error on clean intentional paths by construction.
+
+Recorded CSV replay requires a separate provenance JSON with explicit consent, pseudonymous participant/session IDs, source, permitted use, coordinate frame and monotonic timestamp semantics. The loader preserves only supplied intended coordinates and never treats observed movement as ground truth. See [the architecture](ARCHITECTURE.md) and [the development plan](DEVELOPMENT_PLAN.md) for the schema, spectral assumptions and current evidence.
+
+See [recorded data use and provenance](experiments/RECORDED_DATA.md) for the CSV schema, consent handling, sidecar template and replay command.
 
 ## Review note
 The root overview describes implementation as in progress. Do not treat adaptive filtering or real-time stabilization as available functionality.

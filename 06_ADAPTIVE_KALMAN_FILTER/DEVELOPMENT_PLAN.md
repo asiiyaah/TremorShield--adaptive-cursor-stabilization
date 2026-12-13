@@ -1,12 +1,12 @@
 # Adaptive Kalman and desktop development plan
 
 Branch: `feature/adaptive-kalman-desktop`
-Status: Stages 1–3 implemented; Stages 4–8 remain planned, 2026-12-13
-Scope: phase 06/07 development. Adaptive filtering, desktop app, ML integration, and model prediction are not implemented. Work in `05_ML_MODELS` is independent and must not be modified by this branch.
+Status: Stages 1–4 implemented; Stages 5–8 remain planned, 2026-12-13
+Scope: Phase 06 filtering foundation and future Phase 07 desktop development. Offline adaptive filtering is implemented experimentally; desktop app, live ML integration and real-time model prediction are not implemented. Work in `05_ML_MODELS` is independent and must not be modified by this branch.
 
 ## Readiness and boundaries
 
-This branch can build and validate the filter core using deterministic synthetic labels/trajectories without waiting on live inference. The filter source now includes the Stage 1/2 replay and baselines plus Stage 3 residual-adaptive filtering and scripted context policy. There is still no desktop runtime. The ML phase presently exposes an offline CSV prediction CLI returning only hard labels; it does not yet offer a streaming inference interface or calibrated classifier confidence, and model provenance/manifest availability remains unresolved. Therefore:
+This branch can build and validate the filter core using deterministic synthetic labels/trajectories without waiting on live inference. The filter source includes Stage 1–4 replay, baselines, residual-adaptive filtering, scripted context policy and offline evaluation infrastructure. There is still no desktop runtime. The ML phase presently exposes an offline CSV prediction CLI returning only hard labels; it does not yet offer a streaming inference interface or calibrated classifier confidence, and model provenance/manifest availability remains unresolved. Therefore:
 
 - Build against a small typed interaction-context contract and a simulated provider first.
 - Do not import training/windowing scripts from the filter hot path or claim live ML integration.
@@ -68,7 +68,7 @@ No ML model, training/data/results path, Windows hook, or desktop UI was changed
 
 ### Remaining stages
 
-Stages 4–8 below are not implemented. Stage 1–3 evidence is generated/replayed input only; it does not establish real-user filter quality, target-machine real-time performance, ML integration, or desktop safety.
+Stages 5–8 below are not implemented. Stage 1–4 synthetic evidence does not establish real-user filter quality, target-machine real-time performance, ML integration, or desktop safety. Recorded-data validation remains BLOCKED until an approved consented dataset is supplied.
 
 ## Recommended directory structure
 
@@ -142,9 +142,24 @@ Implemented; evidence and measurements are recorded above. Production parameter 
 
 Implementation and evidence are recorded in Stage 3 above and the architecture document. Follow-up tuning requires more representative, consented recordings and target task/latency criteria; do not present the current policy values as validated defaults. The scripted provider is explicitly test/demo-only and is not an inferred label source.
 
-### 4. Filter comparison, recorded replay and score decision — next stage
+### Stage 4 — experimental validation, recorded replay and ICS decision: implemented with recorded-data validation blocked
 
-Replay approved, consented recorded movement alongside simulated paths. Report lag, RMS error, high-frequency attenuation, overshoot/settling, and event timing. Agree on an Interaction Confidence Score definition and validation before enabling it; until then expose `None`. Choose whether EMA remains a standalone mode or merits an independently evaluated cascade.
+- The five-method replay harness (raw, EMA, standard Kalman, RSA-KF and context-aware adaptive) processes identical immutable timestamped frames and reset boundaries. Reports preserve optional intended coordinates independently, source-classify trajectories, and report RMS error, sample-domain high-frequency residual energy, tracking lag, overshoot, settling, max deviation, mean/p95 latency, adaptation history and covariance validity.
+- Added equal-weight scenario aggregate means/medians with per-metric scenario counts, plus adaptive covariance/Q summaries. Reproducible seeded runner writes [stage4_validation.json](experiments/results/stage4_validation.json), combining the 18 Stage 3 fixtures with a curved-path case (19 total). Timing is reported but is machine-dependent; aggregate synthetic results are not user efficacy evidence.
+- Added `RecordedTrajectory` and `run_recorded_comparison.py`. A sidecar requires dataset/source fields, distinct pseudonymous participant/session identifiers, explicit consent, allowed use, coordinate-space and monotonic-clock descriptions, and optionally a SHA-256 checksum. CSV replay preserves timestamp and validates finite coordinates, sequence/time order, explicit reset markers and paired intended fields. The report retains provenance/hash and never treats observed positions as intent. Temporary generated test CSVs verify loader behavior but are not participant data. **Recorded validation status: BLOCKED**; this workspace has no approved consented recording. No recordings were fabricated or added.
+- Added an optional offline NumPy spectral descriptor requiring an explicit band. It computes sampling regularity, Nyquist and duration-based resolution; refuses insufficient/irregular/out-of-band/narrow-bin data; linearly detrends each axis; applies a Hann window; and reports one-sided periodogram band energy per axis and combined. The 5–7 Hz validation band is only a probe around the synthetic generator's 6 Hz fixture and is not clinically selected. Spectral values are descriptive coordinate energy only. Real-time `MotionMetrics` tremor fields remain unavailable, and no SciPy dependency was introduced.
+- **ICS decision: deferred/unavailable.** No construct definition, independent annotations/outcome or calibration data exists; a weighted score would be arbitrary and could not be interpreted or validated. `FilterResult.confidence_score` remains `None`; future classifier confidence is separate. Calibration needs a defined target, consented independent labels, pre-registered features and participant/session-held-out calibration/generalization.
+- Added Stage 4 tests for metadata/consent/hash validation, reset/gap/order/data validation, missing ground truth, sampling/spectrum cases, method consistency and metrics, aggregate/context behavior and covariance checks. Stage 4 tests passed **13/13**; the complete Phase 06 suite passed **59/59** after these changes.
+- Representative seeded-run RMS errors (px) illustrate tradeoffs: synthetic tremor raw/EMA/standard KF/RSA-KF/context-aware = `0.672 / 4.496 / 0.351 / 0.378 / 0.410`; fast intentional motion = `0.000 / 18.679 / 0.796 / 3.319 / 2.753`; sudden movement-and-hold = `0.000 / 12.550 / 14.745 / 19.847 / 17.291`. Raw data is expected to win where observed equals intent; synthetic tremor fixture values do not indicate clinical benefit. On this local run adaptive filters averaged about 1.2–1.4 ms/update on representative scenarios, but p95 outliers and runtime/platform variability make this no real-time guarantee. Across 1,198 adaptive updates per adaptive method, covariance diagnostics marked all valid; configured Q scale reached its upper bound in some fixtures. Scenario averages combine different task classes and must not be used as a universal ranking.
+
+```powershell
+& '~\AppData\Local\Programs\Python\Python311\python.exe' -B -m unittest discover -s 06_ADAPTIVE_KALMAN_FILTER\tests -v
+& '~\AppData\Local\Programs\Python\Python311\python.exe' -B 06_ADAPTIVE_KALMAN_FILTER\experiments\run_stage4_validation.py
+```
+
+### 4. Recorded data and ICS follow-up
+
+Supply/approve an appropriately consented recorded dataset with provenance metadata and determine what independently annotated intent reference exists. Run the recorded replay workflow; metrics without intention remain null. Define and calibrate ICS only after its target construct and independent outcomes have been established. Decide whether EMA remains a standalone mode or merits an independently evaluated cascade.
 
 ### 5. Windows I/O prototype
 
@@ -173,8 +188,8 @@ Use seeded synthetic tremor trajectories and recorded mouse movement in a timest
 3. UI toolkit, accessibility requirements, startup behavior and packaging target (portable executable vs installer).
 4. Stage 2 initial state/covariance and maximum sample gap are provisional; decide production initialization and reset policy on click/drag/display change.
 5. Stage 2 scalar process/measurement settings are provisional; decide adaptive bounds, rate limits, hysteresis, and class-to-parameter defaults in Stage 3.
-6. Tremor diagnostics frequency band/window/normalization and whether they are needed for initial adaptation. Current energy fields intentionally remain unavailable.
-7. Meaning, formula, calibration and user-facing display of Interaction Confidence Score; currently unspecified and therefore unavailable.
+6. Whether the offline spectral descriptor should ever inform adaptation; band remains caller-selected and non-clinical, while runtime energy fields remain unavailable.
+7. Meaning/calibration/user display of Interaction Confidence Score; deferred and unavailable pending target construct and independent calibration evidence.
 8. Queue capacity and overflow policy, event ordering guarantees, latency budget, sampling limits and target hardware.
 9. Whether filters are selectable modes or composed; EMA time-normalization and any evidence for a cascade.
 10. User privacy, local log retention, consent for recorded replay, and whether samples ever leave-device.

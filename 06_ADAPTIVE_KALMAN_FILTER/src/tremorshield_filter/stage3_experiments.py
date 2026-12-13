@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import statistics
 from pathlib import Path
 from typing import Dict
 
@@ -71,12 +72,20 @@ def run_stage3_suite(seed: int = 2027) -> Dict[str, Stage3ComparisonReport]:
             params,
             contexts=scripts[name],
             scenario=name,
+            trajectory_source="synthetic",
         )
         for name, trajectory in trajectories.items()
     }
 
 
 def write_stage3_results(path: str | Path, reports: Dict[str, Stage3ComparisonReport], seed: int = 2027) -> None:
+    payload = stage3_results_payload(reports, seed=seed)
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def stage3_results_payload(reports: Dict[str, Stage3ComparisonReport], seed: int = 2027) -> dict:
     params = default_stage2_parameters()
     policy = ParameterPolicyConfig()
     payload = {
@@ -114,8 +123,63 @@ def write_stage3_results(path: str | Path, reports: Dict[str, Stage3ComparisonRe
                 for label, profile in DEFAULT_PROFILES.items()
             },
         },
+        "aggregate": _aggregate_reports(reports),
         "scenarios": {name: report.to_dict() for name, report in reports.items()},
     }
-    destination = Path(path)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return payload
+
+
+def _aggregate_reports(reports):
+    """Summarize scenario-level outcomes with equal weight per scenario."""
+    method_names = sorted({method for report in reports.values() for method in report.methods})
+    metric_names = tuple(report_metric_names(reports))
+    metrics = {}
+    for method in method_names:
+        metrics[method] = {}
+        for metric_name in metric_names:
+            values = [
+                getattr(report.methods[method], metric_name)
+                for report in reports.values()
+                if method in report.methods and getattr(report.methods[method], metric_name) is not None
+            ]
+            metrics[method][metric_name] = {
+                "scenario_count": len(values),
+                "mean": statistics.fmean(values) if values else None,
+                "median": statistics.median(values) if values else None,
+            }
+
+    adaptations = {}
+    for method in ("rsa_kalman", "context_aware_adaptive"):
+        entries = [entry for report in reports.values() for entry in report.adaptation_history.get(method, [])]
+        q_values = [item["q_scale"] for item in entries]
+        omega_values = [item["adaptive_factor"] for item in entries]
+        covariance_flags = [item["covariance_valid"] for item in entries]
+        adaptations[method] = {
+            "sample_count": len(entries),
+            "q_scale_min": min(q_values) if q_values else None,
+            "q_scale_max": max(q_values) if q_values else None,
+            "adaptive_factor_mean": statistics.fmean(omega_values) if omega_values else None,
+            "covariance_valid_count": sum(covariance_flags),
+            "covariance_invalid_count": len(covariance_flags) - sum(covariance_flags),
+            "minimum_state_covariance_eigenvalue": min(
+                (item["state_covariance_min_eigenvalue"] for item in entries), default=None
+            ),
+            "minimum_process_covariance_eigenvalue": min(
+                (item["process_covariance_min_eigenvalue"] for item in entries), default=None
+            ),
+            "minimum_measurement_covariance_eigenvalue": min(
+                (item["measurement_covariance_min_eigenvalue"] for item in entries), default=None
+            ),
+        }
+    return {
+        "method": "equal-weight scenario aggregation; null metric values are omitted",
+        "metrics": metrics,
+        "adaptation_and_covariance": adaptations,
+    }
+
+
+def report_metric_names(reports):
+    for report in reports.values():
+        if report.methods:
+            return next(iter(report.methods.values())).__dataclass_fields__.keys()
+    return ()

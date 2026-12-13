@@ -1,7 +1,7 @@
 # 06_ADAPTIVE_KALMAN_FILTER/src
 
 ## Purpose
-Stage 1 contracts/replay and Stage 2 motion-analysis/reference-filter package.
+Stage 1–4 contract, filter and offline evaluation package.
 
 ## Contents
 - `tremorshield_filter/types.py`: validated immutable sample/context/metrics/parameter/result records.
@@ -11,5 +11,10 @@ Stage 1 contracts/replay and Stage 2 motion-analysis/reference-filter package.
 - `tremorshield_filter/filters/kalman.py`: standard 2D constant-velocity Kalman baseline.
 - `tremorshield_filter/filters/ema.py`: independent time-normalized coordinate EMA baseline.
 - `tremorshield_filter/comparison.py`, `experiments.py`: replay metrics, seeded scenarios and JSON result generation.
+- `tremorshield_filter/context.py`, `policy.py`, `pipeline.py`: scripted contexts, bounded policy and context-aware RSA-KF composition; simulated/manual contexts only.
+- `tremorshield_filter/filters/adaptive_kalman.py`: residual-adaptive RSA-KF implementation with covariance diagnostics.
+- `tremorshield_filter/recorded.py`, `recorded_experiments.py`: provenance/consent-gated CSV replay and five-method recorded comparison.
+- `tremorshield_filter/spectral.py`: optional offline sampling and explicitly band-configured spectral descriptors.
+- `tremorshield_filter/stage3_comparison.py`, `stage3_experiments.py`: five-method comparisons and 18 seeded scenarios.
 
-Adaptive Kalman/policy and desktop/input code are not implemented here.
+Real recording validation is blocked until an approved consented dataset is supplied. ICS remains unavailable. Live ML integration, Windows input/output and desktop UI are outside this package and are not implemented.

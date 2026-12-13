@@ -1,6 +1,6 @@
 # Adaptive filtering architecture and module interfaces
 
-Status: design plus Stage 1 contracts/replay and Stage 2 reference baselines for `feature/adaptive-kalman-desktop` (2026-12-13). Adaptive filtering, ML inference integration and desktop runtime are not implemented. The ML pipeline remains owned by its separate branch.
+Status: Stages 1–4 offline filter foundation implemented on `feature/adaptive-kalman-desktop` (2026-12-13). Real-recording validation is blocked on an approved dataset; ICS is deliberately unavailable pending a calibration basis. Live ML integration and desktop runtime are not implemented. The ML pipeline remains owned by its separate branch.
 
 ## Existing code and reuse
 
@@ -35,7 +35,7 @@ The deterministic processing core receives samples and context and returns resul
 
 ## Common data contracts
 
-The Stage 1 records below are implemented as frozen dataclasses in `src/tremorshield_filter/types.py`. Replay/order validation is implemented in `replay.py`; the later analysis, context policy and filtering contracts remain designs. Records validate their own field ranges and `SampleSequenceValidator` validates cross-sample order.
+The records below are implemented as frozen dataclasses in `src/tremorshield_filter/types.py`. Replay/order validation is implemented in `replay.py`; motion analysis, context policy, baseline and adaptive filters, and offline evaluation are implemented. Desktop input/output and live ML adapter remain designs.
 
 ```text
 MouseSample:
@@ -77,7 +77,9 @@ FilterResult:
 
 Reject nonfinite timestamps/coordinates, nonincreasing sequence, invalid parameter ranges and unknown labels. `SampleSequenceValidator(max_gap_s=...)` reports gaps as `TIMESTAMP_GAP` on the first sample of a fresh segment; explicit `reset(reason)` reports caller-requested resets and clears the session baseline. Duplicate/backward timestamps and repeated/backward sequence numbers are errors. Coordinate discontinuity is not auto-detected because its threshold is unresolved; the caller can request `COORDINATE_RESET`. Monotonic time is required; wall-clock time is for logs/UI only. Coordinate units, DPI scaling, multi-monitor virtual origin and whether samples are physical or logical pixels must be normalized by the input adapter and settled before runtime implementation.
 
-`ReplayTrajectory` is an immutable, repeatable source for manually constructed samples or CSV records. Its CSV schema requires `timestamp_s,x_px,y_px,sequence`; `buttons` (comma-separated) and `injected` are optional. It preserves coordinate values and makes no browser-to-desktop coordinate assumption. Every call to `replay()` yields the same frames and reset annotations.
+`ReplayTrajectory` is an immutable, repeatable source for manually constructed samples or CSV records. Its CSV schema requires `timestamp_s,x_px,y_px,sequence`; `buttons` (comma-separated), `injected`, `reset_reason`, and paired `intended_x_px,intended_y_px` are optional. It preserves timestamps/coordinates and makes no browser-to-desktop coordinate assumption. Every call to `replay()` yields the same frames and reset annotations.
+
+`RecordedTrajectory.from_csv(csv_path, provenance)` is the consent/provenance-gated recorded-data wrapper. Its JSON sidecar requires dataset/source description and reference, distinct privacy-preserving participant/session pseudonyms, `consent_confirmed: true`, permitted use, coordinate-space description and monotonic-clock description; an expected SHA-256 digest is optional. It computes a content digest, checks a supplied digest, validates CSV coordinates/order/resets, and counts rows with explicitly supplied intended coordinates. It never promotes observed coordinates to intent. No recorded participant data is committed; the validation status is blocked until an approved dataset is supplied. Do not put names, contact details or other direct identifiers in pseudonym or provenance fields.
 
 Stage 1 currently represents process noise as a positive finite scalar and measurement noise as positive `px²`; covariance matrix shape/PSD validation is deferred until the selected Kalman state model. The optional confidence field is normalized if supplied but no score is computed or inferred in Stage 1.
 
@@ -99,7 +101,7 @@ update(sample: MouseSample) -> MotionMetrics
 reset() -> None
 ```
 
-Computes causal deltas/speed/signed acceleration and maintains a bounded rolling window. It does not infer interaction labels. Both tremor energy fields currently remain `None`: a frequency band and defensible irregular-sampling estimator have not been selected. This avoids labeling intentional turns as tremor. The analyzer reports a `TIMESTAMP_GAP` reset when the caller-supplied maximum interval is exceeded.
+Computes causal deltas/speed/signed acceleration and maintains a bounded rolling window. It does not infer interaction labels. Real-time `MotionMetrics` tremor energy fields remain `None`; an offline diagnostic exists separately in `spectral.py` and is never called by the filter hot path. The analyzer reports a `TIMESTAMP_GAP` reset when the caller-supplied maximum interval is exceeded.
 
 ### Filter strategies: `filters.*` — Stage 2 baselines implemented
 
@@ -128,6 +130,8 @@ The comparison defaults are provisional: `q=600 px²/s³`, `r=4 px²`, EMA alpha
 
 The seeded 13-scenario run uses the documented provisional settings. Example RMS position errors (px): stationary noise raw `1.24`, EMA `0.60`, Kalman `0.65`; synthetic tremor raw `0.67`, EMA `4.50`, Kalman `0.35`; fast intentional motion raw `0.00`, EMA `18.68`, Kalman `0.80`; sudden step-and-hold raw `0.00`, EMA `12.55`, Kalman `14.75`. These illustrate the stability/responsiveness tradeoff on generated fixtures, not real-user efficacy or a universal winner. Local measured Kalman mean update time ranged roughly `0.26–0.94 ms/sample` across scenarios in Python 3.11/NumPy 2.4; one scenario had a timing outlier. This is not a target-Windows real-time guarantee.
 
+Stage 4 adds per-scenario and equal-weight scenario aggregate mean/median summaries for available metrics; null values are omitted and scenario count is retained. Adaptive reports also summarize Q-scale range, adaptive-factor mean, covariance validity counts and minimum covariance eigenvalues. Timing is machine-dependent and not treated as a deterministic expected value. Reports identify source as `synthetic`, `manual` or `recorded`.
+
 ### Stage 3 residual adaptation and context policy — implemented, experimental
 
 `AdaptiveKalmanFilter` follows the robust self-adaptive Kalman method of Chen and Tu (2022): the pre-fit innovation magnitude and previous measurement scale set `Omega`; the measurement covariance update uses the **previous post-fit residual** and previous corrected observation covariance; after correction, the current post-fit residual contributes to process covariance adaptation. See [the paper (DOI 10.1177/00202940221083548)](https://doi.org/10.1177/00202940221083548). The paper's target-tracking model is not cursor validation.
@@ -137,6 +141,16 @@ This repository retains its 2D constant-velocity cursor state, uses actual sampl
 `ContextProvider.latest(now_s)` supplies only a validated, fresh context record. `ScriptedContextProvider` accepts simulated/manual records for experiments; it does not infer or represent ML predictions. `ParameterPolicy.choose(metrics, context, base)` centrally maps the four labels to provisional profiles, applies parameter bounds, 10% per-sample rate limits and three-observation switch confirmation. Missing/expired contexts target the fallback profile; EMA alpha is not changed. Idle and navigation currently use neutral multipliers because this experiment provided no basis for stronger idle smoothing.
 
 `ContextAwareAdaptiveFilter` composes analysis, provider, policy and RSA-KF while preserving context status/source metadata. The Stage 3 comparison executes raw, EMA, standard Kalman, RSA-KF and context-aware adaptive paths over the same 18 seeded scenarios, including context expiry/missing/incorrect-label/rapid-flip cases. The report is `experiments/results/stage3_reference_comparison.json`; it includes per-sample Q/R/covariance diagnostics and local timing. Results show scenario-dependent stability/responsiveness tradeoffs; context gains in selected fixtures do not establish universal improvement, cursor efficacy, or target-machine real-time performance. Simulated labels remain explicitly marked `source="simulated"`.
+
+### Stage 4 recorded replay and spectral diagnostics
+
+`experiments/run_recorded_comparison.py` accepts a recorded CSV and provenance JSON, optionally plus a JSON script of manual/simulated contexts. It runs raw, EMA, standard Kalman, RSA-KF and context-aware adaptive paths against the same immutable timestamped frames. The output includes source/hash/count/timestamp range, filter settings, gap threshold and context script. Metric values requiring intended coordinates remain null unless both intended columns were actually present; no score is inferred from observed movement.
+
+`spectral.sampling_diagnostics` reports median interval, sample rate, maximum relative interval deviation, Nyquist frequency and DFT-bin spacing `sample_rate / sample_count`. `analyze_tremor_band` requires a caller-supplied `(low_hz, high_hz)`; there is no default or clinical band. The caller must supply one continuous segment; comparison diagnostics are withheld for replays that contain segment resets. It requires at least 64 points by default, strictly increasing timestamps/sequences, maximum interval deviation within a configurable tolerance (default 5%), a band within Nyquist, and band width at least one frequency bin. Irregular sampling is marked unavailable; no interpolation/resampling is silently applied. Suitable x/y coordinates are independently detrended with least-squares linear trends, multiplied by a Hann window and transformed with a window-power-normalized one-sided periodogram; integrated axis energies and their sum are reported in px². The Hann window reduces but does not remove leakage; DFT-bin spacing is duration-limited and detrending can remove low-frequency intentional movement. Cross-axis phase/covariance is not modeled. This is a descriptive offline coordinate-energy diagnostic, not a clinically meaningful tremor estimate. NumPy is reused; SciPy is not required.
+
+`run_stage4_validation.py` writes the 18 Stage 3 scenarios plus an additional curved path (19 total), aggregate metrics, explicit 6 Hz synthetic-fixture spectral-residual comparison and status decisions to `experiments/results/stage4_validation.json`. Its `(5,7) Hz` band only inspects the generated 6 Hz fixture; it is not a selected human/clinical range. Generated trajectories and simulated labels do not establish real-user efficacy.
+
+In the seeded reference run, synthetic-tremor RMS error (px, raw/EMA/standard Kalman/RSA-KF/context-aware) was `0.672/4.496/0.351/0.378/0.410`; fast intentional motion was `0.000/18.679/0.796/3.319/2.753`; sudden movement-and-hold was `0.000/12.550/14.745/19.847/17.291`. These values include intentionally clean paths where raw equals supplied intent and therefore has zero error. In the 6 Hz fixture, the explicit offline diagnostic was available for all five output residuals; observed input combined 5–7 Hz energy was `0.499 px²`, while residual energy varied by method (standard Kalman `0.066 px²`, RSA-KF/context-aware `0.092 px²`, EMA `0.123 px²`, raw `0.499 px²`). The one-second fixture has about 0.984 Hz DFT-bin spacing and illustrates a generated signal only. All 1,198 covariance snapshots per adaptive path were valid under implemented numerical checks; Q scale hit its configured upper bound in some cases. Per-scenario results and machine-local timings are in the JSON. Scenario means do not make the methods interchangeable or rank them universally.
 
 ### Context policy: `context.ContextProvider` and `policy.ParameterPolicy` — Stage 3 implemented
 
@@ -153,14 +167,14 @@ ParameterPolicy.choose(
 
 Initial hypotheses to evaluate, not approved tuning: preserve responsiveness during dragging/clicking and permit stronger attenuation during idle or low-speed navigation; use measured tremor metrics only after defining robust units. A wrong or stale class must not cause an unbounded freeze. Context transitions should be rate-limited/hysteretic to avoid parameter chatter.
 
-### Interaction Confidence Score: `analysis.ConfidenceEstimator`
+### Interaction Confidence Score: deferred, unavailable
 
 ```text
 update(metrics: MotionMetrics, context: InteractionContext | None,
        result: FilterResult) -> float | None
 ```
 
-This is a proposed application/filter confidence diagnostic, distinct from ML class confidence. Its meaning and formula are unresolved; candidates include motion-estimate quality, freshness/regularity, and residual consistency. Do not call classifier hard labels “confidence,” and do not fabricate a probability from them. Return unavailable until a transparent score is specified and validated. Keep any later classifier confidence as a separate optional field supplied by an inference adapter with documented calibration.
+The score is currently unavailable (`FilterResult.confidence_score=None`). There is no established target construct, independently annotated reference outcome, or calibration set. Combining motion consistency, sample regularity, residuals, context freshness or prediction quality with guessed weights would produce a number without a validated interpretation; residual magnitude, RSA-KF `Omega`, and classifier confidence are not ICS. A future calibration plan must first define what the score means, obtain consented independent annotations/outcomes, pre-register candidate indicators, fit/calibrate on training participants/sessions, and report calibration/generalization on held-out participants/sessions. Keep any future classifier probability separate and document its own calibration.
 
 ### Pipeline coordinator: `pipeline.CursorPipeline`
 
@@ -169,7 +183,7 @@ process(sample: MouseSample) -> FilterResult
 reset(reason: str) -> None
 ```
 
-Coordinates analyzer → latest context → parameter policy → selected filter → optional confidence estimator. It owns no OS handles or UI. Results are immutable and can be sent to an output consumer/diagnostics queue. All modules expose explicit reset/close lifecycle where they own state.
+`ContextAwareAdaptiveFilter.update(sample, base_parameters) -> FilterResult` coordinates motion analysis → latest context → parameter policy → RSA-KF. It owns no OS handles or UI. The offline `compare_stage3_trajectory` runs raw/EMA/Kalman/RSA-KF/context-aware paths on identical replay frames. ICS remains unavailable, so `FilterResult.confidence_score` is `None`. Results can be sent to a future output consumer/diagnostics queue. Stateful modules expose explicit reset behavior.
 
 ### Desktop host: `07_DESKTOP_APPLICATION`
 
@@ -192,6 +206,6 @@ The native capture callback should timestamp and enqueue only. Use a bounded que
 
 ## Test approach
 
-Build deterministic, seeded trajectories with a known intended path plus configurable tremor oscillation/noise using concepts and fixtures from `03_SYNTHETIC_TREMOR_GENERATION/src/tremor_model.py`. Include stationary idle, constant/diagonal motion, slow/fast movement, direction changes, click pauses, sustained drag, irregular timestamps, jitter, long gaps, coordinate jumps, and button transitions. Record raw/filtered trajectory, lag, RMS position error to intended path, high-frequency residual energy, settling time, peak error and dropped/late sample counts. Compare unfiltered, EMA, standard Kalman and adaptive Kalman on the same inputs. Do not tune solely on synthetic input; add anonymized consented recorded mouse paths with an explicit source/license and replay harness. Replays must preserve timestamps or document resampling.
+Stage 4 tests exercise consent/provenance/pseudonym/hash validation, timestamp/coordinate/reset replay, absence of unsupplied intent, sampling regularity/Nyquist/resolution and known-sinusoid spectral behavior, metric aggregation, all five methods on identical frames, context transitions/fallback/hysteresis, reproducibility and covariance validity. A tiny generated temporary fixture tests the loader contract; it is not participant data. The suite reports 18 synthetic scenarios. No approved recorded dataset is present, so real-recording validation is explicitly **BLOCKED**. Windows queue/hardware timing and ML adapter tests remain future work. Existing root tests concern collection/data/artifacts; do not use them as evidence that desktop runtime works.
 
 Suggested layers: unit tests for matrices, covariance symmetry/positive definiteness, EMA time response, reset and invalid samples; policy tests for every label, stale/unknown fallback, parameter bounds and transition smoothing; deterministic integration tests for the pipeline; replay/performance tests for queue saturation and bounded processing. ML adapter contract tests should use stubbed prediction records and verify vocabulary/freshness, without loading or modifying the other branch's artifacts. The repository's existing root tests concern collection/data/artifacts; do not use them as evidence that this proposed runtime works.

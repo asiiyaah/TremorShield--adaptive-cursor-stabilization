@@ -138,12 +138,17 @@ class ReplayTrajectory:
                     )
                     intended_x = row.get("intended_x_px")
                     intended_y = row.get("intended_y_px")
+                    reset_text = (row.get("reset_reason") or "").strip()
+                    reset_reason = DiscontinuityReason(reset_text) if reset_text else None
                     if (intended_x in (None, "")) != (intended_y in (None, "")):
                         raise ValueError("intended_x_px and intended_y_px must both be present or blank")
                     if intended_x not in (None, ""):
-                        samples.append(ReplayObservation(sample, float(intended_x), float(intended_y)))
+                        samples.append(ReplayObservation(
+                            sample, float(intended_x), float(intended_y), reset_reason
+                        ))
                     else:
-                        samples.append(sample)
+                        samples.append(ReplayObservation(sample, reset_reason=reset_reason)
+                                       if reset_reason is not None else sample)
                 except (KeyError, TypeError, ValueError, ValidationError) as exc:
                     raise ValidationError(f"Invalid trajectory CSV row {row_number}: {exc}") from exc
         return cls(samples, max_gap_s=max_gap_s)
