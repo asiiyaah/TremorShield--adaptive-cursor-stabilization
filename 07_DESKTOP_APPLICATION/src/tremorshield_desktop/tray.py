@@ -42,6 +42,8 @@ class SystemTrayController(QObject):
     deactivateRequested = Signal()
     bypassRequested = Signal()
     dashboardRequested = Signal()
+    calibrationRequested = Signal()
+    profilesRequested = Signal()
     exitRequested = Signal()
 
     def __init__(self, parent=None):
@@ -59,6 +61,10 @@ class SystemTrayController(QObject):
         self.bypass_action.setObjectName("trayBypass")
         self.dashboard_action = QAction("Open Dashboard", self.menu)
         self.dashboard_action.setObjectName("trayDashboard")
+        self.calibration_action = QAction("Calibration", self.menu)
+        self.calibration_action.setObjectName("trayCalibration")
+        self.profiles_action = QAction("Manage Profiles", self.menu)
+        self.profiles_action.setObjectName("trayProfiles")
         self.exit_action = QAction("Exit TREMORSHIELD", self.menu)
         self.exit_action.setObjectName("trayExit")
         self.menu.addAction(self.activate_action)
@@ -66,6 +72,8 @@ class SystemTrayController(QObject):
         self.menu.addAction(self.bypass_action)
         self.menu.addSeparator()
         self.menu.addAction(self.dashboard_action)
+        self.menu.addAction(self.calibration_action)
+        self.menu.addAction(self.profiles_action)
         self.menu.addSeparator()
         self.menu.addAction(self.exit_action)
         self.tray_icon.setContextMenu(self.menu)
@@ -79,6 +87,8 @@ class SystemTrayController(QObject):
         self.deactivate_action.triggered.connect(self.deactivateRequested)
         self.bypass_action.triggered.connect(self.bypassRequested)
         self.dashboard_action.triggered.connect(self.dashboardRequested)
+        self.calibration_action.triggered.connect(self.calibrationRequested)
+        self.profiles_action.triggered.connect(self.profilesRequested)
         self.exit_action.triggered.connect(self.exitRequested)
         self.set_runtime_snapshot(RuntimeSnapshot(RuntimeStatus.OFF))
 

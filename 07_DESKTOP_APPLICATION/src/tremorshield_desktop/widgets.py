@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QPushButton,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -139,7 +140,11 @@ class DashboardWindow(QMainWindow, _StatusView):
         self._snapshot = RuntimeSnapshot(RuntimeStatus.OFF)
 
         body = QWidget(self)
-        layout = QVBoxLayout(body)
+        body_layout = QVBoxLayout(body)
+        self.tabs = QTabWidget(body)
+        self.tabs.setObjectName("dashboardNavigation")
+        overview = QWidget(self.tabs)
+        layout = QVBoxLayout(overview)
         layout.setContentsMargins(32, 28, 32, 28)
         layout.setSpacing(14)
         title = QLabel("TREMORSHIELD", body)
@@ -172,8 +177,36 @@ class DashboardWindow(QMainWindow, _StatusView):
         layout.addWidget(self.toggle_button)
         layout.addWidget(self.bypass_button)
         layout.addStretch(1)
+        self.tabs.addTab(overview, "Overview")
+        body_layout.addWidget(self.tabs)
         self.setCentralWidget(body)
         self.set_runtime_snapshot(self._snapshot)
+
+    def set_calibration_widget(self, widget: QWidget) -> None:
+        if self.tabs.indexOf(widget) < 0:
+            self.tabs.addTab(widget, "Calibration")
+
+    def set_profiles_widget(self, widget: QWidget) -> None:
+        if self.tabs.indexOf(widget) < 0:
+            self.tabs.addTab(widget, "Profiles")
+
+    def open_calibration(self) -> None:
+        for index in range(self.tabs.count()):
+            if self.tabs.tabText(index) == "Calibration":
+                self.tabs.setCurrentIndex(index)
+                break
+
+    def open_profiles(self) -> None:
+        for index in range(self.tabs.count()):
+            if self.tabs.tabText(index) == "Profiles":
+                self.tabs.setCurrentIndex(index)
+                break
+
+    def set_profile_summary(self, profile_id: str, status: str) -> None:
+        if status == "reset":
+            self.profile_value.setText("Profile: personalization reset to defaults")
+        elif profile_id:
+            self.profile_value.setText(f"Profile: {profile_id} ({status})")
 
     def _toggle(self) -> None:
         if self._snapshot.status == RuntimeStatus.ON:

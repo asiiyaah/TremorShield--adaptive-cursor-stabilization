@@ -7,6 +7,7 @@ import tempfile
 from threading import Event
 import time
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -167,7 +168,10 @@ class DesktopApplicationTests(unittest.TestCase):
         }
         self.assertEqual(
             object_names,
-            {"trayActivate", "trayDeactivate", "trayBypass", "trayDashboard", "trayExit"},
+            {
+                "trayActivate", "trayDeactivate", "trayBypass", "trayDashboard",
+                "trayCalibration", "trayProfiles", "trayExit",
+            },
         )
 
     def test_closing_dashboard_hides_window_without_stopping_tray(self):
@@ -177,6 +181,86 @@ class DesktopApplicationTests(unittest.TestCase):
         self.assertFalse(self.desktop.dashboard.isVisible())
         self.assertTrue(self.desktop.tray.tray_icon.isVisible())
         self.assertEqual(self.desktop.runtime_controller.snapshot.status, RuntimeStatus.OFF)
+
+    def test_tray_calibration_and_profile_actions_navigate_without_starting_capture(self):
+        self.desktop.tray.calibration_action.trigger()
+        self.assertTrue(self.desktop.dashboard.isVisible())
+        self.assertEqual(self.desktop.dashboard.tabs.currentWidget(), self.desktop.calibration_widget)
+        self.assertIsNone(self.desktop.calibration_profiles.capture._source)
+        self.assertEqual(self.factory_calls, 0)
+        self.desktop.tray.profiles_action.trigger()
+        self.assertEqual(self.desktop.dashboard.tabs.currentWidget(), self.desktop.profiles_widget)
+        self.assertIsNone(self.desktop.calibration_profiles.capture._source)
+        self.assertEqual(self.factory_calls, 0)
+
+    def test_exit_warns_before_discarding_active_calibration_and_cleans_after_confirmation(self):
+        from types import SimpleNamespace
+        from tremorshield_filter.calibration import CalibrationState
+        from PySide6.QtWidgets import QMessageBox
+
+        class FakeCapture:
+            def __init__(self):
+                self.cancel_calls = 0
+
+            def progress(self):
+                return SimpleNamespace(state=CalibrationState.COLLECTING)
+
+            def cancel(self):
+                self.cancel_calls += 1
+
+        capture = FakeCapture()
+        self.desktop.calibration_profiles.capture = capture
+        with patch(
+            "tremorshield_desktop.application.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.No,
+        ):
+            self.desktop.request_exit()
+        self.assertFalse(self.desktop._exit_requested)
+        self.assertEqual(capture.cancel_calls, 0)
+        self.assertEqual(self.factory_calls, 0)
+
+        with patch(
+            "tremorshield_desktop.application.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.Yes,
+        ):
+            self.desktop.request_exit()
+        self.assertTrue(self._wait_for(lambda: capture.cancel_calls == 1))
+        self.assertTrue(self._wait_for(lambda: not self.desktop.tray.tray_icon.isVisible()))
+        self.assertEqual(self.factory_calls, 0)
+
+    def test_loaded_profile_is_applied_to_future_runtime_only_after_explicit_activation(self):
+        from types import SimpleNamespace
+        from tremorshield_filter.profiles import ProfileLoadResult
+
+        class RecordingPipeline:
+            def __init__(self):
+                self.applied = []
+
+            def apply_profile(self, loaded):
+                self.applied.append(loaded)
+
+        class PipelineRuntime(FakeRuntime):
+            def __init__(self):
+                super().__init__()
+                self.pipeline = RecordingPipeline()
+
+        runtime = PipelineRuntime()
+        calls = []
+        desktop = DesktopApplication(
+            self.qt_app,
+            runtime_factory=lambda: calls.append("create") or runtime,
+            settings_store=SettingsStore(Path(self.temp.name) / "pending-profile-settings.json"),
+        )
+        self.addCleanup(lambda: (desktop.tray.hide(), desktop.close_logging()))
+        loaded = ProfileLoadResult(SimpleNamespace(profile_id="pending"), "loaded")
+        desktop.calibration_profiles.apply_loaded_profile(loaded)
+        self.assertEqual(calls, [])
+        self.assertEqual(desktop.runtime_controller.snapshot.status, RuntimeStatus.OFF)
+
+        desktop.activate()
+        self.assertTrue(self._wait_for(lambda: desktop._snapshot.status == RuntimeStatus.ON))
+        self.assertEqual(runtime.pipeline.applied, [loaded])
+        self.assertEqual(calls, ["create"])
 
     def test_explicit_exit_disables_and_stops_runtime(self):
         self.desktop.activate()

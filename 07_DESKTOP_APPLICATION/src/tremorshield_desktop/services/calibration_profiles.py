@@ -14,7 +14,7 @@ from ..runtime_factory import ensure_phase06_importable
 
 ensure_phase06_importable()
 
-from tremorshield_filter.calibration import CalibrationResult  # noqa: E402
+from tremorshield_filter.calibration import CalibrationResult, CalibrationState  # noqa: E402
 from tremorshield_filter.profiles import (  # noqa: E402
     ProfileLoadResult,
     ProfileStore,
@@ -75,11 +75,24 @@ class CalibrationProfileService:
         self.defaults = defaults
         self.max_profile_age_days = max_profile_age_days
         self.calibration_result: CalibrationResult | None = None
+        self.saved_calibration_session_id: str | None = None
         self.loaded_profile: ProfileLoadResult | None = None
         self.pending_profile: ProfileLoadResult | None = None
 
+    @property
+    def has_unsaved_calibration(self) -> bool:
+        return (
+            self.calibration_result is not None
+            and self.saved_calibration_session_id != self.calibration_result.session_id
+        )
+
+    @property
+    def has_active_calibration(self) -> bool:
+        return self.capture.progress().state in {CalibrationState.COLLECTING, CalibrationState.READY}
+
     def begin_calibration(self) -> CalibrationProgress:
         self.calibration_result = None
+        self.saved_calibration_session_id = None
         return self.capture.begin()
 
     def end_calibration_task(self):
@@ -111,6 +124,7 @@ class CalibrationProfileService:
         else:
             profile = recalibrate_profile(existing.profile, result, self.defaults)
         self.profile_store.save(profile)
+        self.saved_calibration_session_id = result.session_id
         return profile
 
     def list_profiles(self, *, now_utc: datetime | None = None) -> tuple[ProfileListEntry, ...]:

@@ -193,7 +193,7 @@ Added isolated `src/tremorshield_filter/windows_io/` modules. `Win32MouseInputSo
 
 ### Stage 7 — Desktop host and settings: in progress
 
-The selected host is Python/PySide6 with Qt system tray APIs. Desktop code is organized under `07_DESKTOP_APPLICATION/src/tremorshield_desktop/`; it imports/reuses this phase's backend without duplicating it. The initial service foundation is implemented; tray/UI, worker orchestration, calibration views and packaging remain pending.
+The selected host is Python/PySide6 with Qt system tray APIs. Desktop code is organized under `07_DESKTOP_APPLICATION/src/tremorshield_desktop/`; it imports/reuses this phase's backend without duplicating it. The tray host, background runtime workers, calibration/profile services and calibration/profile views are implemented. Settings UI, diagnostics and packaging remain pending.
 
 #### Sub-step 7.1 — runtime/settings foundation: implemented
 
@@ -223,7 +223,14 @@ Stage 7 proceeds with the Qt tray shell and then the remaining screens and servi
 - Applying a successfully loaded profile is an explicit operation gated to OFF/BYPASS; it applies only to an existing disabled pipeline or retains the validated result for the next runtime factory call. Reset similarly only clears/applies to an OFF/BYPASS pipeline. Neither action constructs or activates runtime input/output. Updating preserves the existing profile ID and original creation timestamp through Phase 06 `recalibrate_profile`.
 - Evidence: `test_calibration_profiles.py` passed **5/5** with temporary profile directories and fake runtime/pipelines. Tests cover create/update/list/load, invalid IDs, missing/expired/corrupt files, pending application without runtime construction, existing disabled-pipeline apply/reset, and rejection while filtering is ON. No native I/O was used.
 
-Next sub-step: add navigable calibration and profile screens with background workers, real progress/results, explicit save/update and safe load/apply/reset controls.
+#### Sub-step 7.4b — calibration and profile UI: implemented; broader desktop work pending
+
+- Added dashboard tabs for Overview, Calibration and Profiles, plus direct tray menu navigation. The calibration view includes an introduction, baseline/precision/general/stationary task prompts, live sample counts from `CalibrationCaptureService`, task completion controls, quality summaries from Phase 06 metrics, and explicit profile ID create/update. Existing profiles require confirmation before recalibration replaces their contents; unfinished or unsaved calibration requires confirmation before Exit, and cancellation also asks before discarding.
+- Added profile list/detail, calibration-date and quality display, explicit Load then Apply actions, recalibration navigation, and confirmed Reset personalization. Missing, invalid-ID, corrupt, expired and quality-recalibration-required statuses are surfaced. Desktop profiles use the Phase 06 JSON store under the per-user application data folder and a configurable 365-day expiry threshold. A loaded profile is only applied after a separate action; when no pipeline exists it is held for a later explicit runtime activation and applied before runtime start. Reset/apply never calls runtime activation.
+- Calibration and profile persistence/runtime operations use Qt workers; a timer reads actual capture progress without blocking the UI. The existing SVG remains the application window icon. Application startup remains OFF, and merely opening either tab/tray command creates no input source.
+- Evidence: full desktop suite passed **40/40** using `QT_QPA_PLATFORM=offscreen` and fake input/runtime adapters; full Phase 06 suite passed **113/113** using the shared root `.venv`. Tests cover navigation, task progression, measured progress/results, save/update, load/apply/reset, invalid/missing/expired/corrupt profiles, cancellation confirmation and cleanup, Exit confirmation, and pending-profile application only after explicit activation. No native Windows hook, real cursor, or physical input was used; offscreen tests do not establish native Windows UI behavior.
+
+Next sub-step: build the settings and diagnostics screens and wire persisted preferences to bounded runtime configuration; then continue packaging and native verification gates.
 
 ### Stage 8 — Live ML adapter (independent handoff gate)
 
