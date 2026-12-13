@@ -1,0 +1,201 @@
+"""Small, accessible Qt windows used by the tray host."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .runtime_controller import RuntimeSnapshot, RuntimeStatus
+
+
+class _StatusView:
+    def set_runtime_snapshot(self, snapshot: RuntimeSnapshot) -> None:
+        self._snapshot = snapshot
+        status = snapshot.status
+        self.status_value.setText(status.value.upper())
+        self.status_detail.setText(snapshot.detail or self._status_description(status))
+        self.status_value.setProperty("runtimeState", status.value)
+        self.status_value.style().unpolish(self.status_value)
+        self.status_value.style().polish(self.status_value)
+
+    @staticmethod
+    def _status_description(status: RuntimeStatus) -> str:
+        return {
+            RuntimeStatus.OFF: "Stabilization is off. Raw cursor movement is passing through.",
+            RuntimeStatus.STARTING: "Preparing cursor stabilization…",
+            RuntimeStatus.ON: "The backend confirmed stabilization is active.",
+            RuntimeStatus.BYPASS: "Filtering is bypassed. Native input is passed through.",
+            RuntimeStatus.ERROR: "The backend reported an error. Stabilization is not confirmed active.",
+        }[status]
+
+
+class CompactControlPanel(QWidget, _StatusView):
+    activateRequested = Signal()
+    deactivateRequested = Signal()
+    bypassRequested = Signal()
+    dashboardRequested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint)
+        self.setObjectName("compactControlPanel")
+        self.setWindowTitle("TREMORSHIELD")
+        self.setMinimumWidth(340)
+        self.setAccessibleName("TREMORSHIELD quick controls")
+        self._snapshot = RuntimeSnapshot(RuntimeStatus.OFF)
+
+        frame = QFrame(self)
+        frame.setObjectName("panelCard")
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setSpacing(12)
+
+        title = QLabel("TREMORSHIELD", frame)
+        title.setObjectName("brandTitle")
+        subtitle = QLabel("Cursor stabilization", frame)
+        subtitle.setObjectName("brandSubtitle")
+        self.status_value = QLabel("OFF", frame)
+        self.status_value.setObjectName("runtimeStatus")
+        self.status_value.setAccessibleName("Runtime status")
+        self.status_detail = QLabel(self._status_description(RuntimeStatus.OFF), frame)
+        self.status_detail.setWordWrap(True)
+        self.status_detail.setObjectName("statusDetail")
+
+        self.toggle_button = QPushButton("Turn stabilization ON", frame)
+        self.toggle_button.setObjectName("stabilizationToggle")
+        self.toggle_button.setMinimumHeight(48)
+        self.toggle_button.setAccessibleName("Turn cursor stabilization on or off")
+        self.toggle_button.clicked.connect(self._toggle)
+
+        self.bypass_button = QPushButton("Emergency bypass", frame)
+        self.bypass_button.setObjectName("emergencyBypass")
+        self.bypass_button.setAccessibleName("Immediately bypass filtering")
+        self.bypass_button.clicked.connect(self.bypassRequested.emit)
+
+        shortcuts = QHBoxLayout()
+        self.dashboard_button = QPushButton("Dashboard", frame)
+        self.dashboard_button.setObjectName("openDashboard")
+        self.dashboard_button.clicked.connect(self.dashboardRequested.emit)
+        self.close_button = QPushButton("Close", frame)
+        self.close_button.setObjectName("closePanel")
+        self.close_button.clicked.connect(self.hide)
+        shortcuts.addWidget(self.dashboard_button)
+        shortcuts.addWidget(self.close_button)
+
+        layout.addWidget(title)
+        layout.addWidget(subtitle)
+        layout.addSpacing(4)
+        layout.addWidget(self.status_value)
+        layout.addWidget(self.status_detail)
+        layout.addSpacing(6)
+        layout.addWidget(self.toggle_button)
+        layout.addWidget(self.bypass_button)
+        layout.addLayout(shortcuts)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.addWidget(frame)
+        self.set_runtime_snapshot(self._snapshot)
+
+    def _toggle(self) -> None:
+        if self._snapshot.status == RuntimeStatus.ON:
+            self.deactivateRequested.emit()
+        elif self._snapshot.status != RuntimeStatus.STARTING:
+            self.activateRequested.emit()
+
+    def set_runtime_snapshot(self, snapshot: RuntimeSnapshot) -> None:
+        _StatusView.set_runtime_snapshot(self, snapshot)
+        if snapshot.status == RuntimeStatus.ON:
+            self.toggle_button.setText("Turn stabilization OFF")
+            self.toggle_button.setEnabled(True)
+        elif snapshot.status == RuntimeStatus.STARTING:
+            self.toggle_button.setText("Starting…")
+            self.toggle_button.setEnabled(False)
+        else:
+            self.toggle_button.setText("Turn stabilization ON")
+            self.toggle_button.setEnabled(snapshot.status != RuntimeStatus.ERROR)
+            if snapshot.status == RuntimeStatus.ERROR:
+                self.toggle_button.setText("Restart stabilization")
+                self.toggle_button.setEnabled(True)
+
+
+class DashboardWindow(QMainWindow, _StatusView):
+    activateRequested = Signal()
+    deactivateRequested = Signal()
+    bypassRequested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("TREMORSHIELD Dashboard")
+        self.setObjectName("dashboardWindow")
+        self.setMinimumSize(620, 440)
+        self._snapshot = RuntimeSnapshot(RuntimeStatus.OFF)
+
+        body = QWidget(self)
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(32, 28, 32, 28)
+        layout.setSpacing(14)
+        title = QLabel("TREMORSHIELD", body)
+        title.setObjectName("brandTitle")
+        subtitle = QLabel("Cursor stabilization overview", body)
+        self.status_value = QLabel("OFF", body)
+        self.status_value.setObjectName("runtimeStatus")
+        self.status_value.setAccessibleName("Runtime status")
+        self.status_detail = QLabel(_StatusView._status_description(RuntimeStatus.OFF), body)
+        self.status_detail.setWordWrap(True)
+        self.profile_value = QLabel("Profile: not loaded", body)
+        self.mode_value = QLabel("Filter: context-aware adaptive Kalman", body)
+        self.mode_value.setObjectName("filterMode")
+
+        self.toggle_button = QPushButton("Turn stabilization ON", body)
+        self.toggle_button.setObjectName("stabilizationToggle")
+        self.toggle_button.setMinimumHeight(44)
+        self.toggle_button.clicked.connect(self._toggle)
+        self.bypass_button = QPushButton("Emergency bypass", body)
+        self.bypass_button.setObjectName("emergencyBypass")
+        self.bypass_button.clicked.connect(self.bypassRequested.emit)
+
+        layout.addWidget(title)
+        layout.addWidget(subtitle)
+        layout.addSpacing(10)
+        layout.addWidget(self.status_value)
+        layout.addWidget(self.status_detail)
+        layout.addWidget(self.profile_value)
+        layout.addWidget(self.mode_value)
+        layout.addWidget(self.toggle_button)
+        layout.addWidget(self.bypass_button)
+        layout.addStretch(1)
+        self.setCentralWidget(body)
+        self.set_runtime_snapshot(self._snapshot)
+
+    def _toggle(self) -> None:
+        if self._snapshot.status == RuntimeStatus.ON:
+            self.deactivateRequested.emit()
+        elif self._snapshot.status != RuntimeStatus.STARTING:
+            self.activateRequested.emit()
+
+    def set_runtime_snapshot(self, snapshot: RuntimeSnapshot) -> None:
+        _StatusView.set_runtime_snapshot(self, snapshot)
+        if snapshot.status == RuntimeStatus.ON:
+            self.toggle_button.setText("Turn stabilization OFF")
+            self.toggle_button.setEnabled(True)
+        elif snapshot.status == RuntimeStatus.STARTING:
+            self.toggle_button.setText("Starting…")
+            self.toggle_button.setEnabled(False)
+        else:
+            self.toggle_button.setText("Turn stabilization ON")
+            self.toggle_button.setEnabled(True)
+
+    def closeEvent(self, event) -> None:
+        if getattr(self, "minimize_to_tray", True):
+            event.ignore()
+            self.hide()
+            return
+        super().closeEvent(event)

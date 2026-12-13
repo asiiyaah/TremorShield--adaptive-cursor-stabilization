@@ -125,10 +125,12 @@ class RuntimeController:
 
     def deactivate(self) -> RuntimeSnapshot:
         with self._lock:
+            self._generation += 1
             runtime = self._runtime
             if runtime is None:
                 self._snapshot = RuntimeSnapshot(RuntimeStatus.OFF)
                 return self._snapshot
+            self._snapshot = RuntimeSnapshot(RuntimeStatus.BYPASS, "deactivating")
         return self._stop_runtime(runtime, reason="disabled_by_operator")
 
     def emergency_bypass(self, reason: str = "emergency_bypass") -> RuntimeSnapshot:
@@ -161,12 +163,14 @@ class RuntimeController:
             if runtime is None:
                 self._snapshot = RuntimeSnapshot(RuntimeStatus.OFF)
                 return self._snapshot
+            self._snapshot = RuntimeSnapshot(RuntimeStatus.BYPASS, "application_exit")
         return self._stop_runtime(runtime, reason="application_exit")
 
     def _stop_runtime(self, runtime: RuntimeLike, *, reason: str) -> RuntimeSnapshot:
         try:
-            runtime.emergency_bypass(reason)
-            clean = runtime.stop()
+            with self._activation_gate:
+                runtime.emergency_bypass(reason)
+                clean = runtime.stop()
             if clean is False:
                 raise RuntimeError("Backend worker did not confirm clean shutdown.")
         except Exception as exc:

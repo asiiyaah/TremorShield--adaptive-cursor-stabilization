@@ -4,7 +4,7 @@
 Develop an adaptive cursor filter that reduces tremor-related movement while keeping intended movement responsive.
 
 ## Current status
-**Stages 1–4 and Stage 6 implemented; Stage 5 partially implemented.** Stage 6 adds optional task-based user calibration, bounded personalized initialization, validated JSON profile storage and a six-method synthetic evaluation. No real-user calibration has been performed. The optional Win32 I/O prototype is disabled by default; native hooks, DPI behavior and SendInput have not been verified. Real-recording validation is **BLOCKED** because no approved consented dataset is available. ICS remains unavailable: calibration metrics do not define or validate an ICS. Desktop UI, installer and live ML inference are not implemented.
+**Stages 1–4 and Stage 6 implemented; Stage 5 partially implemented; Stage 7 in progress.** Stage 6 adds optional task-based user calibration, bounded personalized initialization, validated JSON profile storage and a six-method synthetic evaluation. No real-user calibration has been performed. The optional Win32 I/O prototype is disabled by default; native hooks, DPI behavior and SendInput have not been verified. The PySide6 tray/overview shell is implemented in Phase 07, but its native Windows tray and cursor operation are unverified; calibration/profile/settings screens and packaging remain pending. Real-recording validation is **BLOCKED** because no approved consented dataset is available. ICS remains unavailable: calibration metrics do not define or validate an ICS. Live ML inference is not implemented.
 
 - [Architecture and proposed module interfaces](ARCHITECTURE.md)
 - [Adaptive Kalman and desktop development plan](DEVELOPMENT_PLAN.md)

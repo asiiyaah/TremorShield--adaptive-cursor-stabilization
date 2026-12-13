@@ -202,7 +202,16 @@ The selected host is Python/PySide6 with Qt system tray APIs. Desktop code is or
 - Added portable fake-runtime and temporary-directory tests for lazy construction, activation confirmation/failure cleanup, bypass/reactivation, shutdown status, settings defaults, validation, persistence and Windows config-path selection. A startup/bypass race test ensures a bypass request during hook startup prevents the later enable call.
 - Evidence: desktop service tests passed **12/12** and the complete Phase 06 portable suite passed **113/113** using the shared root Python 3.12.14 environment. These tests use fake runtime objects; no Windows hook or cursor output was activated. PySide6 Essentials imports successfully from the shared environment. No tray GUI or executable build is implemented yet; PyInstaller packaging remains unverified.
 
-Next sub-step: implement the PySide6 application/tray lifecycle and worker dispatch with mocked runtime integration. Keep application startup OFF; no tray action may activate the backend without an explicit user command.
+Stage 7 proceeds with the Qt tray shell and then the remaining screens and services. Keep application startup OFF; no tray action may activate the backend without an explicit user command.
+
+#### Sub-step 7.2 — Qt tray/runtime shell: implemented
+
+- Added the desktop entry point, lazy Win32 runtime factory, state-colored Qt tray icon, right-click actions, left-click compact panel, overview dashboard and asynchronous Qt runtime workers. Runtime activation/deactivation, emergency bypass and explicit exit all call the existing Phase 06 controller; the dashboard close action hides the window by default while leaving the tray host alive.
+- Startup creates no runtime and shows OFF. The tray/compact/dashboard ON controls show STARTING until the worker receives backend confirmation; activation exceptions are displayed as ERROR. Emergency bypass has its own worker so it can be requested while a runtime initialization worker is busy. Explicit Exit requests bypass/cleanup and only quits after an OFF/clean-shutdown result.
+- The default factory imports the Phase 06 modules only when ON is requested. It constructs the existing context-aware pipeline with an empty scripted context provider, which means fallback behavior; it does not invent a label or call the ML pipeline. No Windows hook/output was activated during tests.
+- Evidence: `QT_QPA_PLATFORM=offscreen .venv/Scripts/python.exe -B -m unittest discover -s 07_DESKTOP_APPLICATION/tests -v` passed **21/21** on the shared root environment. Tests exercise entrypoint startup, tray action wiring, ON/OFF confirmation, error state, bypass and Exit during blocked initialization, context-menu bypass/dashboard actions, minimize-to-tray and explicit Exit using fake I/O. Offscreen Qt does not verify the native Windows notification area. The dashboard currently contains only the overview; other screens remain pending.
+
+Next sub-step: add navigation and working calibration/profile screens backed by the Stage 6 APIs, with capture isolated from cursor output and mocked input-source integration tests.
 
 ### Stage 8 — Live ML adapter (independent handoff gate)
 

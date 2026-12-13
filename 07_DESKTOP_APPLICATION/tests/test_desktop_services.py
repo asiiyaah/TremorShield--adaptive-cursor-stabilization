@@ -155,6 +155,24 @@ class RuntimeControllerTests(unittest.TestCase):
         self.assertEqual(controller.snapshot.status, RuntimeStatus.BYPASS)
         self.assertFalse(runtime.enabled)
 
+    def test_exit_during_initialization_stops_partial_runtime(self):
+        runtime = FakeRuntime(block_start=True)
+        controller = RuntimeController(lambda: runtime)
+        activation_result = []
+        worker = Thread(target=lambda: activation_result.append(controller.activate()))
+        worker.start()
+        self.assertTrue(runtime.start_entered.wait(timeout=1.0))
+
+        exit_result = controller.close()
+        self.assertEqual(exit_result.status, RuntimeStatus.OFF)
+        runtime.release_start.set()
+        worker.join(timeout=1.0)
+
+        self.assertFalse(worker.is_alive())
+        self.assertNotIn(("enable", False), runtime.calls)
+        self.assertGreaterEqual(runtime.calls.count("stop"), 1)
+        self.assertEqual(controller.snapshot.status, RuntimeStatus.OFF)
+
     def test_deactivate_and_close_stop_backend(self):
         runtime = FakeRuntime()
         controller = RuntimeController(lambda: runtime)
