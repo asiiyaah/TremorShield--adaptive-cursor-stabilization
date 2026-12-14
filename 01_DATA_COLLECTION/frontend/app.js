@@ -17,6 +17,7 @@ const hudTime = document.getElementById("hud-time");
 
 let ws = null;
 let sessionUuid = null;
+let sessionToken = null;
 let TASK_ORDER = [];
 let TASK_INFO = {};
 let taskIndex = 0;
@@ -69,7 +70,7 @@ async function startSession(userId, sessionId) {
   });
   if (!res.ok) throw new Error("could not start session");
   const data = await res.json();
-  return data.session_uuid;
+  return { sessionUuid: data.session_uuid, sessionToken: data.session_token };
 }
 
 async function loadTasks() {
@@ -79,14 +80,18 @@ async function loadTasks() {
   TASK_INFO = data.task_info;
 }
 
-function openSocket(uuid) {
+function openSocket(uuid, token) {
   return new Promise((resolve, reject) => {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     ws = new WebSocket(`${proto}://${location.host}/ws/${uuid}`);
-    ws.onopen = () => resolve();
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ type: "authenticate", token }));
+    };
     ws.onerror = (e) => reject(e);
     ws.onmessage = (msg) => {
       const data = JSON.parse(msg.data);
+      if (data.type === "authenticated") resolve();
+      if (data.type === "error") reject(new Error(data.message || "session authentication failed"));
       if (data.type === "finished") {
         document.getElementById("done-msg").textContent = data.message;
       }
@@ -333,9 +338,11 @@ document.getElementById("beginBtn").addEventListener("click", async () => {
   });
 
   try {
-    sessionUuid = await startSession(userId, sessionId);
+    const session = await startSession(userId, sessionId);
+    sessionUuid = session.sessionUuid;
+    sessionToken = session.sessionToken;
     await loadTasks();
-    await openSocket(sessionUuid);
+    await openSocket(sessionUuid, sessionToken);
     resizeCanvas();
     bindMouseCapture();
     taskIndex = 0;

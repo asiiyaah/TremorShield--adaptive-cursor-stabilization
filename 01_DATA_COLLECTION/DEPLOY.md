@@ -106,6 +106,24 @@ No installs, no `sudo apt install python3-tk` — just a browser.
   until it is configured and require it in the `X-Admin-Token` header. Do not
   put the token in a URL or commit it. Terminate production traffic with HTTPS
   and apply rate limiting at the reverse proxy.
+- **Session access:** `/api/start_session` returns an opaque UUID and a separate
+  one-time 256-bit session secret. The browser sends the secret in the first
+  WebSocket frame; only its SHA-256 is retained by the server. A session UUID
+  by itself does not authorize the WebSocket, but the secret does not identify
+  the participant. Use only same-origin HTTPS/WSS links and do not log request
+  bodies or authentication frames.
+- **Reverse-proxy limits:** rate-limit `POST /api/start_session` and WebSocket
+  handshake attempts per client; cap concurrent connections and request-body
+  sizes; protect `/admin/*` separately. The application caps WebSocket frames
+  at 1 MB, events at 4,096 per message, and buffered rows at 250,000 per
+  session. Configure the trusted forwarded-client-address behavior explicitly;
+  do not trust arbitrary `X-Forwarded-For` headers. Validate these controls in
+  the selected host before collecting real participant data.
+- **Data handling:** the server can email session archives through the Brevo
+  HTTPS API when configured. Set and document access control, consent, archive
+  retention/deletion, backup policy, and email recipients before real use.
+  These policies and deployed HTTPS/rate limits have not been verified in this
+  repository.
 - **Tab-switch / focus loss:** browsers pause `mousemove` firing while the
   tab isn't focused, which is actually cleaner than the old "ask
   participants not to switch apps" caveat — but you may still want to

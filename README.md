@@ -164,9 +164,9 @@ We acknowledge the creators of the **RobustPDx dataset** for making their resear
 
 This phase contains window feature processing, task-classification training, diagnostics, experiments, and saved results.
 
-Local four-label train/test window-feature files contain 103,778 and 28,404 rows and have disjoint participant IDs, but their generation lineage is unverified. Separate processed tables with a fifth `target_selection` label are historical. The local cleaned dataset is present but its raw source, provenance, consent, and canonical approval are unknown.
+The verified condition-separated window run contains 105,219 train windows (53 participants) and 53,692 test windows (13 participants), 46 ordered features, and the four approved labels. This is separate from an older 103,778/28,404 feature pair and its screenshot-matching evaluation. Separate processed tables with a fifth `target_selection` label are historical. The source archive is already cleaned/combined; raw source provenance, consent, and canonical approval remain unknown.
 
-The ML flow is synthetic generation → windowing → classification. The current four-label mapping (`navigation`, `clicking`, `dragging`, `idle`) is provisional pending owner approval. The trainer requires explicit train/test feature paths, checks participant separation and feature/label contracts, and writes metrics, plots, fitted pipelines, and a manifest to a new run directory. No result should be described as final scientific validation until the label mapping and dataset provenance are approved.
+The ML flow is synthetic generation → windowing → classification. The approved outputs are `Navigation`, `Clicking`, `Dragging`, and `Idle`; the central feature/label/window contract is `05_ML_MODELS/models/ml_schema.json`. The trainer requires explicit train/test paths, checks participant separation and exact feature order, and writes metrics, plots, fitted pipelines, and an integrity manifest to a new run directory. The four existing model files have no trusted training manifests and are refused by the new checksum-gated local inference interface. Historical screenshot metrics use a different 28,404-row test set and are not canonical results for the 53,692-window run. Data provenance and model training lineage still block ML integration readiness.
 ### 06. Adaptive Kalman Filter Integration
 
 **Status: In progress; not completed.** This phase currently contains placeholder folders and documentation, but no adaptive filter implementation source. The intended work is to reduce tremor-related cursor fluctuations while preserving intentional movement, then integrate context from the ML phase.
@@ -241,6 +241,14 @@ Install dependencies:
 ```bash
 python -B -m pip install -r 05_ML_MODELS/requirements-lock.txt
 ```
+
+For a local inference-only environment, install the minimal pinned dependencies with:
+
+```powershell
+python -B -m pip install -r 05_ML_MODELS/requirements-runtime.txt
+```
+
+Inference accepts only model artifacts with an approved provenance manifest and matching checksum/schema. The currently supplied model files have no such manifests and are not yet approved for use through the new service.
 
 ### Run the data-to-ML flow (PowerShell)
 

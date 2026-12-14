@@ -19,13 +19,17 @@ class ModelArtifactBundleTests(unittest.TestCase):
         folder.mkdir(parents=True)
         artifact = folder / "knn.joblib"
         artifact.write_bytes(b"fixture bytes; deliberately not a pickle")
-        features = ["f1", "f2"]
+        schema = model_artifacts.load_ml_schema()
+        features = list(schema.feature_columns)
         (folder / "feature_columns.json").write_text(json.dumps(features), encoding="utf-8")
         labels = ["Navigation", "Clicking", "Dragging", "Idle"]
         manifest = {
             "feature_order": features,
             "class_labels": labels,
             "mapping_approval": "APPROVED",
+            "feature_schema_version": schema.feature_schema_version,
+            "label_schema_version": schema.label_schema_version,
+            "feature_schema_sha256": schema.feature_columns_sha256,
             "training_sha256": "a" * 64,
             "test_sha256": "b" * 64,
         }
@@ -41,7 +45,7 @@ class ModelArtifactBundleTests(unittest.TestCase):
             "provenance_status": "VERIFIED",
             "canonical_data_verified": True,
             "class_mapping_approval": "APPROVED",
-            "feature_schema_version": "1.0.0",
+            "feature_schema_version": schema.feature_schema_version,
             "training_configuration": {"fixture": True},
             "random_seed": 42,
             "evaluation": {"fixture_only": True},

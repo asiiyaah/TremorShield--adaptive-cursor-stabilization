@@ -1,6 +1,6 @@
 # Data and ML Schema Contract
 
-Contract version: `1.0.0` (documentation contract; version is not yet embedded in CSV files)
+Documentation contract version: `1.0.0`. The ordered feature list, feature/label versions, class mapping and window settings are machine-readable in `05_ML_MODELS/models/ml_schema.json`; generated CSVs remain plain CSV and do not embed schema metadata.
 
 This describes the data handoffs visible in the current code. Values and behavior requiring the data owner are marked as provisional or unresolved. The pipeline should reject missing required fields rather than invent values.
 
@@ -20,7 +20,7 @@ This describes the data handoffs visible in the current code. Values and behavio
 | Synthetic rows | Same 37-column generation input/output contract | `tremor_status` distinguishes generated tremor from clean condition in combined data. Idle rows are stationary and have no fabricated `event` or `action_type`. Synthetic tremor parameters are experimental values, not clinical measurements. |
 | Window/event rows | Source identity and event fields, `window_id`, `window_task`, `final_label`, `window_tremor_status`, time bounds, event count | Windows are trial-local, 500 ms long with 100 ms stride by default; require 5 events and at least 200 ms observed duration. Window overlap is 400 ms. |
 | ML feature rows | `window_id`, `split`, `participant_id`, `session_id`, `trial_id`, `original_task`, `label`, `tremor_status`, time bounds | Numeric inputs are window summaries from movement, event, position, path, and button features. `label` is the target. IDs, split, source task, bounds, and `tremor_status` are excluded from model inputs. |
-| Prediction rows | Available window/participant/session/trial IDs and `predicted_label` | Current inference returns hard class labels only. It does not return class probabilities or calibrated confidence. |
+| Prediction rows | Available window/participant/session/trial IDs and `predicted_label` | Shared local inference returns a versioned response with model/schema IDs. Estimator class probabilities are optional when supported and explicitly uncalibrated; they are not confidence or ICS. |
 
 ## Approved four-class task mapping
 
@@ -38,6 +38,6 @@ The original `task` label remains preserved. The Boolean `drag` field is a separ
 - Collection requires finite time/coordinates and valid viewport bounds; malformed or oversized messages are rejected.
 - Cleaning drops rows missing essential time, position, screen, or trial fields and filters invalid screen bounds/coordinates. Derived nonfinite values, impossible speeds, long gaps, and outlier thresholds do not yet have a project-approved policy.
 - Window feature summaries use finite numeric values and may yield missing values where measurements are unavailable. Training median-imputes numeric inputs from the training split. Train/test numeric feature schemas must match.
-- Trainer requires all four provisional classes in both splits and asserts disjoint participant IDs. It records feature order, input hashes, participant-set hashes, parameters, and environment versions.
+- Trainer requires all four approved classes in both splits and asserts disjoint participant IDs. New runs record feature order/schema versions, input hashes, participant-set hashes, parameters, evaluation, artifact hashes, and environment versions. Their provenance status remains `UNVERIFIED` pending review.
 
-CSV files do not yet carry an embedded `schema_version`; consumers must use this contract and validate the columns at the boundary. Source data consent, timestamp provenance, and the final label vocabulary remain owner decisions.
+CSV files do not carry an embedded `schema_version`; consumers must use the machine-readable schema and validate columns at the boundary. The four-class mapping is owner-approved. Original data consent/source lineage, stable cross-rerun pseudonym policy, and deployment privacy/retention remain unresolved owner/data-steward decisions.

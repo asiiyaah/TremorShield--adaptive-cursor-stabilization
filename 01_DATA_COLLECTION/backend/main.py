@@ -21,6 +21,9 @@ import uuid
 import base64
 import json
 import hmac
+import hashlib
+import secrets
+import asyncio
 import math
 import urllib.error
 import urllib.request
@@ -92,6 +95,7 @@ class ServerSession:
     user_id: str
     session_id: int
     out_dir: Path
+    session_token_sha256: str = ""
     rows: list = field(default_factory=list)
     total_events: int = 0
     lock: Lock = field(default_factory=Lock)
@@ -214,25 +218,43 @@ def start_session(req: StartSessionRequest):
     if not req.user_id.strip() or len(req.user_id) > 128 or req.session_id < 0:
         raise HTTPException(422, "user_id must be non-empty (max 128 characters) and session_id non-negative")
     session_uuid = uuid.uuid4().hex
+    session_token = secrets.token_urlsafe(32)
     # Use the server-generated opaque ID for filesystem paths, never client input.
     out_dir = DATA_DIR / f"session_{session_uuid}"
     sess = ServerSession(
         session_uuid=session_uuid, user_id=req.user_id,
         session_id=req.session_id, out_dir=out_dir,
+        session_token_sha256=hashlib.sha256(session_token.encode("utf-8")).hexdigest(),
     )
     with SESSIONS_LOCK:
         SESSIONS[session_uuid] = sess
-    return {"session_uuid": session_uuid}
+    return {"session_uuid": session_uuid, "session_token": session_token}
 
 
 @app.websocket("/ws/{session_uuid}")
 async def ws_endpoint(websocket: WebSocket, session_uuid: str):
     await websocket.accept()
+    try:
+        auth_text = await asyncio.wait_for(websocket.receive_text(), timeout=10)
+        if len(auth_text.encode("utf-8")) > 1024:
+            await websocket.close(code=1009)
+            return
+        auth_message = json.loads(auth_text)
+    except (asyncio.TimeoutError, json.JSONDecodeError, WebSocketDisconnect):
+        await websocket.close(code=1008)
+        return
+    supplied_token = auth_message.get("token") if isinstance(auth_message, dict) and auth_message.get("type") == "authenticate" else None
+    if not isinstance(supplied_token, str) or not 40 <= len(supplied_token) <= 128:
+        await websocket.close(code=1008)
+        return
+    supplied_hash = hashlib.sha256(supplied_token.encode("utf-8")).hexdigest()
     reason = None
     with SESSIONS_LOCK:
         sess = SESSIONS.get(session_uuid)
         if sess is None:
-            reason = "unknown session"
+            reason = "invalid session credentials"
+        elif not hmac.compare_digest(supplied_hash, sess.session_token_sha256):
+            reason = "invalid session credentials"
         elif sess.finished:
             reason = "session is already finished"
         elif sess.active_websocket:
@@ -249,6 +271,7 @@ async def ws_endpoint(websocket: WebSocket, session_uuid: str):
         return
 
     try:
+        await websocket.send_json({"type": "authenticated"})
         while True:
             raw_message = await websocket.receive_text()
             if len(raw_message.encode("utf-8")) > MAX_MESSAGE_BYTES:

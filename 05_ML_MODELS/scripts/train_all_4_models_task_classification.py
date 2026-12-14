@@ -12,19 +12,22 @@ import platform
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
+from time import perf_counter
 
 import joblib
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
-import warnings
-warnings.filterwarnings("ignore")
 import sklearn
 import numpy
+import sys
+
+ML_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ML_ROOT))
+from common.schema import load_ml_schema
 
 from sklearn.linear_model import LogisticRegression
 from sklearn.neighbors import KNeighborsClassifier
-from sklearn.svm import SVC
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
@@ -48,7 +51,7 @@ from sklearn.preprocessing import StandardScaler
 # 1. LOAD DATASETS
 # ============================================================
 
-ML_ROOT = Path(__file__).resolve().parents[1]
+ML_SCHEMA = load_ml_schema()
 parser = argparse.ArgumentParser(description="Train and evaluate four task classifiers.")
 parser.add_argument("--train", type=Path, required=True, help="Window feature CSV for training.")
 parser.add_argument("--test", type=Path, required=True, help="Window feature CSV for evaluation.")
@@ -117,7 +120,7 @@ print(train_df.columns.tolist())
 # ============================================================
 
 TARGET = "label"
-FINAL_LABELS = ["Navigation", "Clicking", "Dragging", "Idle"]
+FINAL_LABELS = list(ML_SCHEMA.class_labels)
 EXPECTED_LABELS = set(FINAL_LABELS)
 LABEL_BY_CASEFOLD = {label.casefold(): label for label in FINAL_LABELS}
 
@@ -204,28 +207,18 @@ print("\nTask distribution plot saved: task_distribution.png")
 # 4. FEATURE PREPARATION
 # ============================================================
 
-excluded_columns = [
-    "window_id", "split", "participant_id", "session_id", "trial_id",
-    "original_task", "label", "tremor_status", "window_start_sec",
-    "window_end_sec"
-]
-
-feature_columns = [
-    col for col in train_df.columns
-    if col not in excluded_columns
-    and col in test_df.columns
-    and pd.api.types.is_numeric_dtype(train_df[col])
-    and pd.api.types.is_numeric_dtype(test_df[col])
-]
-
-test_feature_columns = [
-    col for col in test_df.columns
-    if col not in excluded_columns and pd.api.types.is_numeric_dtype(test_df[col])
-]
-if set(feature_columns) != set(test_feature_columns):
-    raise ValueError("Train and test numeric feature columns do not match.")
-if not feature_columns:
-    raise ValueError("No shared numeric feature columns were found.")
+feature_columns = list(ML_SCHEMA.feature_columns)
+feature_set = set(feature_columns)
+for split_name, split_df in (("train", train_df), ("test", test_df)):
+    missing = [name for name in feature_columns if name not in split_df.columns]
+    if missing:
+        raise ValueError(f"{split_name} data is missing central-schema features: {missing}")
+    non_numeric = [name for name in feature_columns if not pd.api.types.is_numeric_dtype(split_df[name])]
+    if non_numeric:
+        raise ValueError(f"{split_name} schema features must be numeric: {non_numeric}")
+    actual_order = [name for name in split_df.columns if name in feature_set]
+    if actual_order != feature_columns:
+        raise ValueError(f"{split_name} features do not follow the central schema order.")
 for forbidden in {"label", "tremor_status", "participant_id", "session_id", "trial_id",
                   "split", "original_task", "window_id", "window_start_sec", "window_end_sec"}:
     if forbidden in feature_columns:
@@ -290,18 +283,6 @@ models_config = {
     ))
 ]),
 
-    # "SVM": Pipeline([
-    #     ("imputer", SimpleImputer(strategy="median")),
-    #     ("classifier", SVC(
-    #         kernel='linear',
-    #         C=0.5,
-    #         probability=True,
-    #         random_state=42,
-    #         class_weight='balanced',
-    #         shrinking=True,
-    #         decision_function_shape='ovr'
-    #     ))
-    # ]),
     "Random Forest": Pipeline([
         ("imputer", SimpleImputer(strategy="median")),
         ("classifier", RandomForestClassifier(
@@ -321,6 +302,8 @@ models_config = {
 # ============================================================
 
 results_summary = []
+model_artifacts = {}
+model_evaluations = {}
 
 for model_name, model in models_config.items():
 
@@ -329,7 +312,9 @@ for model_name, model in models_config.items():
     print("="*80)
 
     # Train model
+    training_started = perf_counter()
     model.fit(X_train, y_train)
+    training_time_seconds = perf_counter() - training_started
     print(f"[OK] Training completed")
 
     # Predict
@@ -473,7 +458,30 @@ for model_name, model in models_config.items():
 
     # Save metrics
     metrics_df.to_csv(output_dir / f"{safe_name}_task_metrics.csv", index=False)
-    joblib.dump(model, output_dir / f"{safe_name}.joblib")
+    artifact_path = output_dir / f"{safe_name}.joblib"
+    joblib.dump(model, artifact_path)
+    model_version = output_dir.name
+    model_artifacts[artifact_path.name] = {
+        "model_name": model_name,
+        "model_version": model_version,
+        "sha256": sha256_file(artifact_path),
+        "size_bytes": artifact_path.stat().st_size,
+        "training_time_seconds": training_time_seconds,
+        "approval_status": "UNVERIFIED",
+        "provenance_status": "UNVERIFIED",
+    }
+    model_evaluations[model_name] = {
+        "accuracy": float(accuracy),
+        "balanced_accuracy": float(balanced_acc),
+        "macro_precision": float(precision_macro),
+        "macro_recall": float(recall_macro),
+        "macro_f1": float(f1_macro),
+        "weighted_f1": float(f1_weighted),
+        "test_rows": int(len(y_test)),
+        "class_labels": FINAL_LABELS,
+        "class_report": class_report,
+        "confusion_matrix": cm.tolist(),
+    }
 
     # Add to summary
     results_summary.append({
@@ -517,6 +525,36 @@ except (OSError, subprocess.CalledProcessError):
     working_tree_dirty = None
 
 manifest = {
+    "manifest_version": "2.0.0",
+    "model_name": "four_model_training_run",
+    "run_id": output_dir.name,
+    "model_version": output_dir.name,
+    "training_run_id": output_dir.name,
+    "dataset_identifier": f"{manifest_path(train_path)}:{sha256_file(train_path)}",
+    "training_dataset_sha256": sha256_file(train_path),
+    "training_configuration": {
+        "model_parameters": {
+            "Logistic Regression": {"max_iter": 1000, "random_state": 42, "n_jobs": -1, "class_weight": "balanced"},
+            "KNN": {"n_neighbors": 5, "n_jobs": -1},
+            "SVM": {"estimator": "LinearSVC", "C": 0.5, "class_weight": "balanced", "random_state": 42, "max_iter": 5000, "scaler": "StandardScaler"},
+            "Random Forest": {"n_estimators": 300, "max_depth": None, "min_samples_split": 2, "min_samples_leaf": 1, "class_weight": "balanced_subsample", "random_state": 42, "n_jobs": -1},
+        },
+        "preprocessing": "median imputation; SVM also uses StandardScaler",
+        "random_state": 42,
+    },
+    "evaluation": model_evaluations,
+    "package_versions": {
+        "python": platform.python_version(),
+        "numpy": numpy.__version__,
+        "pandas": pd.__version__,
+        "scikit-learn": sklearn.__version__,
+        "joblib": joblib.__version__,
+    },
+    "approval_status": "UNVERIFIED",
+    "provenance_status": "UNVERIFIED",
+    "feature_schema_version": ML_SCHEMA.feature_schema_version,
+    "label_schema_version": ML_SCHEMA.label_schema_version,
+    "feature_schema_sha256": ML_SCHEMA.feature_columns_sha256,
     "created_utc": datetime.now(timezone.utc).isoformat(),
     "python_version": platform.python_version(),
     "numpy_version": numpy.__version__,
@@ -540,14 +578,9 @@ manifest = {
         "\n".join(sorted(test_participants)).encode("utf-8")
     ).hexdigest(),
     "class_labels": FINAL_LABELS,
-    "task_mapping": {
-        "Navigation": ["fast", "normal", "slow"],
-        "Clicking": ["click", "double_click", "precision", "target_selection"],
-        "Dragging": ["drag"],
-        "Idle": ["idle"],
-    },
+    "task_mapping": ML_SCHEMA.task_mapping,
     "mapping_approval": "APPROVED",
-    "windowing": {"window_ms": 500, "stride_ms": 100, "min_events": 5, "min_duration_ms": 200},
+    "windowing": ML_SCHEMA.windowing,
     "feature_columns": feature_columns,
     "feature_order": feature_columns,
     "preprocessing": "median imputation; SVM also uses StandardScaler",
@@ -559,6 +592,7 @@ manifest = {
         "Random Forest": {"n_estimators": 300, "max_depth": None, "min_samples_split": 2, "min_samples_leaf": 1, "class_weight": "balanced_subsample", "random_state": 42, "n_jobs": -1},
     },
     "random_state": 42,
+    "model_artifacts": model_artifacts,
 }
 with (output_dir / "run_manifest.json").open("w", encoding="utf-8") as manifest_file:
     json.dump(manifest, manifest_file, indent=2)

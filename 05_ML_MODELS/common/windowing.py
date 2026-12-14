@@ -8,15 +8,22 @@ from time import perf_counter
 import numpy as np
 import pandas as pd
 
+try:
+    from .schema import load_ml_schema
+except ImportError:  # Script execution: python 05_ML_MODELS/common/windowing.py
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from schema import load_ml_schema
+
 
 # CONFIGURATION
 
 
-WINDOW_SIZE_SEC = 0.500
-STRIDE_SEC = 0.100
-
-MIN_EVENTS = 5
-MIN_WINDOW_DURATION_SEC = 0.200
+_ML_SCHEMA = load_ml_schema()
+WINDOW_SIZE_SEC = _ML_SCHEMA.windowing["window_ms"] / 1000
+STRIDE_SEC = _ML_SCHEMA.windowing["stride_ms"] / 1000
+MIN_EVENTS = _ML_SCHEMA.windowing["min_events"]
+MIN_WINDOW_DURATION_SEC = _ML_SCHEMA.windowing["min_duration_ms"] / 1000
 
 TRIAL_KEYS = [
     "participant_id",
@@ -25,27 +32,8 @@ TRIAL_KEYS = [
 ]
 
 
-# FINAL LABEL MAPPING
-
-TASK_TO_FINAL_LABEL = {
-    # Navigation
-    "normal": "Navigation",
-    "fast": "Navigation",
-    "slow": "Navigation",
-
-    # Clicking + target selection merged
-    "click": "Clicking",
-    "double_click": "Clicking",
-    "precision": "Clicking",
-    "target_selection": "Clicking",
-
-    "drag": "Dragging",
-
-    "idle": "Idle",
-}
-
-
-FINAL_LABELS = ["Navigation", "Clicking", "Dragging", "Idle"]
+TASK_TO_FINAL_LABEL = _ML_SCHEMA.task_mapping
+FINAL_LABELS = list(_ML_SCHEMA.class_labels)
 
 # REQUIRED SOURCE COLUMNS
 

@@ -12,6 +12,11 @@ import re
 from pathlib import Path
 from typing import Any
 
+try:
+    from .schema import load_ml_schema
+except ImportError:  # Imported as a top-level module by scripts/tests.
+    from schema import load_ml_schema
+
 
 MODEL_FILES = {
     "model_metadata.json",
@@ -27,7 +32,7 @@ SUPPORTED_MODELS = {
 }
 REVISION_RE = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
-APPROVED_CLASS_LABELS = ["Navigation", "Clicking", "Dragging", "Idle"]
+APPROVED_CLASS_LABELS = list(load_ml_schema().class_labels)
 
 
 def sha256_file(path: Path) -> str:
@@ -77,6 +82,7 @@ def validate_model_bundle(bundle_dir: Path) -> dict[str, Any]:
     metadata = _read_json(metadata_path)
     manifest = _read_json(manifest_path)
     feature_columns = _read_json(feature_path)
+    schema = load_ml_schema()
     if not isinstance(metadata, dict) or not isinstance(manifest, dict):
         raise ValueError("Model metadata and run manifest must be JSON objects.")
     if not isinstance(feature_columns, list) or not feature_columns or not all(
@@ -85,6 +91,8 @@ def validate_model_bundle(bundle_dir: Path) -> dict[str, Any]:
         raise ValueError("feature_columns.json must be a non-empty list of names.")
     if len(set(feature_columns)) != len(feature_columns):
         raise ValueError("Feature schema contains duplicate column names.")
+    if feature_columns != list(schema.feature_columns):
+        raise ValueError("Bundle feature order does not match the current central ML schema.")
 
     model_name = metadata.get("model_name")
     if model_name not in SUPPORTED_MODELS:
@@ -127,6 +135,14 @@ def validate_model_bundle(bundle_dir: Path) -> dict[str, Any]:
             raise ValueError(f"Run manifest must contain a valid {key}.")
     if not metadata.get("model_version") or not metadata.get("feature_schema_version"):
         raise ValueError("Model version and feature schema version are required.")
+    if metadata.get("feature_schema_version") != schema.feature_schema_version:
+        raise ValueError("Model feature schema version does not match the central schema.")
+    if manifest.get("feature_schema_version") != schema.feature_schema_version:
+        raise ValueError("Run manifest feature schema version does not match the central schema.")
+    if manifest.get("label_schema_version") != schema.label_schema_version:
+        raise ValueError("Run manifest label schema version does not match the central schema.")
+    if manifest.get("feature_schema_sha256") != schema.feature_columns_sha256:
+        raise ValueError("Run manifest feature schema hash does not match the central schema.")
     for key in (
         "training_configuration", "random_seed", "evaluation", "package_versions",
         "training_date_utc", "training_dataset_identity", "training_dataset_sha256",
