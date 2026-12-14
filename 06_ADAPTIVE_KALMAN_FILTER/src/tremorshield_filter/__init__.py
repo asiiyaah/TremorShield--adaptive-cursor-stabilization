@@ -47,6 +47,7 @@ from .stage3_comparison import Stage3ComparisonReport, compare_stage3_trajectory
 from .stage3_experiments import run_stage3_suite
 from .replay import ReplayFrame, ReplayObservation, ReplayTrajectory, SampleSequenceValidator
 from .types import (
+    CANONICAL_INTERACTION_LABELS,
     DiscontinuityReason,
     FilterParameters,
     FilterResult,
@@ -55,10 +56,12 @@ from .types import (
     MotionMetrics,
     MouseSample,
     ValidationError,
+    normalize_interaction_label,
 )
 
 __all__ = [
     "CalibrationConfig",
+    "CANONICAL_INTERACTION_LABELS",
     "CalibrationIncompleteError",
     "CalibrationMetrics",
     "CalibrationResult",
@@ -111,6 +114,7 @@ __all__ = [
     "RSAKFConfig",
     "NumericalStabilityError",
     "ValidationError",
+    "normalize_interaction_label",
     "build_reference_scenarios",
     "compare_trajectory",
     "compare_stage3_trajectory",

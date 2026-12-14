@@ -13,6 +13,7 @@ sys.path.insert(0, str(SRC))
 
 from tremorshield_filter import (  # noqa: E402
     AdaptiveKalmanFilter,
+    CANONICAL_INTERACTION_LABELS,
     ContextAwareAdaptiveFilter,
     DiscontinuityReason,
     FilterParameters,
@@ -24,6 +25,7 @@ from tremorshield_filter import (  # noqa: E402
     ReplayTrajectory,
     ScriptedContextProvider,
     ValidationError,
+    normalize_interaction_label,
 )
 from tremorshield_filter.stage3_comparison import compare_stage3_trajectory  # noqa: E402
 from tremorshield_filter.stage3_experiments import run_stage3_suite  # noqa: E402
@@ -40,7 +42,38 @@ def context(label, t=0.0, expiry=None, source="simulated"):
     return InteractionContext(label, source, t, expiry)
 
 
+def ml_context(label, sequence, t, expiry):
+    return InteractionContext(label, "ml", t, expiry, prediction_sequence=sequence)
+
+
 class ContextProviderTests(unittest.TestCase):
+    def test_canonical_labels_and_external_case_normalization(self):
+        labels = CANONICAL_INTERACTION_LABELS
+        self.assertEqual(tuple(normalize_interaction_label(label) for label in labels), labels)
+        for label in labels:
+            self.assertEqual(normalize_interaction_label(label.title()), label)
+            self.assertEqual(normalize_interaction_label(label.upper()), label)
+        with self.assertRaises(ValidationError):
+            normalize_interaction_label("target_selection")
+        with self.assertRaises(ValidationError):
+            context("Navigation")  # internal records remain canonical only
+
+    def test_ml_prediction_contract_requires_sequence_and_expiry(self):
+        with self.assertRaises(ValidationError):
+            InteractionContext("navigation", "ml", 1.0, 2.0)
+        with self.assertRaises(ValidationError):
+            InteractionContext("navigation", "ml", 1.0, prediction_sequence=1)
+        with self.assertRaises(ValidationError):
+            ml_context("navigation", -1, 1.0, 2.0)
+        policy = ParameterPolicy(ParameterPolicyConfig(switch_confirmations=1))
+        policy.choose(
+            MotionMetrics(0.01, 0.0, 0.0, 0.0, 0.0),
+            ml_context("navigation", 1, 1.0, 2.0),
+            PARAMS,
+        )
+        self.assertEqual(policy.history[-1].context_status, "clock_unavailable")
+        self.assertIsNone(policy.active_label)
+
     def test_all_labels_sources_expiry_missing_and_reset(self):
         transitions = [
             context("navigation", 0.0, 0.2),
@@ -131,6 +164,84 @@ class ParameterPolicyTests(unittest.TestCase):
             policy.choose(self.metrics, context(label), PARAMS, now_s=i * 0.01)
         self.assertEqual(policy.active_label, "navigation")
 
+    def test_duplicate_ml_prediction_counts_once_across_mouse_updates(self):
+        policy = ParameterPolicy(ParameterPolicyConfig(switch_confirmations=3))
+        first = ml_context("navigation", 10, 0.01, 1.0)
+        for i in range(5):
+            policy.choose(self.metrics, first, PARAMS, now_s=0.02 + i * 0.01)
+        self.assertIsNone(policy.active_label)
+        self.assertEqual(policy.history[-1].context_status, "duplicate_prediction")
+        for sequence, timestamp in ((11, 0.08), (12, 0.09)):
+            policy.choose(
+                self.metrics,
+                ml_context("navigation", sequence, timestamp, 1.0),
+                PARAMS,
+                now_s=timestamp,
+            )
+        self.assertEqual(policy.active_label, "navigation")
+
+    def test_stale_ml_prediction_falls_back_and_does_not_switch(self):
+        policy = ParameterPolicy(ParameterPolicyConfig(switch_confirmations=1))
+        policy.choose(self.metrics, ml_context("dragging", 1, 0.01, 0.10), PARAMS, now_s=0.02)
+        stale = policy.choose(self.metrics, ml_context("dragging", 1, 0.01, 0.10), PARAMS, now_s=0.10)
+        self.assertEqual(policy.history[-1].context_status, "expired")
+        self.assertIsNone(policy.active_label)
+        self.assertEqual(policy.history[-1].context_source, "fallback")
+        self.assertLess(stale.process_noise, policy.history[-2].parameters.process_noise)
+        self.assertGreater(stale.process_noise, PARAMS.process_noise)
+
+    def test_out_of_order_ml_predictions_are_rejected_and_do_not_roll_back(self):
+        policy = ParameterPolicy(ParameterPolicyConfig(switch_confirmations=1))
+        policy.choose(self.metrics, ml_context("dragging", 5, 0.05, 1.0), PARAMS, now_s=0.06)
+        result = policy.choose(self.metrics, ml_context("navigation", 4, 0.04, 1.0), PARAMS, now_s=0.07)
+        self.assertEqual(policy.history[-1].context_status, "out_of_order_prediction")
+        self.assertIsNone(policy.history[-1].context_label)
+        self.assertIsNone(policy.active_label)
+        self.assertNotEqual(result.process_noise, PARAMS.process_noise)  # bounded return toward fallback
+
+    def test_prediction_identifier_conflict_falls_back(self):
+        policy = ParameterPolicy(ParameterPolicyConfig(switch_confirmations=1))
+        policy.choose(self.metrics, ml_context("navigation", 5, 0.05, 1.0), PARAMS, now_s=0.06)
+        policy.choose(self.metrics, ml_context("dragging", 5, 0.05, 1.0), PARAMS, now_s=0.07)
+        self.assertEqual(policy.history[-1].context_status, "conflicting_prediction")
+        self.assertIsNone(policy.history[-1].context_label)
+        self.assertIsNone(policy.active_label)
+
+    def test_missing_prediction_uses_safe_fallback(self):
+        policy = ParameterPolicy(ParameterPolicyConfig(switch_confirmations=1))
+        policy.choose(self.metrics, ml_context("dragging", 1, 0.01, 1.0), PARAMS, now_s=0.02)
+        policy.choose(self.metrics, None, PARAMS, now_s=0.03)
+        self.assertIsNone(policy.active_label)
+        self.assertEqual(policy.history[-1].context_status, "missing")
+
+    def test_rapid_unique_ml_switches_still_obey_hysteresis(self):
+        policy = ParameterPolicy(ParameterPolicyConfig(switch_confirmations=3))
+        sequence = 0
+        for i in range(3):
+            t = 0.01 * (i + 1)
+            policy.choose(self.metrics, ml_context("navigation", sequence, t, 1.0), PARAMS, now_s=t)
+            sequence += 1
+        self.assertEqual(policy.active_label, "navigation")
+        for label in ("dragging", "clicking", "idle", "dragging"):
+            t = 0.1 + sequence * 0.01
+            policy.choose(self.metrics, ml_context(label, sequence, t, 1.0), PARAMS, now_s=t)
+            sequence += 1
+        self.assertEqual(policy.active_label, "navigation")
+
+    def test_context_aware_filter_works_without_any_ml_provider(self):
+        class NoModelProvider:
+            def latest(self, now_s):
+                return None
+
+            def reset(self):
+                pass
+
+        combined = ContextAwareAdaptiveFilter(NoModelProvider(), ParameterPolicy())
+        results = [combined.update(sample(i * 0.01, i, 2 * i, i), PARAMS) for i in range(8)]
+        self.assertTrue(all(np.isfinite([item.x_px, item.y_px]).all() for item in results))
+        self.assertTrue(all(item.interaction_label is None for item in results))
+        self.assertTrue(all(item.interaction_source == "fallback" for item in results))
+
 
 class RSAKalmanTests(unittest.TestCase):
     def test_initialization_prediction_and_covariance_diagnostics(self):
@@ -176,6 +287,55 @@ class RSAKalmanTests(unittest.TestCase):
 
 
 class ContextAwareCompositionTests(unittest.TestCase):
+    def test_pipeline_exposes_duplicate_and_rejected_prediction_fallback(self):
+        class PublishedContext:
+            value = ml_context("navigation", 10, 0.0, 1.0)
+
+            def latest(self, now_s):
+                return self.value
+
+            def reset(self):
+                pass
+
+        provider = PublishedContext()
+        combined = ContextAwareAdaptiveFilter(
+            provider, ParameterPolicy(ParameterPolicyConfig(switch_confirmations=3))
+        )
+        outputs = [combined.update(sample(i * 0.01, i, 0, i), PARAMS) for i in range(4)]
+        self.assertEqual(combined.last_context_status, "duplicate_prediction")
+        self.assertIsNone(combined.policy.active_label)
+        provider.value = ml_context("navigation", 11, 0.04, 1.0)
+        outputs.append(combined.update(sample(0.04, 4, 0, 4), PARAMS))
+        provider.value = ml_context("navigation", 12, 0.05, 1.0)
+        outputs.append(combined.update(sample(0.05, 5, 0, 5), PARAMS))
+        self.assertEqual(combined.policy.active_label, "navigation")
+        self.assertTrue(all(result.interaction_label == "navigation" for result in outputs))
+
+        provider.value = ml_context("dragging", 9, 0.03, 1.0)
+        rejected = combined.update(sample(0.06, 6, 0, 6), PARAMS)
+        self.assertEqual(combined.last_context_status, "out_of_order_prediction")
+        self.assertIsNone(rejected.interaction_label)
+        self.assertEqual(rejected.interaction_source, "fallback")
+
+    def test_motion_gap_does_not_count_the_same_prediction_again(self):
+        class PublishedContext:
+            value = ml_context("navigation", 20, 0.0, 5.0)
+
+            def latest(self, now_s):
+                return self.value
+
+            def reset(self):
+                pass
+
+        combined = ContextAwareAdaptiveFilter(
+            PublishedContext(), ParameterPolicy(ParameterPolicyConfig(switch_confirmations=2))
+        )
+        combined.update(sample(0.0, 0, 0, 0), PARAMS)
+        gap_result = combined.update(sample(1.0, 1, 0, 1), PARAMS)
+        self.assertEqual(gap_result.reset_reason, DiscontinuityReason.TIMESTAMP_GAP)
+        self.assertEqual(combined.last_context_status, "duplicate_prediction")
+        self.assertIsNone(combined.policy.active_label)
+
     def test_context_changes_policy_but_does_not_cause_position_jump(self):
         provider = ScriptedContextProvider((
             context("navigation", 0.0, 0.3),

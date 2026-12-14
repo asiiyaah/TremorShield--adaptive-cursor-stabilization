@@ -5,11 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 import math
-from typing import Literal, Optional, Tuple
+from typing import Literal, Optional, Tuple, cast
 
 
 InteractionLabel = Literal["navigation", "clicking", "dragging", "idle"]
-VALID_INTERACTION_LABELS = frozenset({"navigation", "clicking", "dragging", "idle"})
+CANONICAL_INTERACTION_LABELS: Tuple[InteractionLabel, ...] = (
+    "navigation", "clicking", "dragging", "idle",
+)
+VALID_INTERACTION_LABELS = frozenset(CANONICAL_INTERACTION_LABELS)
 InteractionSource = Literal["simulated", "manual", "ml", "fallback"]
 VALID_INTERACTION_SOURCES = frozenset({"simulated", "manual", "ml", "fallback"})
 ButtonName = Literal["left", "right", "middle"]
@@ -19,6 +22,20 @@ NoiseMatrix = Tuple[Tuple[float, ...], ...]
 
 class ValidationError(ValueError):
     """A value violates a public filtering-core data contract."""
+
+
+def normalize_interaction_label(value: object) -> InteractionLabel:
+    """Normalize a recognized external class label to the internal lowercase form.
+
+    Call at an integration boundary. Core records stay strict and accept only
+    canonical lowercase labels; unknown classes are rejected, never remapped.
+    """
+    if not isinstance(value, str):
+        raise ValidationError("Interaction label must be a string.")
+    normalized = value.strip().casefold()
+    if normalized not in VALID_INTERACTION_LABELS:
+        raise ValidationError(f"Unknown interaction label: {value!r}.")
+    return cast(InteractionLabel, normalized)
 
 
 class DiscontinuityReason(str, Enum):
@@ -81,6 +98,7 @@ class InteractionContext:
     source: InteractionSource
     observed_at_s: float
     valid_until_s: Optional[float] = None
+    prediction_sequence: Optional[int] = None
 
     def __post_init__(self) -> None:
         if self.label is not None and (
@@ -96,6 +114,13 @@ class InteractionContext:
                 raise ValidationError("valid_until_s cannot precede observed_at_s.")
         if self.label is None and self.source != "fallback":
             raise ValidationError("A missing label must use source='fallback'.")
+        if self.source == "ml":
+            if isinstance(self.prediction_sequence, bool) or not isinstance(self.prediction_sequence, int) or self.prediction_sequence < 0:
+                raise ValidationError("ML contexts require a nonnegative prediction_sequence.")
+            if self.valid_until_s is None or self.valid_until_s <= self.observed_at_s:
+                raise ValidationError("ML contexts require an explicit expiry after observed_at_s.")
+        elif self.prediction_sequence is not None:
+            raise ValidationError("prediction_sequence is reserved for ML-sourced contexts.")
 
 
 @dataclass(frozen=True)

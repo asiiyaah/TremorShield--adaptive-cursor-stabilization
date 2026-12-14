@@ -102,12 +102,17 @@ class ParameterPolicy:
     def active_label(self) -> Optional[InteractionLabel]:
         return self._active_label
 
-    def reset(self) -> None:
+    def reset(self, *, clear_prediction_history: bool = True) -> None:
+        if not isinstance(clear_prediction_history, bool):
+            raise ValidationError("clear_prediction_history must be bool.")
         self._active_label: Optional[InteractionLabel] = None
         self._candidate_label: Optional[InteractionLabel] = None
         self._candidate_count = 0
         self._current_q: Optional[float] = None
         self._current_r: Optional[float] = None
+        if clear_prediction_history:
+            self._last_ml_context: Optional[InteractionContext] = None
+            self._last_ml_counted_sequence: Optional[int] = None
         self._history: list[ParameterHistoryEntry] = []
 
     def configure_personalization(
@@ -158,14 +163,45 @@ class ParameterPolicy:
                 raise ValidationError("now_s must be nonnegative.")
 
         status = "valid" if context is not None else "missing"
+        count_confirmation = True
+        if context is not None and context.source == "ml":
+            if now_s is None:
+                context, status = None, "clock_unavailable"
+                count_confirmation = False
+        if context is not None and context.source == "ml":
+            previous = self._last_ml_context
+            if previous is not None and context.prediction_sequence <= previous.prediction_sequence:
+                if context.prediction_sequence == previous.prediction_sequence and context == previous:
+                    # A worker may expose the latest prediction to many mouse
+                    # events. It remains usable until expiry, but is counted once.
+                    status = "duplicate_prediction"
+                    count_confirmation = context.prediction_sequence != self._last_ml_counted_sequence
+                elif context.prediction_sequence == previous.prediction_sequence:
+                    context, status = None, "conflicting_prediction"
+                    count_confirmation = False
+                else:
+                    context, status = None, "out_of_order_prediction"
+                    count_confirmation = False
+            elif previous is not None and context.observed_at_s < previous.observed_at_s:
+                context, status = None, "out_of_order_prediction"
+                count_confirmation = False
+            else:
+                # Advance the sequence watermark even if this record is
+                # expired/future at consumption time, so an older result that
+                # arrives later can never roll context backwards.
+                self._last_ml_context = context
         if context is not None and now_s is not None:
             if now_s < context.observed_at_s:
                 context, status = None, "not_yet_observed"
+                count_confirmation = False
             elif context.valid_until_s is not None and now_s >= context.valid_until_s:
                 context, status = None, "expired"
+                count_confirmation = False
+            elif context.source == "ml" and count_confirmation:
+                self._last_ml_counted_sequence = context.prediction_sequence
         context_label = None if context is None else context.label
         context_source = "fallback" if context is None else context.source
-        self._advance_hysteresis(context_label)
+        self._advance_hysteresis(context_label, count_confirmation=count_confirmation)
 
         speed_ratio = min(metrics.speed_px_s / self.config.speed_reference_px_s, 2.0)
         q_base = _bounded(base.process_noise, self.config.min_process_noise, self.config.max_process_noise)
@@ -208,7 +244,9 @@ class ParameterPolicy:
         ))
         return selected
 
-    def _advance_hysteresis(self, label: Optional[InteractionLabel]) -> None:
+    def _advance_hysteresis(
+        self, label: Optional[InteractionLabel], *, count_confirmation: bool = True
+    ) -> None:
         if label is None:
             # Missing/stale context immediately selects the base profile target;
             # the numeric rate limiter still prevents an abrupt parameter jump.
@@ -221,8 +259,11 @@ class ParameterPolicy:
             self._candidate_count = 0
             return
         if label == self._candidate_label:
-            self._candidate_count += 1
+            if count_confirmation:
+                self._candidate_count += 1
         else:
+            if not count_confirmation:
+                return
             self._candidate_label = label
             self._candidate_count = 1
         if self._candidate_count >= self.config.switch_confirmations:

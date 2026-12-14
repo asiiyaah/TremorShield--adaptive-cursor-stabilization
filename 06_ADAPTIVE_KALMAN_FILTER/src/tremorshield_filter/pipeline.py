@@ -107,7 +107,9 @@ class ContextAwareAdaptiveFilter:
         )
         reset_reason = self._analyzer.last_reset_reason
         if reset_reason == DiscontinuityReason.TIMESTAMP_GAP:
-            self.policy.reset()
+            # Motion state restarts, but a context prediction already consumed
+            # before the gap must not earn another confirmation afterward.
+            self.policy.reset(clear_prediction_history=False)
             self.filter.reset(DiscontinuityReason.TIMESTAMP_GAP)
 
         context: Optional[InteractionContext]
@@ -130,9 +132,15 @@ class ContextAwareAdaptiveFilter:
                 measurement_noise_px2=self._personalized_parameters.measurement_noise_px2,
             )
         selected = self.policy.choose(metrics, context, policy_base, now_s=sample.timestamp_s)
+        context_decision = self.policy.history[-1]
+        self.last_context_status = (
+            self.last_context_status
+            if context is None and self.last_context_status in {"invalid", "expired", "missing"}
+            else context_decision.context_status
+        )
         result = self.filter.update(sample, selected)
         return replace(
             result,
-            interaction_label=None if context is None else context.label,
-            interaction_source="fallback" if context is None else context.source,
+            interaction_label=context_decision.context_label,
+            interaction_source=context_decision.context_source,
         )
