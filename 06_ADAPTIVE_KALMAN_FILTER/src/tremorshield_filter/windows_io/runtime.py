@@ -65,6 +65,7 @@ class MouseIoDiagnostics:
     input_order_error_count: int
     worker_alive: bool
     shutdown_clean: Optional[bool]
+    shutdown_error: Optional[str]
 
 
 class MouseIoRuntime:
@@ -139,6 +140,7 @@ class MouseIoRuntime:
         self._processing_ns = deque(maxlen=2048)
         self._latency_ns = deque(maxlen=2048)
         self._shutdown_clean: Optional[bool] = None
+        self._shutdown_error: Optional[str] = None
 
     @property
     def enabled(self) -> bool:
@@ -150,22 +152,34 @@ class MouseIoRuntime:
             if self._started:
                 return
             self._stopping.clear()
+            self._shutdown_clean = None
+            self._shutdown_error = None
             self.queue = BoundedMouseEventQueue(self.queue.capacity)
             self._worker = Thread(target=self._worker_main, name="TremorShieldMouseWorker", daemon=True)
             self._worker.start()
             self._started = True
         try:
             self.input_source.start(self.handle_native_event)
-        except Exception:
+        except Exception as startup_error:
             self.emergency_bypass("input_initialization_failed")
+            cleanup_errors = []
             try:
                 self.input_source.stop()
-            except Exception:
-                pass
+            except Exception as exc:
+                cleanup_errors.append(f"input source cleanup: {type(exc).__name__}: {exc}")
             self._shutdown_worker()
             with self._lock:
                 self._started = False
-                self._shutdown_clean = True
+                worker_alive = self._worker is not None and self._worker.is_alive()
+                self._shutdown_clean = not cleanup_errors and not worker_alive
+                if worker_alive:
+                    cleanup_errors.append("mouse worker did not terminate")
+                self._shutdown_error = "; ".join(cleanup_errors) or None
+                if self._shutdown_error:
+                    try:
+                        startup_error.add_note(f"Shutdown cleanup was incomplete: {self._shutdown_error}")
+                    except AttributeError:  # Python versions before BaseException.add_note
+                        pass
             raise
 
     def enable(self, *, acknowledge_output_recovery: bool = False) -> None:
@@ -301,6 +315,7 @@ class MouseIoRuntime:
                 input_order_error_count=self._input_order_errors,
                 worker_alive=worker_alive,
                 shutdown_clean=self._shutdown_clean,
+                shutdown_error=self._shutdown_error,
             )
 
     def stop(self, timeout_s: float = 2.0) -> bool:
@@ -313,9 +328,19 @@ class MouseIoRuntime:
         self._shutdown_worker(timeout_s)
         with self._lock:
             self._started = False
-            self._shutdown_clean = self._worker is None or not self._worker.is_alive()
+            worker_alive = self._worker is not None and self._worker.is_alive()
+            self._shutdown_clean = stop_error is None and not worker_alive
+            error_parts = []
+            if stop_error is not None:
+                error_parts.append(f"input source cleanup: {type(stop_error).__name__}: {stop_error}")
+            if worker_alive:
+                error_parts.append("mouse worker did not terminate before timeout")
+            self._shutdown_error = "; ".join(error_parts) or None
         if stop_error is not None:
-            raise RuntimeError("Mouse input source failed to stop cleanly.") from stop_error
+            error = RuntimeError(f"Mouse input source failed to stop cleanly: {stop_error}")
+            raise error from stop_error
+        if worker_alive:
+            raise TimeoutError("Mouse I/O worker did not stop cleanly before timeout.")
         return bool(self._shutdown_clean)
 
     def _shutdown_worker(self, timeout_s: float = 2.0) -> None:

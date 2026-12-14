@@ -602,6 +602,39 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(runtime.diagnostics().worker_alive)
         self.assertFalse(runtime.diagnostics().started)
 
+    def test_runtime_reports_input_shutdown_failure(self):
+        class FailingStopInput(MockInput):
+            def stop(self):
+                self.stopped = True
+                raise OSError("mock hook removal failure")
+
+        source = FailingStopInput()
+        runtime = MouseIoRuntime(source, MockOutput(), MockPipeline(), PARAMS)
+        runtime.start()
+        with self.assertRaisesRegex(RuntimeError, "mock hook removal failure"):
+            runtime.stop()
+        diagnostics = runtime.diagnostics()
+        self.assertFalse(diagnostics.shutdown_clean)
+        self.assertIn("mock hook removal failure", diagnostics.shutdown_error)
+        self.assertFalse(diagnostics.worker_alive)
+
+    def test_runtime_reports_partial_start_cleanup_failure(self):
+        class PartialStartInput(MockInput):
+            def start(self, callback):
+                self.callback = callback
+                raise OSError("mock hook installation failure")
+
+            def stop(self):
+                raise OSError("mock partial hook cleanup failure")
+
+        runtime = MouseIoRuntime(PartialStartInput(), MockOutput(), MockPipeline(), PARAMS)
+        with self.assertRaisesRegex(OSError, "mock hook installation failure"):
+            runtime.start()
+        diagnostics = runtime.diagnostics()
+        self.assertFalse(diagnostics.shutdown_clean)
+        self.assertIn("mock partial hook cleanup failure", diagnostics.shutdown_error)
+        self.assertFalse(diagnostics.worker_alive)
+
     def test_shutdown_stops_input_and_drains_worker(self):
         self.runtime.enable()
         self.input.callback(event(sequence=0))

@@ -40,6 +40,18 @@ MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_VIRTUALDESK = 0x8000, 0x4000
 INPUT_MOUSE = 0
 
 
+class HookLifecycleError(RuntimeError):
+    """One or more hook lifecycle operations failed."""
+
+    def __init__(self, message: str, errors: tuple[BaseException, ...], *, cleanup_failed: bool = False):
+        self.errors = errors
+        self.cleanup_failed = cleanup_failed
+        details = "; ".join(f"{type(error).__name__}: {error}" for error in errors)
+        super().__init__(f"{message}: {details}")
+        if errors:
+            self.__cause__ = errors[0]
+
+
 class Win32MouseInputSource:
     """WH_MOUSE_LL capture plus Ctrl+Alt+F12 emergency bypass hotkey.
 
@@ -66,6 +78,8 @@ class Win32MouseInputSource:
         self._timing_lock = Lock()
         self._callback_ns = deque(maxlen=2048)
         self._startup_error: Optional[BaseException] = None
+        self._thread_error: Optional[BaseException] = None
+        self._shutdown_error: Optional[BaseException] = None
         self._startup_succeeded = False
         self._thread_id: Optional[int] = None
         self._sequence = 0
@@ -79,7 +93,13 @@ class Win32MouseInputSource:
 
     def start(self, callback: Callable[[MouseIoEvent], bool]) -> None:
         if self._thread and self._thread.is_alive():
+            if self._stop_requested.is_set():
+                raise RuntimeError("The previous Windows hook thread is still shutting down.")
             return
+        if self._shutdown_error is not None:
+            raise RuntimeError(
+                "Windows hook shutdown previously failed; refusing unsafe reinitialization."
+            ) from self._shutdown_error
         if not callable(callback):
             raise ValidationError("callback must be callable.")
         self._callback = callback
@@ -88,6 +108,8 @@ class Win32MouseInputSource:
         self._stopped.clear()
         self._stop_requested.clear()
         self._startup_error = None
+        self._thread_error = None
+        self._shutdown_error = None
         self._startup_succeeded = False
         self._thread = Thread(target=self._message_thread, name="TremorShieldWin32Hooks", daemon=True)
         self._thread.start()
@@ -105,9 +127,9 @@ class Win32MouseInputSource:
             try:
                 self.stop()
             except Exception as cleanup_error:
-                raise OSError(
-                    "Windows hook startup failed and cleanup did not complete: "
-                    f"{cleanup_error}"
+                raise HookLifecycleError(
+                    "Windows hook startup failed and cleanup did not complete",
+                    (error, cleanup_error),
                 ) from error
             raise OSError("Unable to install Windows low-level mouse/keyboard hooks.") from error
         if not self._startup_succeeded:
@@ -118,6 +140,8 @@ class Win32MouseInputSource:
         with self._stop_lock:
             thread = self._thread
             if thread is None:
+                if self._shutdown_error is not None:
+                    raise self._shutdown_error
                 return
             self._stop_requested.set()
             deadline = perf_counter() + self.startup_timeout_s + 2.0
@@ -139,16 +163,35 @@ class Win32MouseInputSource:
             thread.join(timeout=max(0.0, deadline - perf_counter()))
             if thread.is_alive():
                 stage = "message queue initialization" if not self._queue_ready.is_set() else "hook thread termination"
-                raise TimeoutError(f"Timed out waiting for {stage} during Windows hook shutdown.") from post_error
+                error = TimeoutError(f"Timed out waiting for {stage} during Windows hook shutdown.")
+                self._shutdown_error = error
+                raise error from post_error
             self._thread = None
             self._thread_id = None
             if post_error is not None:
-                raise RuntimeError("Windows hook thread exited, but WM_QUIT delivery failed.") from post_error
+                errors = [post_error]
+                if self._thread_error is not None:
+                    errors.insert(0, self._thread_error)
+                self._shutdown_error = HookLifecycleError("Windows hook shutdown failed", tuple(errors))
+                raise self._shutdown_error
+            # Startup failures are reported by start(); shutdown errors after a
+            # successful start must be reported to the runtime caller.
+            if (
+                not self._startup_succeeded
+                and isinstance(self._thread_error, HookLifecycleError)
+                and self._thread_error.cleanup_failed
+            ):
+                self._shutdown_error = self._thread_error
+                raise self._shutdown_error
+            if self._startup_succeeded and self._thread_error is not None:
+                self._shutdown_error = self._thread_error
+                raise self._shutdown_error
 
     def _message_thread(self) -> None:
         try:
             self._install_hooks_and_pump()
         except BaseException as exc:
+            self._thread_error = exc
             self._startup_error = exc
         finally:
             self._stopped.set()
@@ -257,6 +300,7 @@ class Win32MouseInputSource:
         if not mouse_hook:
             raise ctypes.WinError(ctypes.get_last_error())
         keyboard_hook = None
+        primary_error = None
         try:
             if self.hotkey_enabled:
                 keyboard_hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, keyboard_proc, module, 0)
@@ -268,11 +312,28 @@ class Win32MouseInputSource:
             # Readiness is not signaled until both hooks are safely owned here.
             self._startup_succeeded = True
             self._ready.set()
-            while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+            while True:
+                message_status = user32.GetMessageW(ctypes.byref(message), None, 0, 0)
+                if message_status == 0:
+                    break
+                if message_status < 0:
+                    raise ctypes.WinError(ctypes.get_last_error())
                 user32.TranslateMessage(ctypes.byref(message))
                 user32.DispatchMessageW(ctypes.byref(message))
+        except BaseException as exc:
+            primary_error = exc
         finally:
-            _uninstall_hooks(user32, keyboard_hook, mouse_hook)
+            try:
+                _uninstall_hooks(user32, keyboard_hook, mouse_hook)
+            except BaseException as cleanup_error:
+                errors = (primary_error, cleanup_error) if primary_error is not None else (cleanup_error,)
+                raise HookLifecycleError(
+                    "Windows hook message thread failed during cleanup",
+                    errors,
+                    cleanup_failed=True,
+                ) from primary_error
+        if primary_error is not None:
+            raise primary_error
 
     def _event_from_native(self, message: int, native, *, injected: bool) -> Optional[MouseIoEvent]:
         mapping = {
@@ -419,10 +480,15 @@ def _uninstall_hooks(user32, keyboard_hook, mouse_hook) -> None:
                 failures.append(ctypes.WinError(ctypes.get_last_error()))
         except BaseException as exc:
             failures.append(exc)
-    try:
-        if not user32.UnhookWindowsHookEx(mouse_hook):
-            failures.append(ctypes.WinError(ctypes.get_last_error()))
-    except BaseException as exc:
-        failures.append(exc)
+    if mouse_hook:
+        try:
+            if not user32.UnhookWindowsHookEx(mouse_hook):
+                failures.append(ctypes.WinError(ctypes.get_last_error()))
+        except BaseException as exc:
+            failures.append(exc)
     if failures:
-        raise RuntimeError("One or more Windows hooks could not be uninstalled.") from failures[0]
+        raise HookLifecycleError(
+            "One or more Windows hooks could not be uninstalled",
+            tuple(failures),
+            cleanup_failed=True,
+        )

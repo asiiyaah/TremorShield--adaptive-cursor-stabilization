@@ -16,6 +16,7 @@ sys.path.insert(0, str(WINDOWS_TESTS))
 
 from tremorshield_filter.windows_io import win32  # noqa: E402
 from tremorshield_filter.windows_io.win32 import (  # noqa: E402
+    HookLifecycleError,
     Win32MouseInputSource,
     _enter_per_monitor_v2,
     _uninstall_hooks,
@@ -139,6 +140,47 @@ class HookLifecycleTests(unittest.TestCase):
         self.assertTrue(source._stopped.is_set())
         self.assertIsNone(source._thread)
 
+    def test_message_thread_failure_is_reported_after_successful_start(self):
+        source = self.make_source()
+
+        def failed_pump(active_source):
+            self.signal_queue_ready(active_source)
+            active_source._startup_succeeded = True
+            active_source._ready.set()
+            active_source._stop_requested.wait(1.0)
+            raise OSError("mock message loop failed")
+
+        self.install_fake_session(source, failed_pump)
+        with mock.patch.object(win32.ctypes, "WinDLL", return_value=self.user32, create=True):
+            source.start(lambda _event: False)
+            with self.assertRaisesRegex(OSError, "mock message loop failed"):
+                source.stop()
+            with self.assertRaisesRegex(OSError, "mock message loop failed"):
+                source.stop()
+            with self.assertRaisesRegex(RuntimeError, "shutdown previously failed"):
+                source.start(lambda _event: False)
+        self.assertIsNone(source._thread)
+
+    def test_partial_initialization_cleanup_failure_is_not_hidden(self):
+        source = self.make_source()
+
+        def partial_install(active_source):
+            self.signal_queue_ready(active_source)
+            raise HookLifecycleError(
+                "keyboard install failed and mouse hook cleanup failed",
+                (OSError("keyboard install failed"), OSError("mouse unhook failed")),
+                cleanup_failed=True,
+            )
+
+        self.install_fake_session(source, partial_install)
+        with mock.patch.object(win32.ctypes, "WinDLL", return_value=self.user32, create=True):
+            with self.assertRaisesRegex(HookLifecycleError, "cleanup did not complete") as raised:
+                source.start(lambda _event: False)
+        self.assertIn("mouse unhook failed", str(raised.exception))
+        self.assertIsNotNone(source._shutdown_error)
+        with self.assertRaisesRegex(HookLifecycleError, "mouse unhook failed"):
+            source.stop()
+
     def test_partial_install_failure_still_unhooks_mouse(self):
         calls = []
 
@@ -165,6 +207,34 @@ class HookLifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "could not be uninstalled"):
             _uninstall_hooks(Api(), 7, 42)
         self.assertEqual(calls, [7, 42])
+
+    def test_mouse_unhook_failure_is_reported(self):
+        calls = []
+
+        class Api:
+            def UnhookWindowsHookEx(self, handle):
+                calls.append(handle)
+                raise OSError(f"unhook {handle} failed")
+
+        with self.assertRaises(HookLifecycleError) as raised:
+            _uninstall_hooks(Api(), None, 42)
+        self.assertTrue(raised.exception.cleanup_failed)
+        self.assertEqual(calls, [42])
+
+    def test_keyboard_and_mouse_unhook_failures_are_both_reported(self):
+        calls = []
+
+        class Api:
+            def UnhookWindowsHookEx(self, handle):
+                calls.append(handle)
+                raise OSError(f"unhook {handle} failed")
+
+        with self.assertRaises(HookLifecycleError) as raised:
+            _uninstall_hooks(Api(), 7, 42)
+        self.assertEqual(calls, [7, 42])
+        self.assertEqual(len(raised.exception.errors), 2)
+        self.assertIn("unhook 7 failed", str(raised.exception))
+        self.assertIn("unhook 42 failed", str(raised.exception))
 
     def test_dpi_context_setup_fails_closed_when_missing_or_rejected(self):
         with self.assertRaisesRegex(OSError, "API is unavailable"):
