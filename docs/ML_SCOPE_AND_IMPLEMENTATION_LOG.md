@@ -258,6 +258,8 @@ The local schema, artifact validation, CLI, and session credential behavior pass
 
 Stage 1: `b7cbc70`; Stage 2: `a2608c5`; Stages 3–8: `eb52525` — `feat(ml): add versioned inference and secure collector access`. No push has been made or is authorized.
 
+The first follow-up log commit is `449c16e` — `docs(ml): record implementation commit`; this final entry records that follow-up. The current documentation-only commit is reported in the handoff and is not self-referenced here.
+
 #### Remaining work
 
 Obtain original source/consent lineage or owner approval for the supplied cleaned archive; trusted training records for all four artifacts; authorization for canonical evaluation and artifact use; a distribution-rights/host decision; and deployed HTTPS, proxy rate limits, resource limits, and data-retention/transfer policy before live collection. Adaptive Kalman and desktop processing remain in progress and outside this implementation.
