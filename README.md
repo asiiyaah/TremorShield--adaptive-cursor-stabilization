@@ -242,7 +242,7 @@ Install the unified, resolved dependency set:
 .\.venv\Scripts\python.exe -B -m pip install -r requirements-lock.txt
 ```
 
-Or run `.scriptssetup.ps1` from PowerShell to create/initialize the root environment and verify package consistency. The first full dependency install includes ML, collector and Qt desktop dependencies.
+Or run `scripts/setup.ps1` from PowerShell to create/initialize the root environment and verify package consistency. The first full dependency install includes ML, collector and Qt desktop dependencies.
 
 Portable test suites use the same root environment:
 
@@ -253,6 +253,8 @@ Portable test suites use the same root environment:
 ```
 
 Native Windows hook tests remain opt-in and are not included in these portable commands. Module groups are organized under `requirements/`; phase-level requirement files remain compatibility entry points.
+
+For clean-machine prerequisites, branch setup, dependency details, application launch, ML integration status and troubleshooting, see the [Developer Setup Guide](07_DESKTOP_APPLICATION/DEVELOPER_SETUP.md).
 
 ### Run the data-to-ML flow (PowerShell)
 
