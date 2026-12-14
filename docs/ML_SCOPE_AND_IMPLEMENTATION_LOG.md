@@ -15,7 +15,7 @@ This is the running evidence log and requirement decision register for the maste
 | Repository layout | Numbered collection, cleaning, generation, validation, ML, filtering, desktop, and website directories; `docs/`, `src/`, and `tests/` at root |
 | Data availability | Imported anonymized combined evidence under `01_DATA_COLLECTION/data/imported_combined/`; no participant CSVs under `02_DATA_CLEANING/data/raw/`; cleaned candidate under `03_SYNTHETIC_TREMOR_GENERATION/data/all_participants_cleaned.csv` |
 | Historical/current feature tables | Ignored/local older four-class `05_ML_MODELS/data/windows/train_ml_features.csv` (103,778 rows) and `test_ml_features.csv` (28,404 rows); tracked processed five-class files remain distinct |
-| Fresh condition-separated window run | `05_ML_MODELS/data/windows/window_generation_20261213T090609Z/`; manifest exists; records 105,219 train windows/53 participants and 53,692 test windows/13 participants. Independent manifest/hash validation is assigned to Stage 2 before relying on it further. |
+| Fresh condition-separated window run | `05_ML_MODELS/data/windows/window_generation_20261213T090609Z/`; independently verified manifest, all input/schema/split/output hashes, feature order, class counts, participant assignments, unique IDs, condition grouping and durations. 105,219 train windows/53 participants; 53,692 test windows/13 participants. |
 | Feature schema | `05_ML_MODELS/models/feature_columns.json`: ordered 46-name list. The list has no embedded schema version. |
 | Approved classes | Navigation, Clicking, Dragging, Idle; source mapping is recorded in `docs/LOCAL_DATASET_MANIFEST.md`. Some historical CSV/model interfaces serialize these labels lowercase; `predict_from_windows.py` normalizes at the public output boundary. |
 | Model artifacts | RF 219,421,010 bytes (ignored, local); KNN 39,023,248 bytes; Logistic Regression 4,281 bytes; SVM 5,621 bytes. Local hashes and interface checks are recorded in the prior audit. All four artifacts lack verified training-run lineage; RF is not tracked. |
@@ -49,7 +49,7 @@ The 103,778/28,404 older feature pair and the 105,219/53,692 condition-separated
 | 7.4 | Define explicit deterministic timestamp units and semantics | ALREADY VERIFIED | Pipeline/windowing require declared seconds or milliseconds; tests cover explicit units and finite timestamps. Original source clock origin/precision remains unresolved (tracked separately under 7.1). | Source-level unit misstatement risk. Revisit with original collector exports. |
 | 7.5 | Distinguish observed, generated, and synthetic rows and record configuration/seed/hashes | ALREADY VERIFIED | Generation pipeline and condition-separated run manifest identify seed, mapping, inputs, and outputs; verify hashes in Stage 2. | Provenance still inherits the unknown cleaned source. Revisit with canonical raw inputs. |
 | 7.6 | Verify window duration, stride, overlap, boundaries, minimums and grouping | ALREADY VERIFIED | Current window implementation/config and full condition-separated output are documented: 500 ms/100 ms, 5 events, ≥200 ms, participant/session/trial/condition groups. Stage 2 will revalidate local output hashes. | Outdated sibling run exists and must stay marked superseded. Revisit if configuration or output changes. |
-| 7.7 | Independently verify current data lineage, split assignments, hashes, schema and leakage | REQUIRED | A condition-separated manifest exists; baseline documentation says to inspect it rather than infer validity from file existence. | Stale/tampered run risk. Complete manifest/output verification before relying on this run. |
+| 7.7 | Independently verify current data lineage, split assignments, hashes, schema and leakage | ALREADY VERIFIED | Stage 2 independently matched the source, idle-expanded, split, pipeline input, feature schema, and all eight window output hashes/sizes; direct indexes confirmed participant/session/trial separation and condition-specific boundaries. | This validates the existing run artifacts, not source consent/lineage or model training provenance. Revisit when data/output files change. |
 | 8.1 | Version and centrally define the exact 46-feature schema | REQUIRED | `feature_columns.json` is ordered but unversioned; training, inference, and artifact contracts need a shared schema version. | Silent incompatibility risk. Implement and test without changing feature order. |
 | 8.2 | Validate feature names/order, type, finite/missing policy, shape and inference consistency | REQUIRED | Trainer checks numeric schema and artifacts were checked against 46 names; single-input reusable validation and explicit versions are incomplete. | Invalid predictions/schema drift risk. Revisit after a shared validator and inference interface exist. |
 | 8.3 | Ensure training and inference share feature extraction implementation | ALREADY VERIFIED | Windowing is the shared feature extraction path; trainer and predictor consume ordered generated features rather than reimplementing formulas. | Prevent future duplicate formulas; revisit if an application feature extractor is added. |
@@ -112,11 +112,47 @@ Baseline was clean on `main`, equal to `origin/main`. Test suite passed 22/22, n
 
 #### Git
 
-Commit pending review and commit for this documentation-only unit. Do not stage unrelated files. Record the resulting hash in the next log entry.
+`b7cbc70` — `docs(ml): record pipeline audit baseline and decisions`. This documentation-only commit contains the baseline and requirement register; it contains no implementation changes. The baseline worktree was clean before it. The commit reference is recorded here as a follow-up log update; do not stage unrelated files.
 
 #### Remaining work
 
 Independently verify the existing fresh window-run manifest and outputs, then proceed to data/schema/evaluation and artifact/inference reviews. Canonical source data and supplied-model provenance remain blocked by missing owner evidence.
+
+### Stage 2 — Existing pipeline data and lineage verification
+
+#### Change
+
+Independently verified the already generated condition-separated full-size window run. Updated the dataset manifest, repository audit, readiness checklist, and schema contract to correct stale blocked/provisional statements and make the approved class casing and dataset distinctions explicit.
+
+#### Reason
+
+The repository contained a completed generated run and manifest, while older audit text still said full window generation was blocked. Reusing verified files avoided repeating a multi-minute full pipeline.
+
+#### Files
+
+- Updated `docs/LOCAL_DATASET_MANIFEST.md` with independent hash/count/split findings.
+- Updated `docs/SECOND_REPOSITORY_AUDIT.md` and `docs/PRE_NEXT_PHASE_FIX_LIST.md` with a dated superseding verification addendum.
+- Updated `docs/DATA_AND_ML_SCHEMA_CONTRACT.md` to show the owner-approved four-class mapping, preserve source task/Boolean semantics, and document legacy lowercase serialization.
+- Updated this log's 7.7 status and baseline run evidence.
+
+#### Verification
+
+- Python 3.12.10 (`05_ML_MODELS/.venv`, command used `-B`) recomputed and matched SHA-256 and sizes for the cleaned input, idle-expanded output, train/test pipeline inputs, participant split, schema JSON, and all eight condition-separated window feature/index files.
+- Directly loaded both output indexes and feature CSVs. Verified schema order (46), split participants (53/13), no participant or participant/session/trial intersection, exact approved labels, unique window IDs, separate tremor conditions, and 200–500 ms accepted durations.
+- Confirmed `02_DATA_CLEANING/data/raw/` has no participant CSVs. Existing source/archive documentation identifies the supplied package as already combined and cleaned.
+- `git diff --cached --check` passed for the reviewed Stage 2 diff.
+
+#### Result
+
+All run-manifest, hash, schema, split, class, ID and duration assertions passed. Counts are 105,219 train and 53,692 test windows. The separate 28,404-row test CSV used by the existing-artifact evaluation is not this 53,692-row test file; its metrics are not transferred to this output. Cleaning from original participant files and canonical source lineage remain blocked.
+
+#### Git
+
+Stage 1 baseline register commit: `b7cbc70` — `docs(ml): record pipeline audit baseline and decisions`. Stage 2 documentation commit is pending review. No unrelated files will be staged.
+
+#### Remaining work
+
+Reconcile all remaining stale documentation, version the feature/label schema without changing feature order, build a checksum-gated local inference interface, measure model packaging/performance non-destructively, and preserve source/model provenance blockers.
 
 ## Later stage records
 

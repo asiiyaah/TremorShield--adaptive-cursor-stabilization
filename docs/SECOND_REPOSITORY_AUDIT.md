@@ -345,3 +345,16 @@ The full run's input, feature schema, seed-42 participant assignments, class map
 - **NOT APPLICABLE — Adaptive Kalman, EMA, ICS, cursor stabilization, real-time processing, desktop UI, and installer:** none was implemented.
 
 The repository test suite passed 22 tests with `python -B -m unittest discover -s tests -v`. This verifies existing contracts, including nullable Boolean behavior, feature/window behavior, condition-separated test outputs, and model bundle checks; it does not substitute for data lineage or model provenance evidence.
+
+## Independent data-run verification — 2026-12-14
+
+This addendum supersedes the earlier status that full-size fresh window generation was blocked. The previous full run is independently checked below; no regeneration was needed.
+
+- **VERIFIED — Manifest and output integrity:** SHA-256/size checks passed for the 555,321-row cleaned candidate, 709,849-row idle-expanded table, train/test pipeline inputs, participant split, 46-feature JSON, and all eight condition-separated output feature/index CSVs. Feature order exactly matches the recorded JSON.
+- **VERIFIED — Split and window contract:** 105,219 train windows/53 participants; 53,692 test windows/13 participants. Indexed participants agree with the seed-42 split assignment. Participant, participant/session, and participant/session/trial overlap are zero. All windows have unique IDs and remain in their participant/session/trial/tremor-condition group. Durations meet the 200–500 ms rules; clean and tremor test conditions remain separate.
+- **VERIFIED — Four-class output:** both window outputs contain exactly Navigation, Clicking, Dragging, and Idle. Per-split counts and missing feature cells are in `LOCAL_DATASET_MANIFEST.md` and the generation manifest.
+- **BLOCKED — Cleaner on original data:** the imported evidence is an anonymized cleaned combined master, not the per-participant raw CSVs expected by the cleaner; the raw input folder is empty. Original source history, consent, and stable cross-rerun identity policy remain unresolved.
+- **IMPORTANT DATASET DISTINCTION:** the previously evaluated 28,404-row test CSV and its screenshot-matching metrics are not the same file as the newly generated 53,692-window condition-separated test output. No metric from the 28,404-row table is attributed to the 53,692-row output.
+- **BLOCKED — Training provenance:** these data checks do not establish which dataset trained the four supplied model artifacts. No training was started and no model was changed.
+
+Independent verification used Python 3.12.10 with `-B` in `05_ML_MODELS/.venv`; hash, schema, split, class, ID, duration, and boundary assertions passed. See `generation_manifest_condition_separated.json` for recorded input/output hashes and counts.

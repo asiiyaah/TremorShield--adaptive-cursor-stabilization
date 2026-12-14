@@ -22,16 +22,16 @@ This describes the data handoffs visible in the current code. Values and behavio
 | ML feature rows | `window_id`, `split`, `participant_id`, `session_id`, `trial_id`, `original_task`, `label`, `tremor_status`, time bounds | Numeric inputs are window summaries from movement, event, position, path, and button features. `label` is the target. IDs, split, source task, bounds, and `tremor_status` are excluded from model inputs. |
 | Prediction rows | Available window/participant/session/trial IDs and `predicted_label` | Current inference returns hard class labels only. It does not return class probabilities or calibrated confidence. |
 
-## Provisional task mapping
+## Approved four-class task mapping
 
-The current mapping is retained provisionally, per project direction, and is not a final scientific approval:
+The project owner approved this mapping for the current ML classification task:
 
-- `normal`, `fast`, `slow` → `navigation`
-- `click`, `double_click`, `precision`, `target_selection` → `clicking`
-- `drag` → `dragging`
-- `idle` → `idle`
+- `fast`, `normal`, `slow` → `Navigation`
+- `click`, `double_click`, `precision`, `target_selection` → `Clicking`
+- `drag` → `Dragging`
+- `idle` → `Idle`
 
-The project owner must still confirm whether `target_selection` and `precision` belong in `clicking` and whether `idle` should be a model class. Historical five-label results must not be conflated with this mapping.
+The original `task` label remains preserved. The Boolean `drag` field is a separate source attribute and does not override the task mapping. Current generated outputs use the approved display casing. Some historical four-class CSVs and existing model artifacts store the same class names in lowercase; that legacy encoding must be normalized explicitly at a validated model interface and is not a second mapping. Historical five-class results retain `target_selection` independently and must not be relabeled or compared as if they used this approved mapping.
 
 ## Null and validation behavior
 

@@ -142,3 +142,15 @@ Repository test suite: 22 passed using `python -B -m unittest discover -s tests 
 - **BLOCKED — Fresh reproducible evaluation:** obtain canonical data lineage/consent, finish full fresh feature generation with hashes and split manifest, inspect class supports, then run an explicitly authorized evaluation in a new output directory. Existing models and screenshots remain historical and unchanged.
 
 No Adaptive Kalman, EMA, ICS, cursor stabilization, real-time processing, desktop UI or installer work was performed. See the audit addendum for row counts, model hashes, parameters, and exact evidence boundaries.
+
+## Independent ML data-run verification — 2026-12-14
+
+This addendum supersedes the earlier checklist statements that full-size window generation did not finish. The saved condition-separated full run was independently verified without repeating generation:
+
+- [x] **Verify fresh run hashes, schema, and split. VERIFIED:** source, idle-expanded output, pipeline train/test files, split file, ordered feature schema, and all eight window CSV hashes match the run manifest.
+- [x] **Verify full-size windows and leakage boundaries. VERIFIED:** 105,219 train windows/53 participants and 53,692 test windows/13 participants; zero participant and participant/session/trial overlap; unique window IDs; clean/tremor condition grouping; 200–500 ms accepted durations.
+- [x] **Verify four-class feature output. VERIFIED:** all four approved classes are present in both outputs, with 46 ordered features. Counts and missing-value totals are recorded in the dataset manifest.
+- [ ] **Clean original participant recordings. BLOCKED:** no raw participant CSVs are present; the supplied archive is already combined/cleaned and cannot substitute for cleaner inputs.
+- [ ] **Accept provenance-backed model evaluation. BLOCKED:** the previously evaluated 28,404-row test file differs from the newly generated 53,692-window condition-separated test file. Existing results must stay tied to their actual test hash; no model was retrained against the new output.
+
+All direct manifest and output assertions passed in `05_ML_MODELS/.venv` on Windows/Python 3.12.10. Full suite baseline remains 22/22 from Stage 1; Stage 2 changed documentation only.
