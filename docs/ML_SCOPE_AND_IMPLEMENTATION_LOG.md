@@ -189,7 +189,7 @@ The code contract and tests are verified. No supplied artifact is approved: all 
 
 #### Git
 
-Stage 1: `b7cbc70` — `docs(ml): record pipeline audit baseline and decisions`. Stage 2: `a2608c5` — `docs(ml): verify condition-separated full pipeline outputs`. Stage 3 is pending review and commit. No push is authorized.
+Stage 1: `b7cbc70` — `docs(ml): record pipeline audit baseline and decisions`. Stage 2: `a2608c5` — `docs(ml): verify condition-separated full pipeline outputs`. Stages 3–8 were committed as `eb52525` — `feat(ml): add versioned inference and secure collector access`. No push is authorized.
 
 #### Remaining work
 
@@ -222,7 +222,7 @@ A leaked UUID alone cannot authorize WebSocket access. This does not authenticat
 
 #### Git
 
-Stage 6 changes remain pending. Earlier verified commits are `b7cbc70` and `a2608c5`. No push is authorized.
+Stage 6 collector changes are included in `eb52525` — `feat(ml): add versioned inference and secure collector access`. Earlier commits are `b7cbc70` and `a2608c5`. No push is authorized.
 
 #### Remaining work
 
@@ -256,7 +256,7 @@ The local schema, artifact validation, CLI, and session credential behavior pass
 
 #### Git
 
-Stage 1: `b7cbc70`; Stage 2: `a2608c5`. Stage 3–8 changes are pending one coherent local commit. No push has been made or is authorized.
+Stage 1: `b7cbc70`; Stage 2: `a2608c5`; Stages 3–8: `eb52525` — `feat(ml): add versioned inference and secure collector access`. No push has been made or is authorized.
 
 #### Remaining work
 
