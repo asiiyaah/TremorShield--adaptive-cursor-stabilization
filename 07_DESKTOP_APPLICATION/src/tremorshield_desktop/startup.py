@@ -30,6 +30,27 @@ def startup_command(repository_root: str | Path | None = None) -> str:
     ])
 
 
+def is_startup_registered(*, platform_name: str | None = None, winreg_module: Any = None) -> bool:
+    """Report whether this user's Windows Run key contains TREMORSHIELD."""
+    platform = sys.platform if platform_name is None else platform_name
+    if platform != "win32":
+        return False
+    if winreg_module is None:
+        import winreg as winreg_module
+
+    try:
+        key = winreg_module.OpenKey(winreg_module.HKEY_CURRENT_USER, RUN_KEY, 0, winreg_module.KEY_QUERY_VALUE)
+    except FileNotFoundError:
+        return False
+    try:
+        value, _value_type = winreg_module.QueryValueEx(key, RUN_VALUE_NAME)
+        return bool(value)
+    except FileNotFoundError:
+        return False
+    finally:
+        winreg_module.CloseKey(key)
+
+
 def set_startup_registration(
     enabled: bool,
     *,

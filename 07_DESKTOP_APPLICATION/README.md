@@ -24,3 +24,9 @@ Start the application from PowerShell with `scripts/run_desktop.ps1`. Opening th
 
 ## Review note
 08_WEBSITE/index.html is a static preview and explicitly indicates its controls do not connect to a running application.
+
+## Windows packaging
+
+Build the standalone executable from the repository root with `scripts/build_desktop.ps1`; it uses the shared root `.venv` and writes `07_DESKTOP_APPLICATION/dist/TREMORSHIELD.exe`. Build the installer with `scripts/build_installer.ps1` after installing Inno Setup 7; set `INNO_SETUP_COMPILER` if `ISCC.exe` is not on `PATH` or in its default installation directory. The installer output is `07_DESKTOP_APPLICATION/packaging/output/TREMORSHIELD-Setup.exe`.
+
+The installer is per-user and does not request administrator privileges. Start Menu shortcuts are installed; desktop shortcut and run-at-sign-in are optional unchecked tasks. The application starts with stabilization OFF, including when launched at sign-in. Closing the dashboard leaves the tray process running; the tray Exit command performs runtime shutdown. Settings, profiles and logs remain in the per-user `%APPDATA%\TREMORSHIELD` directory and are retained by uninstall. PyInstaller extraction paths are used only for bundled read-only resources. Packaging smoke tests only check safe OFF-state startup and exit; they do not install hooks or activate cursor output. Native hook and cursor output remain unverified.

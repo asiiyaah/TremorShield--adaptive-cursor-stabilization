@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 import sys
 
@@ -22,7 +23,7 @@ from .diagnostics_widget import DiagnosticsWidget
 from .about_widget import AboutWidget
 from .services.calibration_capture import CalibrationCaptureService
 from .services.calibration_profiles import CalibrationProfileService, default_profile_store
-from .startup import set_startup_registration
+from .startup import is_startup_registered, set_startup_registration
 from .resources import resource_path
 from .tray import SystemTrayController
 from .widgets import DashboardWindow
@@ -51,6 +52,12 @@ class DesktopApplication(QObject):
         config_dir = settings_store.path.parent if settings_store is not None else default_config_directory()
         self.settings_store = settings_store or SettingsStore(config_dir / "settings.json")
         self.settings: AppSettings = self.settings_store.load()
+        if sys.platform == "win32" and getattr(sys, "frozen", False):
+            try:
+                self.settings = replace(self.settings, start_with_windows=is_startup_registered())
+            except OSError:
+                # Keep the last persisted preference visible if the registry is unavailable.
+                pass
         self.startup_registration = startup_registration
         if runtime_factory is None:
             runtime_factory = lambda: create_default_runtime(self.settings)
