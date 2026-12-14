@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from . import __version__
+from .resources import resource_path
 
 
 class AboutWidget(QWidget):
@@ -18,11 +17,10 @@ class AboutWidget(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(32, 28, 32, 28)
         layout.setSpacing(14)
-        root = Path(__file__).resolve().parents[2]
         icon = QLabel(self)
         icon.setObjectName("aboutIcon")
         icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        pixmap = QPixmap(str(root / "assets" / "tremorshield.svg"))
+        pixmap = QPixmap(str(resource_path("assets/tremorshield.svg")))
         if not pixmap.isNull():
             icon.setPixmap(pixmap.scaled(112, 112))
         else:

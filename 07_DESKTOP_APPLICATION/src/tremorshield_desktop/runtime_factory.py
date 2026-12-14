@@ -9,6 +9,9 @@ from pathlib import Path
 
 def ensure_phase06_importable() -> Path:
     """Add the existing filter source tree to this process when needed."""
+    if getattr(sys, "frozen", False):
+        # PyInstaller has already bundled imported Phase 06 modules.
+        return Path(getattr(sys, "_MEIPASS"))
     repository_root = Path(__file__).resolve().parents[3]
     phase_source = repository_root / "06_ADAPTIVE_KALMAN_FILTER" / "src"
     source_text = str(phase_source)

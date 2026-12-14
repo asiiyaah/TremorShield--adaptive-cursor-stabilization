@@ -1,2 +1,3 @@
 # Qt Core/Widgets/Tray bindings; WebEngine/PDF addons are not required.
 PySide6-Essentials==6.12.1
+PyInstaller==6.22.3

@@ -6,9 +6,10 @@ import logging
 from pathlib import Path
 import sys
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Signal, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6 import QtSvg  # noqa: F401  # Load Qt SVG support for the brand icon.
 
 from . import __version__
 from .runtime_controller import RuntimeController, RuntimeSnapshot, RuntimeStatus
@@ -22,6 +23,7 @@ from .about_widget import AboutWidget
 from .services.calibration_capture import CalibrationCaptureService
 from .services.calibration_profiles import CalibrationProfileService, default_profile_store
 from .startup import set_startup_registration
+from .resources import resource_path
 from .tray import SystemTrayController
 from .widgets import DashboardWindow
 from .workers import DesktopTaskResult, DesktopTaskWorker, RuntimeActionWorker, RuntimeWorkerResult
@@ -325,7 +327,7 @@ def create_application(
     settings_store: SettingsStore | None = None,
 ) -> tuple[QApplication, DesktopApplication]:
     application = QApplication.instance() or QApplication(argv if argv is not None else sys.argv)
-    application.setWindowIcon(QIcon(str(Path(__file__).resolve().parents[2] / "assets" / "tremorshield.svg")))
+    application.setWindowIcon(QIcon(str(resource_path("assets/tremorshield.svg"))))
     desktop = DesktopApplication(
         application,
         runtime_factory=runtime_factory,
@@ -335,5 +337,24 @@ def create_application(
 
 
 def main(argv: list[str] | None = None) -> int:
-    application, _desktop = create_application(argv)
+    application_argv = sys.argv if argv is None else argv
+    smoke_test = len(application_argv) > 1 and application_argv[1] == "--packaging-smoke-test"
+    if smoke_test:
+        application_argv = [application_argv[0]]
+    application, desktop = create_application(application_argv)
+    if smoke_test:
+        def verify_packaged_startup() -> None:
+            safe_start = (
+                desktop.runtime_controller.snapshot.status == RuntimeStatus.OFF
+                and desktop.runtime_controller.runtime is None
+                and desktop.calibration_profiles.capture._source is None
+            )
+            if safe_start:
+                desktop.request_exit()
+            else:
+                desktop.tray.hide()
+                desktop.close_logging()
+                application.exit(11)
+
+        QTimer.singleShot(0, verify_packaged_startup)
     return application.exec()
