@@ -123,7 +123,9 @@ class CompactControlPanel(QWidget, _StatusView):
             self.toggle_button.setText("Turn stabilization ON")
             self.toggle_button.setEnabled(snapshot.status != RuntimeStatus.ERROR)
             if snapshot.status == RuntimeStatus.ERROR:
-                self.toggle_button.setText("Restart stabilization")
+                self.toggle_button.setText(
+                    "Acknowledge recovery & retry" if snapshot.recovery_required else "Restart stabilization"
+                )
                 self.toggle_button.setEnabled(True)
 
 
@@ -267,7 +269,11 @@ class DashboardWindow(QMainWindow, _StatusView):
             self.toggle_button.setText("Starting…")
             self.toggle_button.setEnabled(False)
         else:
-            self.toggle_button.setText("Turn stabilization ON")
+            self.toggle_button.setText(
+                "Acknowledge recovery & retry"
+                if snapshot.status == RuntimeStatus.ERROR and snapshot.recovery_required
+                else "Turn stabilization ON"
+            )
             self.toggle_button.setEnabled(True)
 
     def closeEvent(self, event) -> None:

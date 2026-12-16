@@ -155,7 +155,19 @@ class DesktopApplication(QObject):
         self._log_handler = None
 
     def activate(self) -> None:
-        self._start_worker("activate")
+        acknowledge_output_recovery = False
+        if self.runtime_controller.snapshot.recovery_required:
+            answer = QMessageBox.question(
+                self.dashboard,
+                "Acknowledge mouse output recovery?",
+                "TREMORSHIELD stopped filtering after an output fault. Check that the mouse responds normally and no button is stuck, then explicitly acknowledge and retry. The runtime will refuse if button state is still uncertain.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            acknowledge_output_recovery = True
+        self._start_worker("activate", acknowledge_output_recovery=acknowledge_output_recovery)
 
     def deactivate(self) -> None:
         self._start_worker("deactivate")
@@ -268,13 +280,25 @@ class DesktopApplication(QObject):
         self._set_snapshot(RuntimeSnapshot(RuntimeStatus.STARTING, "Shutting down and releasing mouse hooks…"))
         self._start_worker("close", independent=True)
 
-    def _start_worker(self, action: str, *, independent: bool = False) -> None:
+    def _start_worker(
+        self,
+        action: str,
+        *,
+        independent: bool = False,
+        acknowledge_output_recovery: bool = False,
+    ) -> None:
         if not independent and self._action_worker is not None and self._action_worker.isRunning():
             return
         before_close = None
         if action == "close" and self.calibration_profiles is not None:
             before_close = self.calibration_profiles.cancel_calibration
-        worker = RuntimeActionWorker(self.runtime_controller, action, self, before_close=before_close)
+        worker = RuntimeActionWorker(
+            self.runtime_controller,
+            action,
+            self,
+            before_close=before_close,
+            acknowledge_output_recovery=acknowledge_output_recovery,
+        )
         worker.completed.connect(self._on_worker_completed)
         worker.finished.connect(lambda worker=worker: self._release_worker(worker))
         self._workers.add(worker)

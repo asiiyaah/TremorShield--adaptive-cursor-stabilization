@@ -124,6 +124,53 @@ class DesktopApplicationTests(unittest.TestCase):
         self.assertIn("processing_delay_bypass", self.desktop.dashboard.status_detail.text())
         self.assertIn("BYPASS", self.desktop.tray.tray_icon.toolTip())
 
+    def test_output_recovery_requires_user_confirmation_before_acknowledgement(self):
+        from PySide6.QtWidgets import QMessageBox
+
+        self.runtime.output_faulted = False
+        self.runtime.uncertain_button_state = False
+        self.runtime.diagnostics = lambda: SimpleNamespace(
+            output_faulted=self.runtime.output_faulted,
+            uncertain_button_state=self.runtime.uncertain_button_state,
+            bypass_reason="output_failure" if self.runtime.output_faulted else None,
+            last_output_error="mock output failure" if self.runtime.output_faulted else None,
+        )
+
+        def enable(*, acknowledge_output_recovery=False):
+            self.runtime.calls.append(("enable", acknowledge_output_recovery))
+            if self.runtime.output_faulted and not acknowledge_output_recovery:
+                raise RuntimeError("output recovery acknowledgement required")
+            if self.runtime.uncertain_button_state:
+                raise RuntimeError("button state remains uncertain")
+            if acknowledge_output_recovery:
+                self.runtime.output_faulted = False
+            self.runtime.enabled = True
+
+        self.runtime.enable = enable
+        self.desktop.activate()
+        self.assertTrue(self._wait_for(lambda: self.desktop.dashboard.status_value.text() == "ON"))
+        self.runtime.enabled = False
+        self.runtime.output_faulted = True
+        self.desktop._refresh_runtime_health()
+        self.assertEqual(self.desktop._snapshot.status, RuntimeStatus.ERROR)
+        self.assertTrue(self.desktop._snapshot.recovery_required)
+        self.assertIn("Acknowledge", self.desktop.dashboard.toggle_button.text())
+
+        with patch(
+            "tremorshield_desktop.application.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.No,
+        ):
+            self.desktop.activate()
+        self.assertEqual(self.runtime.calls.count(("enable", True)), 0)
+
+        with patch(
+            "tremorshield_desktop.application.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.Yes,
+        ):
+            self.desktop.activate()
+        self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.ON))
+        self.assertEqual(self.runtime.calls[-1], ("enable", True))
+
     def test_application_entrypoint_starts_off_without_runtime_creation(self):
         calls = []
         app, desktop = create_application(

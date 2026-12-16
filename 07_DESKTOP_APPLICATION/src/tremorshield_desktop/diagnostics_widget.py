@@ -149,6 +149,13 @@ class DiagnosticsWidget(QWidget):
         self.availability.setText(snapshot.message)
         if not snapshot.available or snapshot.diagnostics is None:
             return
+        if getattr(snapshot.diagnostics, "output_faulted", False):
+            recovery = (
+                "Button state is uncertain; filtering cannot be re-enabled until the state is resolved."
+                if getattr(snapshot.diagnostics, "uncertain_button_state", False)
+                else "Check that the mouse responds normally, then use the explicit recovery acknowledgement to retry."
+            )
+            self.availability.setText(f"Output fault is latched. {recovery}")
         for field, label in _DIAGNOSTIC_FIELDS:
             value = getattr(snapshot.diagnostics, field, None)
             self.rows.addRow(label, QLabel(self._format(value), self))

@@ -33,6 +33,7 @@ class RuntimeLike(Protocol):
 class RuntimeSnapshot:
     status: RuntimeStatus
     detail: str | None = None
+    recovery_required: bool = False
 
 
 class RuntimeController:
@@ -90,7 +91,7 @@ class RuntimeController:
                 except Exception:
                     still_disabled = True
                 if still_disabled:
-                    self._snapshot = RuntimeSnapshot(status, detail)
+                    self._snapshot = RuntimeSnapshot(status, detail, output_faulted or uncertain_buttons)
             return self._snapshot
 
     @property
@@ -99,7 +100,7 @@ class RuntimeController:
         with self._lock:
             return self._runtime
 
-    def activate(self) -> RuntimeSnapshot:
+    def activate(self, *, acknowledge_output_recovery: bool = False) -> RuntimeSnapshot:
         if not self._operation_lock.acquire(blocking=False):
             raise RuntimeError("Another runtime lifecycle action is already in progress.")
         try:
@@ -133,7 +134,7 @@ class RuntimeController:
                         self._stop_safely(runtime)
                         with self._lock:
                             return self._snapshot
-                    runtime.enable()
+                    runtime.enable(acknowledge_output_recovery=acknowledge_output_recovery)
                     if not runtime.enabled:
                         raise RuntimeError("Backend did not confirm that filtering is enabled.")
                     with self._lock:
@@ -152,12 +153,26 @@ class RuntimeController:
                         self._runtime = None
                         return snapshot
             except Exception as exc:
+                diagnostics = None
                 if runtime is not None:
+                    try:
+                        reader = getattr(runtime, "diagnostics", None)
+                        diagnostics = reader() if callable(reader) else None
+                    except Exception:
+                        diagnostics = None
+                recovery_required = bool(
+                    getattr(diagnostics, "output_faulted", False)
+                    or getattr(diagnostics, "uncertain_button_state", False)
+                )
+                if runtime is not None and not recovery_required:
                     self._stop_safely(runtime)
                 with self._lock:
                     if self._generation == generation and self._snapshot.status == RuntimeStatus.STARTING:
-                        self._runtime = None
-                        self._snapshot = RuntimeSnapshot(RuntimeStatus.ERROR, f"{type(exc).__name__}: {exc}")
+                        self._runtime = runtime if recovery_required else None
+                        detail = f"{type(exc).__name__}: {exc}"
+                        if recovery_required:
+                            detail += " Output recovery is latched; confirm a manual retry after checking mouse and button state."
+                        self._snapshot = RuntimeSnapshot(RuntimeStatus.ERROR, detail, recovery_required)
                     return self._snapshot
         finally:
             self._operation_lock.release()

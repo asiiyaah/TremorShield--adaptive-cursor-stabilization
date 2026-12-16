@@ -141,6 +141,11 @@ class SystemTrayController(QObject):
         detail = f" — {snapshot.detail}" if snapshot.detail else ""
         self.tray_icon.setToolTip(f"TREMORSHIELD — {label}{detail}"[:127])
         self.tray_icon.setIcon(make_status_icon(snapshot.status))
+        self.activate_action.setText(
+            "Acknowledge output recovery and retry"
+            if snapshot.recovery_required
+            else "Turn stabilization on"
+        )
         self.activate_action.setEnabled(snapshot.status not in {RuntimeStatus.ON, RuntimeStatus.STARTING})
         self.deactivate_action.setEnabled(snapshot.status == RuntimeStatus.ON)
         # Bypass remains available while STARTING, ON and ERROR.

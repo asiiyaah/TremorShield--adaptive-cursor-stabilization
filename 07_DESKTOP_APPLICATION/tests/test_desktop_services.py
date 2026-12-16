@@ -114,6 +114,74 @@ class AppSettingsTests(unittest.TestCase):
 
 
 class RuntimeControllerTests(unittest.TestCase):
+    def test_output_fault_latch_is_retained_until_explicit_recovery_acknowledgement(self):
+        runtime = FakeRuntime()
+        runtime.output_faulted = False
+        runtime.uncertain_button_state = False
+
+        def diagnostics():
+            return SimpleNamespace(
+                output_faulted=runtime.output_faulted,
+                uncertain_button_state=runtime.uncertain_button_state,
+                bypass_reason="output_failure" if runtime.output_faulted else None,
+                last_output_error="mock output failure" if runtime.output_faulted else None,
+            )
+
+        def enable(*, acknowledge_output_recovery=False):
+            runtime.calls.append(("enable", acknowledge_output_recovery))
+            if runtime.output_faulted and not acknowledge_output_recovery:
+                raise RuntimeError("output recovery acknowledgement required")
+            if runtime.uncertain_button_state:
+                raise RuntimeError("button state remains uncertain")
+            if acknowledge_output_recovery:
+                runtime.output_faulted = False
+            runtime.enabled = True
+
+        runtime.enable = enable
+        runtime.diagnostics = diagnostics
+        controller = RuntimeController(lambda: runtime)
+        self.assertEqual(controller.activate().status, RuntimeStatus.ON)
+
+        runtime.enabled = False
+        runtime.output_faulted = True
+        snapshot = controller.refresh_health()
+        self.assertEqual(snapshot.status, RuntimeStatus.ERROR)
+        self.assertTrue(snapshot.recovery_required)
+
+        failed_retry = controller.activate()
+        self.assertEqual(failed_retry.status, RuntimeStatus.ERROR)
+        self.assertTrue(failed_retry.recovery_required)
+        self.assertIs(controller.runtime, runtime)
+        self.assertNotIn("stop", runtime.calls)
+
+        recovered = controller.activate(acknowledge_output_recovery=True)
+        self.assertEqual(recovered.status, RuntimeStatus.ON)
+        self.assertFalse(recovered.recovery_required)
+        self.assertEqual(runtime.calls[-1], ("enable", True))
+
+    def test_uncertain_button_state_blocks_explicit_recovery_and_keeps_fault_latched(self):
+        runtime = FakeRuntime()
+        runtime.output_faulted = True
+        runtime.uncertain_button_state = True
+        runtime.diagnostics = lambda: SimpleNamespace(
+            output_faulted=runtime.output_faulted,
+            uncertain_button_state=runtime.uncertain_button_state,
+            bypass_reason="output_failure",
+            last_output_error="mock output failure",
+        )
+
+        def enable(*, acknowledge_output_recovery=False):
+            runtime.calls.append(("enable", acknowledge_output_recovery))
+            raise RuntimeError("button state remains uncertain")
+
+        runtime.enable = enable
+        controller = RuntimeController(lambda: runtime)
+        snapshot = controller.activate(acknowledge_output_recovery=True)
+        self.assertEqual(snapshot.status, RuntimeStatus.ERROR)
+        self.assertTrue(snapshot.recovery_required)
+        self.assertIs(controller.runtime, runtime)
+        self.assertNotIn("stop", runtime.calls)
+
     def test_controller_starts_off_without_constructing_runtime(self):
         factory = Mock()
         controller = RuntimeController(factory)
