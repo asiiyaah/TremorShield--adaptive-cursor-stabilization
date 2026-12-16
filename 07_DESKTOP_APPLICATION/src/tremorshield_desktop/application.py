@@ -92,7 +92,6 @@ class DesktopApplication(QObject):
 
         self.dashboard = DashboardWindow()
         self.dashboard.minimize_to_tray = self.settings.minimize_to_tray
-        self.dashboard.set_filter_summary(self.settings.filter_mode, self.settings.filter_strength)
         self.dashboard.activateRequested.connect(self.activate)
         self.dashboard.deactivateRequested.connect(self.deactivate)
         self.dashboard.bypassRequested.connect(self.emergency_bypass)
@@ -237,7 +236,6 @@ class DesktopApplication(QObject):
         self.settings = result.value
         self.settings_widget.save_completed(self.settings)
         self.dashboard.minimize_to_tray = self.settings.minimize_to_tray
-        self.dashboard.set_filter_summary(self.settings.filter_mode, self.settings.filter_strength)
         self.logger.setLevel(getattr(logging, self.settings.log_level))
         config_directory = self.settings_store.path.parent
         profile_directory = self.settings.profile_directory or str(config_directory / "profiles")

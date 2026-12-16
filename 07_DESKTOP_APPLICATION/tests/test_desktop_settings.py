@@ -13,7 +13,7 @@ sys.path.insert(0, str(DESKTOP_SRC))
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 from tremorshield_desktop.application import DesktopApplication  # noqa: E402
-from tremorshield_desktop.runtime_factory import DesktopFilterPipeline, parameters_for_settings  # noqa: E402
+from tremorshield_desktop.runtime_factory import DesktopFilterPipeline, create_default_runtime, parameters_for_settings  # noqa: E402
 from tremorshield_desktop.settings import AppSettings, SettingsStore  # noqa: E402
 from tremorshield_desktop.settings_widget import SettingsWidget  # noqa: E402
 from tremorshield_desktop.startup import RUN_KEY, RUN_VALUE_NAME, is_startup_registered, set_startup_registration, startup_command  # noqa: E402
@@ -75,6 +75,7 @@ class DesktopSettingsTests(unittest.TestCase):
         return predicate()
 
     def _dispose(self, desktop):
+        desktop._runtime_health_timer.stop()
         for worker in tuple(desktop._workers):
             worker.wait(1500)
         for widget in (desktop.calibration_widget, desktop.profiles_widget, desktop.settings_widget):
@@ -94,7 +95,6 @@ class DesktopSettingsTests(unittest.TestCase):
         widget.start_with_windows.setChecked(True)
         widget.minimize_to_tray.setChecked(False)
         widget.notifications_enabled.setChecked(False)
-        widget.filter_mode.setCurrentIndex(widget.filter_mode.findData("ema"))
         widget.filter_strength.setValue(75)
         widget.profile_directory.setText("C:/User Data/TremorShield Profiles")
         widget.log_level.setCurrentText("DEBUG")
@@ -106,11 +106,12 @@ class DesktopSettingsTests(unittest.TestCase):
             start_with_windows=True,
             minimize_to_tray=False,
             notifications_enabled=False,
-            filter_mode="ema",
             filter_strength=75,
             profile_directory="C:/User Data/TremorShield Profiles",
             log_level="DEBUG",
         ))
+        self.assertFalse(hasattr(widget, "filter_mode"))
+        self.assertEqual(widget.strength_value.text(), "Smoother")
 
     def test_settings_save_atomically_reloads_on_next_application_start(self):
         temp = tempfile.TemporaryDirectory()
@@ -131,7 +132,6 @@ class DesktopSettingsTests(unittest.TestCase):
         candidate = AppSettings(
             minimize_to_tray=False,
             notifications_enabled=False,
-            filter_mode="ema",
             filter_strength=70,
             profile_directory=str(Path(temp.name) / "custom-profiles"),
             log_level="WARNING",
@@ -178,7 +178,7 @@ class DesktopSettingsTests(unittest.TestCase):
         self.assertIn("run_desktop.ps1", command)
         self.assertIn('"C:\\Project Folder\\TremorShield\\scripts\\run_desktop.ps1"', command)
 
-    def test_strength_maps_to_bounded_runtime_parameters_and_all_modes_are_operational(self):
+    def test_smoothing_preference_maps_to_bounded_parameters_and_internal_modes_remain_operational(self):
         weak = parameters_for_settings(AppSettings(filter_strength=0))
         neutral = parameters_for_settings(AppSettings(filter_strength=50))
         strong = parameters_for_settings(AppSettings(filter_strength=100))
@@ -189,10 +189,23 @@ class DesktopSettingsTests(unittest.TestCase):
         self.assertLess(weak.measurement_noise_px2, neutral.measurement_noise_px2)
         self.assertLess(strong.process_noise, neutral.process_noise)
         self.assertGreater(strong.measurement_noise_px2, neutral.measurement_noise_px2)
+        self.assertEqual(weak.ema_alpha, neutral.ema_alpha)
+        self.assertEqual(strong.ema_alpha, neutral.ema_alpha)
         sample = MouseSample(1.0, 12.0, 24.0, 1)
         for mode in ("context_aware", "adaptive_kalman", "kalman", "ema"):
             output = DesktopFilterPipeline(mode).update(sample, neutral)
             self.assertEqual((output.x_px, output.y_px), (12.0, 24.0))
+
+    def test_default_runtime_always_selects_automatic_context_aware_filtering(self):
+        from unittest.mock import patch
+
+        with patch(
+            "tremorshield_filter.windows_io.win32.create_win32_runtime",
+            return_value=object(),
+        ) as create_runtime:
+            self.assertIs(create_default_runtime(AppSettings(filter_strength=70)), create_runtime.return_value)
+        pipeline = create_runtime.call_args.args[0]
+        self.assertEqual(pipeline.mode, "context_aware")
 
 
 if __name__ == "__main__":

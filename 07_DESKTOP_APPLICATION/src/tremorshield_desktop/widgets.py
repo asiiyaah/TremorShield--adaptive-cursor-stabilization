@@ -156,8 +156,9 @@ class DashboardWindow(QMainWindow, _StatusView):
         self.status_detail = QLabel(_StatusView._status_description(RuntimeStatus.OFF), body)
         self.status_detail.setWordWrap(True)
         self.profile_value = QLabel("Profile: not loaded", body)
-        self.mode_value = QLabel("Filter: context-aware adaptive Kalman", body)
-        self.mode_value.setObjectName("filterMode")
+        self.filtering_info = QLabel("Filtering adjusts automatically to movement and available context.", body)
+        self.filtering_info.setObjectName("automaticFilteringInfo")
+        self.filtering_info.setWordWrap(True)
 
         self.toggle_button = QPushButton("Turn stabilization ON", body)
         self.toggle_button.setObjectName("stabilizationToggle")
@@ -173,7 +174,7 @@ class DashboardWindow(QMainWindow, _StatusView):
         layout.addWidget(self.status_value)
         layout.addWidget(self.status_detail)
         layout.addWidget(self.profile_value)
-        layout.addWidget(self.mode_value)
+        layout.addWidget(self.filtering_info)
         layout.addWidget(self.toggle_button)
         layout.addWidget(self.bypass_button)
         layout.addStretch(1)
@@ -234,15 +235,6 @@ class DashboardWindow(QMainWindow, _StatusView):
             self.profile_value.setText("Profile: personalization reset to defaults")
         elif profile_id:
             self.profile_value.setText(f"Profile: {profile_id} ({status})")
-
-    def set_filter_summary(self, mode: str, strength: int) -> None:
-        labels = {
-            "context_aware": "Context-aware adaptive Kalman",
-            "adaptive_kalman": "Adaptive Kalman",
-            "kalman": "Standard Kalman",
-            "ema": "EMA smoothing",
-        }
-        self.mode_value.setText(f"Filter: {labels.get(mode, mode)} · strength {strength}")
 
     def _toggle(self) -> None:
         if self._snapshot.status == RuntimeStatus.ON:

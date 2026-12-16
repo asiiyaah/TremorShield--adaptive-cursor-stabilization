@@ -75,7 +75,6 @@ class AppSettingsTests(unittest.TestCase):
             {"filter_strength": -1},
             {"filter_strength": 101},
             {"filter_strength": True},
-            {"filter_mode": "unknown"},
             {"start_with_windows": 1},
             {"log_level": "TRACE"},
         ):
@@ -91,6 +90,21 @@ class AppSettingsTests(unittest.TestCase):
             self.assertEqual(store.load(), AppSettings())
             path.write_text(json.dumps({"schema_version": 1, "settings": {"filter_strength": 500}}))
             self.assertEqual(store.load(), AppSettings())
+            path.write_text(json.dumps({
+                "schema_version": 1,
+                "settings": {
+                    "filter_mode": "ema",
+                    "filter_strength": 75,
+                    "minimize_to_tray": False,
+                    "log_level": "DEBUG",
+                },
+            }))
+            migrated = store.load()
+            self.assertEqual(migrated, AppSettings(
+                filter_strength=75, minimize_to_tray=False, log_level="DEBUG"
+            ))
+            store.save(migrated)
+            self.assertNotIn("filter_mode", json.loads(path.read_text(encoding="utf-8"))["settings"])
 
     def test_config_path_uses_windows_per_user_appdata(self):
         self.assertEqual(
