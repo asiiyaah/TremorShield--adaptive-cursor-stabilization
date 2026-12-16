@@ -1,5 +1,7 @@
 # 05_ML_MODELS/models/knn
 
+> **HISTORICAL / UNVERIFIED supplied model.** The current experimental KNN is under `../../data/training_runs/local_corrected_20261215T175528Z/models/knn/`; approval and training provenance remain `UNVERIFIED`.
+
 ## Purpose
 K-nearest-neighbors model and result area.
 

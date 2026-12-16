@@ -1,6 +1,8 @@
 # Windowing and ML Training Guide
 
-This guide describes the current code in `common/windowing.py` and `scripts/train_all_4_models_task_classification.py` in simple terms. The windowing command prepares examples for the models; the training command is a separate step.
+> **Current reference:** Use `../data/windows/window_generation_corrected_20261215T161742Z/` and the experimental results under `../data/training_runs/local_corrected_20261215T175528Z/`. The 103,778/28,404 files and command sequence in the historical notes below describe earlier generations only; do not use them as the current baseline. The active notebook is `experiments/canonical_four_model_training.ipynb`.
+
+The feature and window descriptions below explain the shared window contract. The old trainer-specific details and command sequence are retained as historical workflow notes; current training is documented in `scripts/README.md` and uses the corrected generation via `scripts/train_models.py` or `experiments/canonical_four_model_training.ipynb`.
 
 ## What a window means
 
@@ -47,7 +49,7 @@ Unknown task names stop windowing with an error. For each input split, windowing
 - `<split>_window_index.csv` — window IDs, labels, participant/trial IDs, time bounds, and tremor status.
 - `<split>_tremor_ml_features.csv` and `<split>_clean_ml_features.csv` — feature rows separated by tremor status.
 
-With the commands in the project workflow, these files go in `05_ML_MODELS/data/final/windows/`. The model trainer reads `train_ml_features.csv` and `test_ml_features.csv` from that folder.
+The historical workflow wrote files to `05_ML_MODELS/data/final/windows/`. The current corrected files live in the timestamped generation directory above. The model trainer/validator defaults now target that corrected generation, which has separate clean, tremor, and combined test feature files.
 
 ## Training and reported measures
 
@@ -63,7 +65,9 @@ The data pipeline separates participants into train and test groups before creat
 
 These are sound steps for a more useful evaluation; they are not proof that accuracy increased. Actual improvement must be established by comparing metrics on the same held-out test participants against a defined baseline. Overlapping windows are related examples, so they must remain within their original participant split; the current pipeline's participant-level split is designed to preserve that boundary. Feature definitions and order, labels/mapping, and window settings are versioned in `models/ml_schema.json`.
 
-## Run order
+## Historical run order — not the current baseline
+
+The following run order documents the earlier end-to-end generation workflow. It is retained as historical operational guidance; its output folders and data paths must not be mistaken for the canonical corrected-generation dataset.
 
 From the repository root, use fresh output folders so prior generated data and results are preserved:
 

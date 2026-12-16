@@ -1,5 +1,7 @@
 # 05_ML_MODELS/models/svm
 
+> **HISTORICAL / UNVERIFIED supplied model.** The current experimental SVM is under `../../data/training_runs/local_corrected_20261215T175528Z/models/svm/`; approval and training provenance remain `UNVERIFIED`.
+
 ## Purpose
 Support-vector-machine model and result area.
 

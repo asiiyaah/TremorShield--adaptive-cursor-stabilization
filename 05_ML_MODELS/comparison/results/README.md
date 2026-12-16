@@ -1,7 +1,9 @@
 # 05_ML_MODELS/comparison/results
 
+> **HISTORICAL / SUPERSEDED:** Files in this directory are retained evidence and are not the active current ML baseline. The current experimental metrics are in `../../data/training_runs/local_corrected_20261215T175528Z/` and use `../../data/windows/window_generation_corrected_20261215T161742Z/`.
+
 ## Purpose
-Current model comparison and train/test class-distribution artifacts. Current evaluation files are labeled **Latest Fresh Evaluation — No Retraining** and use the approved classes Navigation, Clicking, Dragging, Idle.
+Preserved cross-model comparison outputs from earlier evaluations.
 
 ## Contents
 - all_models_task_classification_summary.csv
@@ -17,4 +19,4 @@ The pre-refresh five-class comparison was preserved without conversion:
 - `task_distribution_train_test_historical_five_class_20261213.csv`
 - `task_distribution_historical_five_class_20261213.png`
 
-Those historical files include `target_selection` as a separate class. Do not interpret them as current four-class results. Current summary values come from the latest verified test-set evaluation of the existing fitted artifacts; no model was retrained. The metric comparison chart plots accuracy, macro F1, and weighted F1 on a shared 0–1 scale. The distribution CSV and chart use the current four-class train/test feature tables.
+Those historical files include `target_selection` as a separate class. Do not interpret them as current corrected-generation results. The historical 28,404-row mixed-condition metrics are superseded. Do not overwrite these files; consult the current run directory for the latest experimental evaluation.

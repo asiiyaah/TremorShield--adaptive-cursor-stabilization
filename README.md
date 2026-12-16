@@ -166,9 +166,9 @@ We acknowledge the creators of the **RobustPDx dataset** for making their resear
 
 This phase contains window feature processing, task-classification training, diagnostics, experiments, and saved results.
 
-The verified condition-separated window run contains 105,219 train windows (53 participants) and 53,692 test windows (13 participants), 46 ordered features, and the four approved labels. This is separate from an older 103,778/28,404 feature pair and its screenshot-matching evaluation. Separate processed tables with a fifth `target_selection` label are historical. The source archive is already cleaned/combined; raw source provenance, consent, and canonical approval remain unknown.
+The current experimental dataset is `05_ML_MODELS/data/windows/window_generation_corrected_20261215T161742Z/` (manifest SHA-256 `8ec4c2c62d7602e8f240d83b94025deb3ebbb39bd4c0b7cb988f8a9564aba14e`). It contains 103,991 training windows and 52,754 test windows, with clean and tremor test files kept separate and a combined test file. The current local experimental evaluation is `05_ML_MODELS/data/training_runs/local_corrected_20261215T175528Z/`. Both are experimental references; dataset integrity is verified, while upstream provenance, model provenance, and approval remain **UNVERIFIED**. The old 103,778/28,404 mixed-condition pair, five-class tables, screenshots, and their metrics are historical only and must not be used as the current baseline.
 
-The ML flow is synthetic generation → windowing → classification. The approved outputs are `Navigation`, `Clicking`, `Dragging`, and `Idle`; the central feature/label/window contract is `05_ML_MODELS/models/ml_schema.json`. The trainer requires explicit train/test paths, checks participant separation and exact feature order, and writes metrics, plots, fitted pipelines, and an integrity manifest to a new run directory. The four existing model files have no trusted training manifests and are refused by the new checksum-gated local inference interface. Historical screenshot metrics use a different 28,404-row test set and are not canonical results for the 53,692-window run. Data provenance and model training lineage still block ML integration readiness.
+The active notebook is `05_ML_MODELS/experiments/canonical_four_model_training.ipynb`; the shared validator/trainer/evaluator scripts resolve to the corrected generation by default. The approved classes are `Navigation`, `Clicking`, `Dragging`, and `Idle`, and the contract is `05_ML_MODELS/models/ml_schema.json`. The inference gate remains unchanged and rejects unverified artifacts. Raw-to-clean lineage and trusted approval still block production ML integration.
 ### 06. Adaptive Kalman Filter Integration
 
 **Status: In progress; not completed.** This phase currently contains placeholder folders and documentation, but no adaptive filter implementation source. The intended work is to reduce tremor-related cursor fluctuations while preserving intentional movement, then integrate context from the ML phase.
@@ -252,38 +252,15 @@ python -B -m pip install -r 05_ML_MODELS/requirements-runtime.txt
 
 Inference accepts only model artifacts with an approved provenance manifest and matching checksum/schema. The currently supplied model files have no such manifests and are not yet approved for use through the new service.
 
-### Run the data-to-ML flow (PowerShell)
+### Validate the current ML dataset (PowerShell)
 
-Run these from the repository root. Each run uses fresh output folders so previously generated results are not overwritten. `-B` prevents Python bytecode writes.
+Run from the repository root. This verifies the corrected generation without changing it. `-B` prevents Python bytecode writes.
 
 ```powershell
-$runId = Get-Date -Format 'yyyyMMdd_HHmmss'
-$generated = "03_SYNTHETIC_TREMOR_GENERATION/data/runs/$runId"
-$windows = "05_ML_MODELS/runs/windowing_$runId"
-$results = "05_ML_MODELS/runs/models_$runId"
-
-python -B "03_SYNTHETIC_TREMOR_GENERATION/scripts/run_pipeline.py" `
-  --input "03_SYNTHETIC_TREMOR_GENERATION/data/all_participants_cleaned.csv" `
-  --timestamp-unit seconds `
-  --outdir $generated
-if ($LASTEXITCODE -ne 0) { throw 'Synthetic data pipeline failed' }
-
-python -B "05_ML_MODELS/common/windowing.py" `
-  --train "$generated/train_combined.csv" `
-  --test "$generated/test_combined.csv" `
-  --train-timestamp-unit seconds `
-  --test-timestamp-unit seconds `
-  --outdir $windows
-if ($LASTEXITCODE -ne 0) { throw 'Windowing failed' }
-
-python -B "05_ML_MODELS/scripts/train_all_4_models_task_classification.py" `
-  --train "$windows/train_ml_features.csv" `
-  --test "$windows/test_ml_features.csv" `
-  --outdir $results
-if ($LASTEXITCODE -ne 0) { throw 'ML training failed' }
+05_ML_MODELS/.venv/Scripts/python.exe -B 05_ML_MODELS/scripts/validate_dataset.py
 ```
 
-The pipeline and windowing steps can take several minutes on the full dataset. Output paths must be new or empty.
+The completed local experimental results are already recorded under `05_ML_MODELS/data/training_runs/local_corrected_20261215T175528Z/`; running validation does not train or overwrite anything. For a deliberately new experiment only, `05_ML_MODELS/scripts/train_models.py` uses the corrected generation by default and creates a new run directory. Do not use the older `train_all_4_models_task_classification.py` workflow or the 28,404-row historical test data as the current baseline. The earlier synthetic-generation/windowing commands are preserved in historical documentation, not the active ML reference workflow.
 
 ---
 

@@ -1,20 +1,22 @@
 # 05_ML_MODELS/scripts
 
 ## Purpose
-Primary task-classification training entrypoint.
+Canonical corrected-generation validation, experimental training, and saved-run evaluation entrypoints.
 
-## Contents
-- train_all_4_models_task_classification.py
+## Current workflow
+- `validate_dataset.py` verifies the corrected generation at `data/windows/window_generation_corrected_20261215T161742Z/` by default.
+- `train_models.py` trains an explicitly experimental new run from that same generation by default; existing run folders are not overwritten.
+- `evaluate_models.py` reevaluates an existing run into a new output directory.
+- `train_all_4_models_task_classification.py` is retained as a legacy flexible-path trainer and is not the current baseline workflow.
 
-## Review notes
-The inventory above reflects the current folder contents. Existing code and data were not changed during this documentation review.
-# ML scripts
+Use `python -B` or the project venv executable with `-B` when invoking these scripts. The canonical notebook is `../experiments/canonical_four_model_training.ipynb`. The current completed experimental run is `../data/training_runs/local_corrected_20261215T175528Z/`; approval and upstream provenance remain `UNVERIFIED`.
+# Other ML scripts
 
-- `train_all_4_models_task_classification.py` trains the four provisional task classifiers from explicit train/test window-feature CSVs. It validates participant disjointness and feature/label consistency, prints evaluation metrics, and writes models and run provenance to a new output folder.
+- `train_all_4_models_task_classification.py` is a legacy flexible-path trainer; do not use it as the current baseline entrypoint.
 - `predict_from_windows.py` loads a saved model pipeline and its run manifest to produce hard-label predictions from feature rows. It does not produce probability or confidence scores.
 - `upload_model_bundle.py` uploads only provenance-verified, owner-approved model bundles to a private Hugging Face Model repository; it refuses public repos and existing version paths.
 - `download_model_bundle.py` downloads a model bundle from an immutable 40-character Hub commit revision, verifies metadata/schema/checksums, and supports cache-only offline mode.
 
 The Hub helpers share `common/model_artifacts.py`. Live Hub use is not configured or tested until the project-owned repository and developer credentials are available. The supplied model files are not upload-approved because their training provenance is unresolved.
 
-See the repository root README for the generation → windowing → training commands.
+Prediction and model-bundle helpers are separate from the experimental local training workflow. Inference continues to require a trusted, approved manifest and matching artifact/schema checks.

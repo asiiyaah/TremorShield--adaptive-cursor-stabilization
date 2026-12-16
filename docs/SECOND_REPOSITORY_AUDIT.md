@@ -31,7 +31,7 @@ Added/updated since first audit also include `tests/test_data_ml_contracts.py`, 
 ### Data and cleaning
 
 - The ignored cleaned candidate exists at `03_SYNTHETIC_TREMOR_GENERATION/data/all_participants_cleaned.csv` (263,681,503 bytes; SHA-256 `85ba3ac2ed09fa0a6d6d68fb702dbc97b55a5b1cdf9469334e5520f778923c86`; 555,321 rows; 66 participants).
-- `05_ML_MODELS/data/windows/train_ml_features.csv` and `test_ml_features.csv` are present locally and ignored. They contain 103,778 and 28,404 rows; 53 and 13 participants respectively; participant sets are disjoint. Both have the four approved classes represented by historical lowercase label strings. Hashes and label counts are in `LOCAL_DATASET_MANIFEST.md`.
+- The owner-designated root `data/windows` pair contains 103,778 train rows and 28,404 test rows, with disjoint 53/13 participants. Labels are lowercase forms of the four approved classes. Git tracks the test CSV (introduced at `d87e046`); the train CSV is ignored. Their generation relationship to the later condition-separated run is reconciled in the 2026-12-14 addendum.
 - No original per-participant raw collection CSVs are present. The archive documents 66 source filenames and the combined master; core duplicates were checked, but source provenance, consent, raw cleaning row-removal counts, and an actual collector-to-cleaner run cannot be verified. The ZIP master and local cleaned candidate both parse `drag` consistently as bool (`False` 450,070; `True` 105,251), with no warning. The earlier warning is traced to generated idle rows: `add_idle_rows.py` writes `NaN` into the Boolean `drag` field, then the pipeline reloads the mixed Boolean/blank CSV with default pandas inference. It is a generated-output dtype issue, not a mixed-type source CSV. This issue is now corrected with nullable Boolean parsing/writing and verified by a round-trip test; the warning was not suppressed. `drag` is not used as an ML feature.
 - The cleaner still assigns pseudonyms from sorted filenames on each invocation. Adding/removing a participant file can renumber IDs. A secure stable mapping is unresolved.
 - Source inspection shows the cleaner uses full-row `drop_duplicates()`, not coordinate-only deduplication, and prints removed counts. It sorts by session/trial/timestamp and drops missing essential fields, nonfinite core time/coordinate/screen values, invalid screen dimensions and out-of-bounds coordinates. There is no real input on which to verify those rules or duplicate behavior. No synthetic data was substituted for missing participant data.
@@ -153,14 +153,14 @@ The master fix list is [PRE_NEXT_PHASE_FIX_LIST.md](PRE_NEXT_PHASE_FIX_LIST.md).
 
 | # | Checklist item | Status | Current evidence / remaining work |
 |---:|---|---|---|
-| 1 | Canonical raw data, provenance and manifest | PARTIALLY VERIFIED | An anonymized cleaned combined archive is imported and matches the local cleaned candidate on 555,321 compared observation rows. Original participant CSVs, consent, source version/date, and transformation history are absent. |
-| 2 | Run cleaner and record row counts/hashes | BLOCKED | ZIP does not include the 66 individual participant CSVs; its master is already cleaned/combined and cannot be fed as one participant file. |
+| 1 | Canonical raw data, provenance and manifest | PARTIALLY VERIFIED | The imported combined archive matches the cleaned candidate on compared rows. A separate external `raw data.zip` now supplies 66 collector-shaped CSVs; exact timestamp/elapsed reconciliation, consent, source version/date, and transformation history remain unresolved. |
+| 2 | Run cleaner and record row counts/hashes | BLOCKED | The imported combined ZIP lacks individual CSVs. A separate external ZIP has 66 collector-shaped CSVs, but they are not in the cleaner's configured raw directory and their exact linkage to the cleaned master remains incomplete. |
 | 3 | Collector-to-cleaner schema reconciliation | PARTIALLY VERIFIED | The combined cleaned file exposes original observation columns and matches the local cleaned core rows; original collector exports and an actual collector-to-cleaner run are missing. |
 | 4 | Stable pseudonyms as participants change | NOT FIXED | Cleaner still numbers sorted files; adding/removing a file changes IDs. |
 | 5 | Idle reconstruction honors input/output and preserves source | VERIFIED | Current CLI/caller propagation inspected; seconds/ms tests pass; full pipeline passed and preserved source; manifest records `timestamp_unit=seconds`. |
 | 6 | Paths independent of CWD | VERIFIED | Pipeline, idle, windowing, and trainer use resolved/explicit paths; prior unrelated-CWD pipeline/test evidence recorded. Manifest Git lookup was hardened and exercised in the successful full pipeline run. |
 | 7 | Canonical four-label window dataset | DECISION REQUIRED | Owner-approved mapping is implemented and local split files are present; verified dataset lineage is missing. |
-| 8 | Fresh current four-class model metrics | BLOCKED | Four readable four-class screenshots are available and their supports match the local test table, but no model/data/run linkage exists; dataset/run provenance is unverified and no fresh evaluation was run. Saved result CSVs remain five-class. |
+| 8 | Diagnostic current four-class model metrics | PARTIALLY VERIFIED | Fresh diagnostic scores were reproduced on the owner-designated 28,404-row test CSV and match screenshot supports; model/data/run provenance remains unverified. Saved historical result CSVs remain five-class. |
 | 9 | Final task/context mapping and idle class | DECISION REQUIRED | Owner-approved mapping is implemented; historical artifacts retain their lowercase class strings. |
 | 10 | Versioned schema at every stage | PARTIALLY VERIFIED | Documentation contract added; CSV schema version is not embedded and raw-to-cleaned schema is unverified. |
 | 11 | Explicit timestamp units | PARTIALLY VERIFIED | Idle reconstruction supports seconds/ms; windowing and idle reconstruction now require explicit seconds/milliseconds; source-unit provenance and embedded schema declaration still need confirmation. |
@@ -270,7 +270,7 @@ All four preserved model artifacts previously loaded under the pinned ML environ
 | Screenshot metric extraction | PARTIALLY VERIFIED | Values/support are readable; no run identity or artifact link |
 | Four model files found/load/feature interface | VERIFIED (interface only) | Earlier pinned-environment checks; no model files modified |
 | Training procedure/data/provenance | BLOCKED | No run manifests/data hashes link artifacts to training inputs |
-| Fresh canonical four-model evaluation | BLOCKED | Not run; the available dataset's source/consent and feature split lineage are unverified |
+| Fresh diagnostic four-model evaluation | VERIFIED as diagnostic | Completed on exact corrected test CSV; source/consent and artifact-to-training lineage remain unverified |
 | Raw-data lineage and consent | BLOCKED | Archive is anonymized cleaned combined data; original participant CSVs and consent/policy evidence absent |
 | Adaptive Kalman / real-time / desktop phase | NOT APPLICABLE | Explicitly not started; current upstream gates are still open |
 
@@ -303,12 +303,12 @@ Artifact hashes and inspected pipeline settings are recorded in `LOCAL_DATASET_M
 | Cleaning the supplied archive with the existing cleaner | BLOCKED | No original per-participant inputs; supplied master has different stage/schema and is already cleaned/combined |
 | Idle reconstruction on existing matched cleaned candidate | VERIFIED | 555,321 original rows retained; 154,528 rows added; 709,849 output; no exact duplicate rows; nullable True/False/NA counts preserved |
 | Full synthetic generation | VERIFIED | Exit code 0; 53/13 split; 567,853 train and 283,992 test output rows; split checks passed |
-| Full-size fresh window extraction | BLOCKED | No completion after >10 minutes; no fresh outputs to inspect |
+| Full-size fresh window extraction | VERIFIED with lineage limits | Condition-separated output exists with 105,219 train and 53,692 test windows; root-pair feature values do not fully match and root generation metadata is absent |
 | Leakage in existing feature tables | VERIFIED for inspected tables | 0 participant/session overlap; 0 exact or 6-decimal rounded feature-vector cross-split matches |
 | Feature order and window contract in existing tables | VERIFIED for inspected tables | 46 ordered features match JSON; 500 ms windows; all nine original task values present |
 | Model artifact hashes/interface/settings | VERIFIED as artifact inspection | Four model hashes and pipeline parameters recorded; 46-feature interface loads |
 | Model training dataset, split and date | BLOCKED | Missing run manifest/input hashes/split identity; filesystem modified time is not training provenance |
-| Fresh reproducible model evaluation | BLOCKED | Needs canonical data lineage, completed fresh feature run with hashes/split manifest, then explicit training/evaluation authorization |
+| Provenance-verified model evaluation | BLOCKED | Diagnostic evaluation completed; authentic artifact-to-training data/run linkage and provenance remain unavailable |
 | Adaptive Kalman / EMA / ICS / real-time / desktop | NOT APPLICABLE | No implementation performed |
 
 The fresh run did not modify the imported ZIP/CSV, existing cleaned candidate, historical feature tables, screenshots or model artifacts. A new training run was not started.
@@ -373,3 +373,70 @@ The local integration contract is in `docs/ML_INTEGRATION_CONTRACT.md`; runtime 
 ### Collector authentication clarification — 2026-12-14
 
 The earlier audit notes that the WebSocket session UUID was a bearer capability. That issue is corrected in the current code: session creation returns an independent random secret; only its SHA-256 is stored; the WebSocket requires the secret in its initial authentication frame and acknowledges only successful authentication. Lifecycle tests now include wrong-secret rejection. This is session-level access control, not participant identity verification. Public deployment still requires HTTPS, proxy-level rate limiting and resource limits; the repository does not establish the deployed proxy topology or consent/retention policy.
+
+## Dataset provenance and canonical evaluation follow-up — 2026-12-14
+
+- **VERIFIED — supplied source-shaped archive:** `raw data.zip` contains 66 CSV members with one consistent collector-like schema and 555,321 records total; it was inspected without extraction. Archive path safety passed. Aggregate values match the cleaned candidate for 12 of 14 core fields. Timestamp and elapsed-time marginal distributions differ; exact row multiset comparison fails. Source-to-cleaned event lineage is therefore **PARTIALLY VERIFIED**, not proven.
+- **CORRECTION — canonical paths:** the owner confirmed the plural `05_ML_MODELS/data/windows/` paths. The earlier check of singular `data/window/` was incorrect; both plural-path CSVs now have verified stats and diagnostic model results documented in the correction addendum below.
+- **VERIFIED — artifact identity:** four local model hashes/sizes are unchanged and recorded in `LOCAL_DATASET_MANIFEST.md`; no adjacent training run manifests exist. Previously recorded load/schema compatibility does not prove training data, run settings, or metric linkage. Inference still rejects unmanifested artifacts; no trust-gate bypass or retraining occurred.
+- **REPORTED BY PROJECT OWNER:** website collection, individual file transfer by email and later combination, verbal permission reportedly sought/agreed to, no written consent statement/checkbox, and research/model training for distribution as intended uses. Email records and participant-level consent evidence were not inspected. Exact wording and explicit model-redistribution scope remain undocumented; dataset redistribution is a separate unapproved question.
+- **VERIFIED — collector implementation boundary:** source implements browser WebSocket collection, per-session task CSVs, session archive/combined CSV creation and optional Brevo HTTPS email. Deployed HTTPS, proxy rate limits, resource limits, retention, backups and transfer policy remain deployment/owner decisions, not source-verified facts.
+
+No pipeline rerun, evaluation, training, model load through a bypass, archive extraction, or source/data/model changes were performed. See `docs/DATA_COLLECTION_AND_PROVENANCE.md` for evidence and pending items.
+
+## Corrected dataset paths and diagnostic evaluation — 2026-12-14
+
+The owner corrected the previous path spelling: canonical files are the existing plural `05_ML_MODELS/data/windows/train_ml_features.csv` and `test_ml_features.csv`. The earlier missing-file result checked the wrong singular folder; it is superseded. The exact files now have fresh size/hash/row/schema/label/identity checks and a four-model diagnostic evaluation recorded in `LOCAL_DATASET_MANIFEST.md`.
+
+| Model | Accuracy | Balanced accuracy | Macro precision | Macro recall | Macro F1 | Weighted F1 | Dragging recall |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Random Forest | 0.941804 | 0.915353 | 0.954650 | 0.915353 | 0.931007 | 0.939962 | 0.726669 |
+| KNN | 0.800591 | 0.732922 | 0.763248 | 0.732922 | 0.736052 | 0.782182 | 0.221323 |
+| Logistic Regression | 0.928003 | 0.893750 | 0.942499 | 0.893750 | 0.911564 | 0.924873 | 0.652124 |
+| SVM | 0.904063 | 0.835367 | 0.933134 | 0.835367 | 0.854601 | 0.891251 | 0.402196 |
+
+All matrices use actual rows and predicted columns in order Navigation, Clicking, Dragging, Idle. They are recorded in the dataset manifest. Results are diagnostic: model bytes load and predict on this test CSV, but none has a trusted adjacent training manifest. No model was retrained; the production inference trust gate was not changed. Dataset checks found zero participant, participant/session, participant/session/trial, window-ID, and exact-feature-vector overlap. The test is condition 0 only while train includes conditions 0 and 1. Missing cells are exclusively `path_straightness` (11,980 train; 2,840 test); no infinities were found. The supplied raw ZIP lineage caveat remains unchanged: timestamp/elapsed values differ and exact event-row reconciliation fails.
+
+## Corrected canonical path and full diagnostic model evaluation — 2026-12-14
+
+**Correction to prior addendum:** the owner-designated canonical files are `05_ML_MODELS/data/windows/train_ml_features.csv` and `test_ml_features.csv` (plural `windows`). The previous missing-path result incorrectly checked the singular directory. Both correct files exist; see detailed hashes/schema/counts in `LOCAL_DATASET_MANIFEST.md`.
+
+The 103,778-row train and 28,404-row test sets have matching ordered 46-feature schemas and four labels (CSV casing lowercase). Training has 53 participants/53 participant-session pairs; testing has 13/13. Participant, participant/session, participant/session/trial, window-ID, and exact-feature-vector intersections are zero. Full-row and composite window-identity duplicates are zero. The source-file identity column is unavailable. The test contains only tremor_status 0; training has statuses 0 and 1, so test evidence does not cover tremor-condition robustness. All missing feature cells are `path_straightness`; no infinite features were found. This is a bounded schema/split check, not proof against every indirect leak.
+
+All four existing artifacts loaded and completed a direct diagnostic `predict` evaluation in the pinned ML environment against test SHA-256 `6f275b3774ccca1a479925dae8387587b5aec4b10c1fa28421340e602a4e30b6`, using the exact central feature order and fitted pipelines. No rows were dropped; no prediction warnings occurred. Results (accuracy / balanced accuracy / macro precision / macro recall / macro F1 / weighted F1 / Dragging recall):
+
+| Model | Accuracy | Balanced accuracy | Macro precision | Macro recall | Macro F1 | Weighted F1 | Dragging recall |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Random Forest | 0.941804 | 0.915353 | 0.954650 | 0.915353 | 0.931007 | 0.939962 | 0.726669 |
+| KNN | 0.800591 | 0.732922 | 0.763248 | 0.732922 | 0.736052 | 0.782182 | 0.221323 |
+| Logistic Regression | 0.928003 | 0.893750 | 0.942499 | 0.893750 | 0.911564 | 0.924873 | 0.652124 |
+| SVM | 0.904063 | 0.835367 | 0.933134 | 0.835367 | 0.854601 | 0.891251 | 0.402196 |
+
+The complete per-class scores and confusion matrices are in the dataset manifest. Values match the supplied screenshot metrics at their displayed precision. All remain diagnostic because existing artifacts lack trusted training-run manifests. The notebook presently reads `data/processed/`, has no input hashes or split manifest, and does not export these artifacts. Model preprocessor median statistics match the present train medians within floating-point precision, but this is not proof the estimators were fit only on this exact train CSV. The production inference gate remains unchanged and rejects unmanifested artifacts.
+
+The raw ZIP finding remains unchanged: 66 collector-shaped CSVs/555,321 rows; 12 of 14 checked core field distributions match the cleaned candidate, but timestamp/elapsed distributions differ and exact row reconciliation fails. Website collection and email transfer are owner-reported; consent wording and model-redistribution scope remain unverified. No code, CSV, model, schema, historical result, or owner-supplied file was changed. No training occurred.
+
+## Dataset-generation reconciliation and fit-provenance addendum — 2026-12-14
+
+The owner-designated root feature pair is distinct from the newest run output. Root train/test are 103,778/28,404 rows; latest condition-separated train/test are 105,219/53,692. Their ordered feature names and manifest window parameters agree, and the participant assignments are identical, but root feature values are not reproducible from the latest files: among matching root IDs, 10,824 train and 3,233 test rows differ in at least one model feature. Root has 1,441 fewer train Idle and 551 fewer test Idle windows than the first generated output. The condition-separated test contains 26,846 clean and 26,846 tremor windows after excluding 2,109 unpaired non-Idle windows. Corrected test rows differ in feature values and IDs from intermediate clean rows even when metadata keys align. Root generation metadata is missing; both generated manifests record a dirty worktree and distinct `windowing.py` hashes, so the precise historical feature-value cause is not established.
+
+The prior owner instruction remains the canonical designation for the root pair in connection with existing diagnostic model results. The generation manifest calls the later files corrected/condition-separated and supersedes the sibling intermediate output, but does not explicitly replace the root pair. No newer-run model metrics exist; the four diagnostic scores apply only to root test hash `6f275b3774ccca1a479925dae8387587b5aec4b10c1fa28421340e602a4e30b6`.
+
+The models' median imputer statistics match all 46 root training feature medians within `1e-12`, compared with 18/46 for the newer generated training file. This is suggestive of preprocessing fit on root training data, not proof of full model training provenance or no leakage. `path_straightness` is NaN when computed path length is zero; all missing cells in root tables meet that condition. The stored median-imputation pipeline handles these values during prediction. No behavior was changed.
+
+The broader ML READMEs were inspected but not changed in this focused five-document update. `05_ML_MODELS/data/windows/README.md` still describes the root tables as ignored/noncanonical, and `05_ML_MODELS/README.md` describes the newer condition-separated output separately from existing evaluation. These older statements should be reconciled in a later documentation pass; the owner-designated paths and Git tracking facts above are the current evidence.
+
+This reconciliation was documentation and read-only inspection only. Tests were not rerun; no code changed. `git diff --check` passed. All five documentation changes remain uncommitted and unstaged, and nothing was pushed.
+
+
+## Local corrected-generation experimental ML run — 2026-12-15
+
+This dated update supersedes earlier audit statements that no evaluation existed for the corrected generation. Its results are experimental and do not clear upstream lineage or production approval.
+
+The new corrected generation `05_ML_MODELS/data/windows/window_generation_corrected_20261215T161742Z/` passed fresh local checks: all 16 manifest input/output hashes matched, the authoritative feature order and approved four-class mapping matched, train/test participant overlap was zero, clean/tremor test IDs were disjoint and balanced by class, and no infinite feature values were present. It contains 103,991 train windows and 52,754 test windows (26,377 per condition). The exact generation manifest and feature CSV hashes, including all metrics, are recorded in `LOCAL_DATASET_MANIFEST.md`.
+
+A new local run, `local_corrected_20261215T175528Z`, trained Random Forest, KNN, Logistic Regression and SVM with the existing model configurations and evaluated clean, tremor and combined test conditions. Combined accuracy/macro F1/Dragging recall were respectively RF 0.946431/0.939729/0.804296; KNN 0.855347/0.808322/0.405630; Logistic Regression 0.929730/0.920377/0.769630; and SVM 0.931285/0.921719/0.746815. The clean/tremor condition metrics and per-class results are in the local run report and machine-readable files. Owner-provided Colab numbers are separately labeled external references, not local results. Logistic Regression emitted a convergence warning at its existing `max_iter=1000`.
+
+The four new per-model manifests record `dataset_integrity_status=VERIFIED`, `upstream_provenance_status=UNVERIFIED`, `approval_status=UNVERIFIED`, and `provenance_status=UNVERIFIED`. Artifact hashes and a 34-file inventory were checked; independent reevaluation reproduced scores and confusion matrices. The shared inference contract remains unchanged and rejected the new RF on its unverified approval status. No model was promoted.
+
+This experimental result does not resolve original participant-file availability, raw-to-clean row reconciliation, or the complete upstream cleaning lineage. Historical datasets/results remain preserved. Five focused unittest checks passed; full pytest baseline and suite execution remain blocked because pytest is not installed and package-index DNS failed during the permitted dependency-install attempt.
