@@ -9,13 +9,15 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFileDialog,
-    QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
     QGroupBox,
+    QScrollArea,
+    QSizePolicy,
     QSlider,
     QVBoxLayout,
     QWidget,
@@ -37,107 +39,179 @@ class SettingsWidget(QWidget):
 
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 20)
-        root.setSpacing(12)
+        root.setSpacing(10)
+
         title = QLabel("Settings", self)
         title.setObjectName("brandTitle")
         intro = QLabel(
-            "Filtering adjusts automatically to movement and available context. "
-            "Changes are validated and saved per user.", self
+            "Set application preferences. Cursor stabilization continues to use automatic, context-aware filtering.",
+            self,
         )
         intro.setWordWrap(True)
+        intro.setObjectName("mutedText")
 
-        behavior_group = QGroupBox("Application behavior", self)
-        behavior_form = QFormLayout(behavior_group)
-        self.start_with_windows = QCheckBox("Run TREMORSHIELD when I sign in", self)
+        self.scroll_area = QScrollArea(self)
+        self.scroll_area.setObjectName("settingsScrollArea")
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.scroll_area.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+        content = QWidget()
+        content.setObjectName("settingsSections")
+        content.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        sections = QVBoxLayout(content)
+        sections.setContentsMargins(2, 4, 12, 8)
+        sections.setSpacing(14)
+
+        behavior_group = QGroupBox("Application behavior", content)
+        behavior_layout = self._section_layout(behavior_group)
+        self.start_with_windows = QCheckBox("Run TREMORSHIELD when I sign in", behavior_group)
         self.start_with_windows.setEnabled(self.windows_startup_available)
         self.start_with_windows.setAccessibleName("Start TREMORSHIELD with Windows")
-        behavior_form.addRow("Windows sign-in", self.start_with_windows)
+        self.start_with_windows.setToolTip("Starts the app for this Windows user. Stabilization itself remains OFF.")
+        behavior_layout.addWidget(self.start_with_windows)
         self.startup_note = QLabel(
             "Uses this user's Windows Run key; no administrator rights are requested."
             if self.windows_startup_available
-            else "Available only in the Windows desktop build.", self,
+            else "Available only in the Windows desktop build.",
+            behavior_group,
         )
         self.startup_note.setWordWrap(True)
-        behavior_form.addRow("", self.startup_note)
+        self.startup_note.setObjectName("mutedText")
+        behavior_layout.addWidget(self.startup_note)
 
-        self.minimize_to_tray = QCheckBox("Hide the dashboard to the tray when closed", self)
-        behavior_form.addRow("Window behavior", self.minimize_to_tray)
-        self.notifications_enabled = QCheckBox("Show runtime error notifications", self)
-        behavior_form.addRow("Notifications", self.notifications_enabled)
+        self.minimize_to_tray = QCheckBox("Hide the dashboard to the tray when closed", behavior_group)
+        self.minimize_to_tray.setToolTip("The app remains available from its system tray icon.")
+        behavior_layout.addWidget(self.minimize_to_tray)
 
-        stabilization_group = QGroupBox("Stabilization preferences", self)
-        stabilization_form = QFormLayout(stabilization_group)
-
+        stabilization_group = QGroupBox("Automatic stabilization preferences", content)
+        stabilization_layout = self._section_layout(stabilization_group)
         filtering_info = QLabel(
-            "Automatic context-aware adaptive filtering is used whenever stabilization is on.", self
+            "TREMORSHIELD selects its context-aware adaptive filter automatically whenever stabilization is on.",
+            stabilization_group,
         )
         filtering_info.setWordWrap(True)
-        stabilization_form.addRow("Filtering mode", filtering_info)
+        filtering_info.setObjectName("mutedText")
+        stabilization_layout.addWidget(filtering_info)
 
-        strength_container = QWidget(self)
+        strength_label = QLabel("Smoothing preference", stabilization_group)
+        strength_label.setObjectName("settingsFieldLabel")
+        stabilization_layout.addWidget(strength_label)
+
+        strength_container = QWidget(stabilization_group)
         strength_layout = QHBoxLayout(strength_container)
-        strength_layout.setContentsMargins(0, 0, 0, 0)
-        self.filter_strength = QSlider(self)
-        self.filter_strength.setOrientation(Qt.Orientation.Horizontal)
+        strength_layout.setContentsMargins(0, 2, 0, 2)
+        strength_layout.setSpacing(12)
+        self.filter_strength = QSlider(Qt.Orientation.Horizontal, strength_container)
         self.filter_strength.setRange(0, 100)
         self.filter_strength.setAccessibleName("Smoothing preference")
         self.filter_strength.setToolTip(
             "Lower values favor responsiveness; higher values favor smoothing. "
-            "This preference is not a percentage of tremor reduction."
+            "This is not a percentage of tremor reduction."
         )
+        self.filter_strength.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.strength_value = QLabel("Balanced", strength_container)
+        self.strength_value.setMinimumWidth(112)
+        self.strength_value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.filter_strength.valueChanged.connect(self._update_strength_label)
         strength_layout.addWidget(self.filter_strength, 1)
         strength_layout.addWidget(self.strength_value)
-        stabilization_form.addRow("Smoothing preference", strength_container)
+        stabilization_layout.addWidget(strength_container)
+
         strength_note = QLabel(
-            "Adjusts the filter's bounded process and measurement noise. "
-            "It is a preference, not a measured reduction percentage.", self
+            "Changes bounded process and measurement noise for the next stabilization session. "
+            "It does not report a measured tremor-reduction percentage.",
+            stabilization_group,
         )
         strength_note.setWordWrap(True)
-        stabilization_form.addRow("About this control", strength_note)
+        strength_note.setObjectName("mutedText")
+        stabilization_layout.addWidget(strength_note)
 
-        storage_group = QGroupBox("Storage", self)
-        storage_form = QFormLayout(storage_group)
-        self.profile_directory = QLineEdit(self)
+        storage_group = QGroupBox("Storage and profile location", content)
+        storage_layout = self._section_layout(storage_group)
+        storage_label = QLabel("Calibration profile folder", storage_group)
+        storage_label.setObjectName("settingsFieldLabel")
+        storage_layout.addWidget(storage_label)
+        self.profile_directory = QLineEdit(storage_group)
         self.profile_directory.setAccessibleName("Calibration profile directory")
-        browse = QPushButton("Browse…", self)
+        self.profile_directory.setToolTip("Folder used for saved calibration profiles.")
+        browse = QPushButton("Browse…", storage_group)
+        browse.setToolTip("Choose the folder where calibration profiles are stored.")
         browse.clicked.connect(self._browse_profile_directory)
-        path_row = QWidget(self)
+        path_row = QWidget(storage_group)
         path_layout = QHBoxLayout(path_row)
         path_layout.setContentsMargins(0, 0, 0, 0)
+        path_layout.setSpacing(8)
         path_layout.addWidget(self.profile_directory, 1)
         path_layout.addWidget(browse)
-        storage_form.addRow("Profile storage folder", path_row)
+        storage_layout.addWidget(path_row)
+        storage_note = QLabel(
+            "Changing this location affects where future profile reads and saves occur.", storage_group
+        )
+        storage_note.setWordWrap(True)
+        storage_note.setObjectName("mutedText")
+        storage_layout.addWidget(storage_note)
 
-        advanced_group = QGroupBox("Advanced", self)
-        advanced_form = QFormLayout(advanced_group)
-        self.log_level = QComboBox(self)
+        diagnostics_group = QGroupBox("Diagnostics and logging", content)
+        diagnostics_layout = self._section_layout(diagnostics_group)
+        self.notifications_enabled = QCheckBox("Show runtime error notifications", diagnostics_group)
+        self.notifications_enabled.setToolTip("Shows a desktop notification when the runtime reports an error.")
+        diagnostics_layout.addWidget(self.notifications_enabled)
+        log_label = QLabel("Application log detail", diagnostics_group)
+        log_label.setObjectName("settingsFieldLabel")
+        diagnostics_layout.addWidget(log_label)
+        self.log_level = QComboBox(diagnostics_group)
         self.log_level.addItems(["DEBUG", "INFO", "WARNING", "ERROR"])
-        advanced_form.addRow("Log level", self.log_level)
+        self.log_level.setToolTip("Controls the detail recorded in the local application log.")
+        self.log_level.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        diagnostics_layout.addWidget(self.log_level)
+        logging_note = QLabel(
+            "The Diagnostics page shows live input, worker, filter and queue health. "
+            "Application logs do not record mouse coordinates.",
+            diagnostics_group,
+        )
+        logging_note.setWordWrap(True)
+        logging_note.setObjectName("mutedText")
+        diagnostics_layout.addWidget(logging_note)
+
+        for group in (behavior_group, stabilization_group, storage_group, diagnostics_group):
+            group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+            sections.addWidget(group)
+        sections.addStretch(1)
+        self.scroll_area.setWidget(content)
 
         actions = QHBoxLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.addStretch(1)
+        self.defaults_button = QPushButton("Restore defaults", self)
+        self.defaults_button.setToolTip("Restore the safe default preferences; this does not turn stabilization on.")
+        self.defaults_button.clicked.connect(self.restore_defaults)
         self.save_button = QPushButton("Save settings", self)
         self.save_button.setObjectName("saveSettings")
+        self.save_button.setToolTip("Validate and save these preferences for this user.")
         self.save_button.clicked.connect(self.save)
-        self.defaults_button = QPushButton("Restore defaults", self)
-        self.defaults_button.clicked.connect(self.restore_defaults)
-        actions.addWidget(self.save_button)
         actions.addWidget(self.defaults_button)
+        actions.addWidget(self.save_button)
         self.status = QLabel("", self)
         self.status.setObjectName("settingsStatus")
         self.status.setWordWrap(True)
+        self.status.setMinimumHeight(20)
 
         root.addWidget(title)
         root.addWidget(intro)
-        root.addWidget(behavior_group)
-        root.addWidget(stabilization_group)
-        root.addWidget(storage_group)
-        root.addWidget(advanced_group)
+        root.addWidget(self.scroll_area, 1)
         root.addLayout(actions)
         root.addWidget(self.status)
-        root.addStretch(1)
         self.set_settings(settings)
+
+    @staticmethod
+    def _section_layout(group: QGroupBox) -> QVBoxLayout:
+        layout = QVBoxLayout(group)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(8)
+        return layout
 
     def set_settings(self, settings: AppSettings) -> None:
         if not isinstance(settings, AppSettings):
@@ -153,7 +227,11 @@ class SettingsWidget(QWidget):
     def candidate(self) -> AppSettings:
         profile_directory = self.profile_directory.text().strip() or None
         return AppSettings(
-            start_with_windows=self.start_with_windows.isChecked() if self.windows_startup_available else self._settings.start_with_windows,
+            start_with_windows=(
+                self.start_with_windows.isChecked()
+                if self.windows_startup_available
+                else self._settings.start_with_windows
+            ),
             minimize_to_tray=self.minimize_to_tray.isChecked(),
             notifications_enabled=self.notifications_enabled.isChecked(),
             filter_strength=self.filter_strength.value(),
@@ -177,7 +255,7 @@ class SettingsWidget(QWidget):
             self.status.setText(f"Settings were not saved: {error}")
             return
         self.set_settings(settings)
-        self.status.setText("Settings saved. Smoothing preference applies the next time stabilization starts.")
+        self.status.setText("Settings saved. The smoothing preference applies the next time stabilization starts.")
 
     def _update_strength_label(self, value: int) -> None:
         self.strength_value.setText(

@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 DESKTOP_SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(DESKTOP_SRC))
 
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QGroupBox, QWidget  # noqa: E402
 from tremorshield_desktop.application import DesktopApplication  # noqa: E402
 from tremorshield_desktop.runtime_factory import DesktopFilterPipeline, create_default_runtime, parameters_for_settings  # noqa: E402
 from tremorshield_desktop.settings import AppSettings, SettingsStore  # noqa: E402
@@ -112,6 +112,43 @@ class DesktopSettingsTests(unittest.TestCase):
         ))
         self.assertFalse(hasattr(widget, "filter_mode"))
         self.assertEqual(widget.strength_value.text(), "Smoother")
+
+    def test_settings_sections_scroll_without_squeezing_controls_or_hiding_actions(self):
+        widget = SettingsWidget(AppSettings(), windows_startup_available=True)
+        self.addCleanup(widget.deleteLater)
+        widget.resize(856, 514)
+        widget.show()
+        self.qt_app.processEvents()
+
+        short_viewport_height = widget.scroll_area.viewport().height()
+        self.assertTrue(widget.scroll_area.verticalScrollBar().isVisible())
+        self.assertTrue(widget.save_button.isVisible())
+        self.assertTrue(widget.defaults_button.isVisible())
+        self.assertLess(widget.save_button.geometry().bottom(), widget.height())
+        self.assertLess(widget.status.geometry().bottom(), widget.height())
+        groups = widget.scroll_area.widget().findChildren(QGroupBox)
+        self.assertEqual(
+            [group.title() for group in groups],
+            [
+                "Application behavior",
+                "Automatic stabilization preferences",
+                "Storage and profile location",
+                "Diagnostics and logging",
+            ],
+        )
+        previous_bottom = -1
+        for group in groups:
+            top = group.mapTo(widget.scroll_area.widget(), group.rect().topLeft()).y()
+            self.assertGreater(top, previous_bottom)
+            self.assertGreaterEqual(group.height(), group.minimumSizeHint().height())
+            for child in group.findChildren(QWidget):
+                if child.parentWidget() is group:
+                    self.assertLessEqual(child.geometry().bottom(), group.height())
+            previous_bottom = top + group.height()
+
+        widget.resize(856, 900)
+        self.assertTrue(self._wait(lambda: widget.scroll_area.viewport().height() > short_viewport_height))
+        self.assertTrue(widget.save_button.isVisible())
 
     def test_settings_save_atomically_reloads_on_next_application_start(self):
         temp = tempfile.TemporaryDirectory()

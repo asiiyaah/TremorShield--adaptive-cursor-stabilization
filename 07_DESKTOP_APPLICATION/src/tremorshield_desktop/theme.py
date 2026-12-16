@@ -35,6 +35,7 @@ QLabel#runtimeStatus[runtimeState="error"] { color: #ff8288; }
 QLabel#statusDetail, QLabel#automaticFilteringInfo, QLabel#mutedText {
     color: #b9c6d6;
 }
+QLabel#settingsFieldLabel { color: #d6e0eb; font-weight: 600; }
 QFrame#surfaceCard, QGroupBox {
     background: #111d2c;
     border: 1px solid #26384c;
