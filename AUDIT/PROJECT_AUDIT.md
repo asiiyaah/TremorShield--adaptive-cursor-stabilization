@@ -1,8 +1,8 @@
 # TREMORSHIELD Repository Audit
 
-Audit date: 2026-12-16  
-Branch: integration/ml-adaptive-kalman  
-HEAD: 8aa749590ec414035c7bf51935a86a6a2b16f930  
+Audit date: 2026-12-16
+Branch: integration/ml-adaptive-kalman
+HEAD: 8aa749590ec414035c7bf51935a86a6a2b16f930
 Scope: code, tests, configuration, documentation, available data/artifacts, desktop and packaging. This is not native Windows verification or research replication. The saved audit was prepared against the merge tree; documentation-only updates from the saved cleanup patch are now applied and remain uncommitted.
 
 ## Executive status

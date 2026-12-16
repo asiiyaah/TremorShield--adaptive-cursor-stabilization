@@ -1,7 +1,7 @@
 # ML Integration Plan
 
-Status date: 2026-12-16  
-Target: integrate approved, reproducible mouse-intent inference into the Phase 06 context pipeline and Phase 07 desktop application.  
+Status date: 2026-12-16
+Target: integrate approved, reproducible mouse-intent inference into the Phase 06 context pipeline and Phase 07 desktop application.
 Current status: **blocked on ML handoff evidence, coordinate compatibility, and an approved model bundle**. The integration branch contains interfaces and artifact gates, not a production live inference path.
 
 ## Objective and boundaries
@@ -38,38 +38,38 @@ Provide an immutable, reviewable handoff containing:
 
 ### Phase 0 — Handoff and contract
 
-**Dependency:** ML teammate supplies the complete package above.  
-**Work:** review provenance and approval, freeze labels/schema/window configuration, define coordinate transform and prediction timing. Record the chosen versions in the schema/ML integration contract.  
+**Dependency:** ML teammate supplies the complete package above.
+**Work:** review provenance and approval, freeze labels/schema/window configuration, define coordinate transform and prediction timing. Record the chosen versions in the schema/ML integration contract.
 **Acceptance:** approved immutable bundle exists; its manifest and hashes verify; feature order, labels, coordinates, window behavior, probability semantics, freshness, and fallback are unambiguous. Golden vectors agree across ML and desktop implementations.
 
 ### Phase 1 — Desktop feature-window builder
 
-**Dependency:** Phase 0 contract.  
-**Work:** implement bounded buffering of timestamped desktop samples, ordered windows, coordinate metadata/transform, gap and reset handling, button state, invalid samples, and overload behavior. Run extraction off the hook thread and reuse the canonical windowing/extraction code.  
+**Dependency:** Phase 0 contract.
+**Work:** implement bounded buffering of timestamped desktop samples, ordered windows, coordinate metadata/transform, gap and reset handling, button state, invalid samples, and overload behavior. Run extraction off the hook thread and reuse the canonical windowing/extraction code.
 **Acceptance:** exact feature parity on golden vectors; tests cover boundaries, stride, minimum span/count, missing/gapped samples, resets, coordinate scaling/origin, ordering, overload, and shutdown. The input hook never blocks on feature generation or inference.
 
 ### Phase 2 — Verified model acquisition and loading
 
-**Dependency:** approved Phase 0 artifact.  
-**Work:** support local verified bundles first. If Hugging Face is required, fetch only the pinned repository revision and allowlisted files into a bounded cache; verify provenance, schema, hashes, runtime compatibility, and approval before deserialization. Do not perform downloads at startup. Define cache deletion/update behavior and offline errors.  
+**Dependency:** approved Phase 0 artifact.
+**Work:** support local verified bundles first. If Hugging Face is required, fetch only the pinned repository revision and allowlisted files into a bounded cache; verify provenance, schema, hashes, runtime compatibility, and approval before deserialization. Do not perform downloads at startup. Define cache deletion/update behavior and offline errors.
 **Acceptance:** valid approved bundle loads through the concrete production adapter; missing, modified, unapproved, incompatible, or unavailable bundles fail closed with actionable diagnostics; release metadata authenticity and artifact hashes are verified before deserialization; offline cache behavior is documented. Tests use fixtures and do not activate native cursor output. Record measured load/inference latency and resource use only after an approved artifact is available.
 
 ### Phase 3 — Asynchronous inference and context wiring
 
-**Dependency:** Phases 1 and 2.  
-**Work:** connect the builder to the model manager/inference worker and prediction adapter. Attach sequence IDs and monotonic timestamps. Validate class, probability shape/range, schema/model version, duplicates, ordering, and expiry. Feed only eligible predictions to the existing context policy. Keep filtering independent of model availability and preserve safe fallback.  
+**Dependency:** Phases 1 and 2.
+**Work:** connect the builder to the model manager/inference worker and prediction adapter. Attach sequence IDs and monotonic timestamps. Validate class, probability shape/range, schema/model version, duplicates, ordering, and expiry. Feed only eligible predictions to the existing context policy. Keep filtering independent of model availability and preserve safe fallback.
 **Acceptance:** end-to-end tests cover event/button semantics, golden feature parity, valid/stale/malformed/duplicate/late/out-of-order results, load failure, worker shutdown, model update failure, deterministic fallback, bounded queues, and no hook-thread blocking. Define probability/confidence semantics or explicitly keep them out of the context interface. Add UI for explicit setup, model status, offline state, and errors. Startup remains OFF and ML is opt-in.
 
 ### Phase 4 — Passive Windows and coordinate verification
 
-**Dependency:** Phases 1–3; supported interactive Windows environment.  
-**Work:** first verify passive hook lifecycle, timestamps, DPI awareness, virtual-desktop origins, and transformed features without cursor output. Review the safety boundary separately before any controlled output experiment. Test supported display topologies and document unsupported cases.  
+**Dependency:** Phases 1–3; supported interactive Windows environment.
+**Work:** first verify passive hook lifecycle, timestamps, DPI awareness, virtual-desktop origins, and transformed features without cursor output. Review the safety boundary separately before any controlled output experiment. Test supported display topologies and document unsupported cases.
 **Acceptance:** passive native evidence matches contract and golden-vector tolerances; cleanup, bypass, and fault behavior are recorded. Cursor output remains disabled unless separately approved and controlled.
 
 ### Phase 5 — Packaging, accessibility, and release gate
 
-**Dependency:** prior phases and release review.  
-**Work:** build with the shared pinned Python 3.12 lock, validate model cache and offline behavior, then test install/upgrade/uninstall on a clean supported Windows machine. Review accessibility, diagnostics/privacy, data retention/deletion, signing, and failure recovery.  
+**Dependency:** prior phases and release review.
+**Work:** build with the shared pinned Python 3.12 lock, validate model cache and offline behavior, then test install/upgrade/uninstall on a clean supported Windows machine. Review accessibility, diagnostics/privacy, data retention/deletion, signing, and failure recovery.
 **Acceptance:** reproducible build and lifecycle evidence; no implicit startup, inference, download, or cursor activation; support and security limitations documented; any user-efficacy claim backed by an approved study protocol and evidence.
 
 ## Blockers and independent work
