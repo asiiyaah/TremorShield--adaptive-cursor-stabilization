@@ -66,7 +66,7 @@ def generate_report(outdir: str, dataset_summary: Dict, signal_summary: Dict,
 
     lines.append("## 4. Mathematical validation\n")
     lines.append(f"- Trials evaluated: {signal_summary.get('n_tremor_trials_evaluated')}")
-    lines.append(f"- Trials skipped for frequency analysis (insufficient samples): "
+    lines.append(f"- Frequency checks skipped (idle trials, sampling, duration or signal constraints): "
                   f"{signal_summary.get('n_trials_skipped_for_frequency')}")
     lines.append("")
 
@@ -117,12 +117,16 @@ def generate_report(outdir: str, dataset_summary: Dict, signal_summary: Dict,
     lines.append(f"- Result: {_pass_fail(clean_pass)}\n")
 
     lines.append("## 9. Event preservation\n")
-    lines.append(f"- Violations on non-move rows in tremor trials: "
+    lines.append(f"- Rows targeted by the injection event set (move/press/release/double_click): "
+                  f"{signal_summary.get('n_injection_target_event_rows', 'n/a')}")
+    lines.append(f"- Other event rows checked for unchanged coordinates: "
+                  f"{signal_summary.get('n_non_target_event_rows_checked', 'n/a')}")
+    lines.append(f"- Violations among those other event rows: "
                   f"{signal_summary.get('event_preservation_violations')}")
     lines.append(f"- Max error: {signal_summary.get('event_preservation_max_error_px'):.6f} px")
     lines.append(f"- Result: {_pass_fail(event_pass)}\n")
 
-    lines.append("## 10. Spatial validation (paired clean-vs-tremor)\n")
+    lines.append("## 10. Spatial perturbation summaries (ground truth vs observed tremor trials)\n")
     if not spatial_df.empty:
         lines.append(f"- Tremor trials with spatial features computed: {len(spatial_df)}")
         lines.append(f"- Mean RMS deviation: {spatial_df['deviation_rms_px'].mean():.3f} px")
@@ -187,14 +191,11 @@ def generate_report(outdir: str, dataset_summary: Dict, signal_summary: Dict,
     lines.append("## 14. Conclusions\n")
     overall = freq_pass and clean_pass and event_pass and amp_pass
     lines.append(
-        f"Overall generation-stage mathematical validation: {_pass_fail(overall)}. "
-        "The synthetic-tremor trajectories exhibit spatial characteristics that "
-        + ("are comparable to those observed in the available RobustPDX reference "
-           "data for the evaluated features (see Section 11/12)."
-           if robustpdx_available else
-           "could not yet be compared to an external spatial reference "
-           "(RobustPDX not configured this run).")
-        + "\n"
+        f"Overall internal generation-consistency checks: {_pass_fail(overall)}. "
+        "The RobustPDX tables are descriptive distribution comparisons only; "
+        "this pipeline defines no acceptance threshold for cross-dataset "
+        "similarity, and these results do not establish equivalence or clinical "
+        "validity.\n"
     )
 
     lines.append("## 15. Recommended next steps\n")

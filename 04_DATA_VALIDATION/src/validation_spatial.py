@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 
 from src.config import TRIAL_KEYS
+from src.validation_common import select_trial_rows
 
 
 def _path_length(x: np.ndarray, y: np.ndarray) -> float:
@@ -117,9 +118,7 @@ def run_spatial_validation(rows_df: pd.DataFrame, meta_df: pd.DataFrame, outdir:
     skipped = 0
     for _, meta_row in tremor_meta.iterrows():
         key = tuple(meta_row[k] for k in TRIAL_KEYS)
-        trial_df = rows_df[(rows_df.participant_id == key[0]) &
-                            (rows_df.session_id == key[1]) &
-                            (rows_df.trial_id == key[2])]
+        trial_df = select_trial_rows(rows_df, meta_row)
         if trial_df.empty:
             continue
         feats = trial_spatial_features(trial_df)

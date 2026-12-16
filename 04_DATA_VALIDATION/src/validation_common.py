@@ -10,6 +10,23 @@ from src._generation_bridge import (
 )
 
 
+def select_trial_rows(rows_df, meta_row):
+    """Select one exact trial/task/condition from combined validation rows.
+
+    The test dataset stores clean and tremor variants under the same
+    participant/session/trial keys. Key-only selection would concatenate
+    both conditions and contaminate signal and spatial summaries.
+    """
+    mask = np.ones(len(rows_df), dtype=bool)
+    for key in ("participant_id", "session_id", "trial_id"):
+        mask &= rows_df[key].to_numpy() == meta_row[key]
+    if "task" in rows_df.columns and "task" in meta_row.index:
+        mask &= rows_df["task"].to_numpy() == meta_row["task"]
+    if "tremor_status" in rows_df.columns and "tremor_status" in meta_row.index:
+        mask &= rows_df["tremor_status"].to_numpy() == meta_row["tremor_status"]
+    return rows_df.loc[mask]
+
+
 def transverse_residual(trial_df) -> np.ndarray:
     """Recompute the SIGNED tremor residual projected onto the local
     direction-of-travel normal, i.e. recover T(t) = observed - ground_truth,
