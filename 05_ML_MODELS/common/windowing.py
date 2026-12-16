@@ -18,6 +18,11 @@ except ImportError:  # Script execution: python 05_ML_MODELS/common/windowing.py
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from schema import load_ml_schema
 
+try:
+    from .feature_extraction import extract_prepared_feature_window
+except ImportError:  # Script execution or direct common/ import
+    from feature_extraction import extract_prepared_feature_window
+
 
 # CONFIGURATION
 
@@ -1250,9 +1255,14 @@ def process_dataset(
 
             # Event-level window data
 
-            features = _extract_window_features_from_arrays(
-                feature_arrays, start_pos, stop_pos
+            feature_record = extract_prepared_feature_window(
+                feature_arrays,
+                start_pos,
+                stop_pos,
+                window_start_sec=meta["window_start_sec"],
+                window_end_sec=meta["window_end_sec"],
             )
+            features = feature_record.as_mapping()
             if write_event_windows:
                 event_window = prepared_trial.iloc[start_pos:stop_pos].copy()
                 event_metadata = pd.DataFrame(
