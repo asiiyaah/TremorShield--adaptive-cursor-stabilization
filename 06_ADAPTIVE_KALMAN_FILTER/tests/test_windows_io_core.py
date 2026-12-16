@@ -18,6 +18,7 @@ from tremorshield_filter.windows_io import (  # noqa: E402
     MouseIoEvent,
     MouseIoRuntime,
     VirtualDesktop,
+    CoordinateOutOfBoundsError,
     screen_to_virtual_absolute,
 )
 from tremorshield_filter.windows_io.win32 import Win32CursorOutput  # noqa: E402
@@ -210,6 +211,36 @@ class RuntimeTests(unittest.TestCase):
         self.assertFalse(self.input.callback(event(sequence=2)))
         diag = self.runtime.diagnostics()
         self.assertEqual(diag.bypass_reason, "emergency_bypass")
+
+    def test_out_of_bounds_filter_prediction_falls_back_to_valid_raw_and_keeps_click(self):
+        class BoundedOutput(MockOutput):
+            def move_to(self, x, y):
+                if not (-100 <= x <= 100 and 0 <= y <= 100):
+                    raise CoordinateOutOfBoundsError("outside mock desktop")
+                super().move_to(x, y)
+
+        class PredictPastEdge(MockPipeline):
+            def update(self, sample, parameters):
+                self.samples.append(sample)
+                return type("Position", (), {"x_px": 101.0, "y_px": 50.0})()
+
+        runtime = MouseIoRuntime(
+            self.input,
+            BoundedOutput(),
+            PredictPastEdge(),
+            PARAMS,
+        )
+        runtime.start()
+        self.addCleanup(lambda: runtime.stop() if runtime.diagnostics().started else None)
+        runtime.enable()
+        self.assertTrue(self.input.callback(event("left_down", 1, x=100, y=50, buttons=frozenset({"left"}))))
+        self.assertTrue(wait_for(lambda: len(runtime.output.events) >= 2))
+        self.assertEqual(runtime.output.events[:2], [("move", 100, 50), ("button", "left_down")])
+        diagnostics = runtime.diagnostics()
+        self.assertEqual(diagnostics.coordinate_fallback_count, 1)
+        self.assertEqual(diagnostics.output_failure_count, 0)
+        self.assertFalse(diagnostics.output_faulted)
+        self.assertTrue(runtime.enabled)
 
     def test_reenable_resets_stateful_pipeline(self):
         class ResettablePipeline(MockPipeline):

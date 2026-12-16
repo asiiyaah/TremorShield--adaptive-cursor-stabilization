@@ -12,6 +12,7 @@ from typing import Optional, Protocol
 from ..types import FilterParameters, ValidationError
 from .events import MouseIoEvent
 from .queue import BoundedMouseEventQueue
+from .coordinates import CoordinateOutOfBoundsError
 
 
 INJECTION_TAG = 0x54534849454C4401
@@ -57,6 +58,7 @@ class MouseIoDiagnostics:
     stale_sample_count: int
     processing_delay_count: int
     output_failure_count: int
+    coordinate_fallback_count: int
     output_faulted: bool
     last_output_error: Optional[str]
     raw_restoration_success_count: int
@@ -123,6 +125,7 @@ class MouseIoRuntime:
         self._bypass_reason: Optional[str] = "disabled_by_default"
         self._native = self._intercepted = self._injected = 0
         self._stale = self._slow = self._output_failures = 0
+        self._coordinate_fallbacks = 0
         self._output_faulted = False
         self._last_output_error: Optional[str] = None
         self._raw_restore_success = self._raw_restore_failure = 0
@@ -309,6 +312,7 @@ class MouseIoRuntime:
                 stale_sample_count=self._stale,
                 processing_delay_count=self._slow,
                 output_failure_count=self._output_failures,
+                coordinate_fallback_count=self._coordinate_fallbacks,
                 output_faulted=self._output_faulted,
                 last_output_error=self._last_output_error,
                 raw_restoration_success_count=self._raw_restore_success,
@@ -437,10 +441,19 @@ class MouseIoRuntime:
                     restore_x, restore_y = latest_position or (event.x_px, event.y_px)
                     if event.kind == "move" or event.is_transition:
                         if use_filtered:
-                            self.output.move_to(
-                                _round_coordinate(processed.x_px),
-                                _round_coordinate(processed.y_px),
-                            )
+                            try:
+                                self.output.move_to(
+                                    _round_coordinate(processed.x_px),
+                                    _round_coordinate(processed.y_px),
+                                )
+                            except CoordinateOutOfBoundsError:
+                                # A prediction can exceed a desktop edge even
+                                # when its captured raw point is valid. Retry
+                                # the latest raw point through normal bounds
+                                # validation; never clamp the prediction.
+                                self.output.move_to(restore_x, restore_y)
+                                with self._lock:
+                                    self._coordinate_fallbacks += 1
                         else:
                             self.output.move_to(restore_x, restore_y)
                         position_output_succeeded = True

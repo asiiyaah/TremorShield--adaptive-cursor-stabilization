@@ -8,6 +8,10 @@ import math
 from ..types import ValidationError
 
 
+class CoordinateOutOfBoundsError(ValidationError):
+    """A screen coordinate is outside the current virtual desktop bounds."""
+
+
 @dataclass(frozen=True)
 class VirtualDesktop:
     """Signed origin and dimensions of the complete Windows virtual desktop."""
@@ -42,7 +46,7 @@ def normalize_virtual_coordinate(value: int, origin: int, extent: int) -> int:
         raise ValidationError("extent must be at least 2 pixels.")
     offset = value - origin
     if offset < 0 or offset >= extent:
-        raise ValidationError("Coordinate is outside the virtual desktop; it is not clamped.")
+        raise CoordinateOutOfBoundsError("Coordinate is outside the virtual desktop; it is not clamped.")
     # Round half up, avoiding Python's ties-to-even rounding behavior.
     return int(math.floor(offset * 65535.0 / (extent - 1) + 0.5))
 
