@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QObject, QPoint, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QCursor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtGui import QAction, QColor, QCursor, QIcon, QPainter, QPen
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from .runtime_controller import RuntimeSnapshot, RuntimeStatus
+from .resources import resource_path
 from .widgets import CompactControlPanel
 
 
@@ -20,21 +21,23 @@ _STATE_COLORS = {
 
 
 def make_status_icon(status: RuntimeStatus) -> QIcon:
-    """Draw a compact state icon without external image dependencies."""
-    pixmap = QPixmap(32, 32)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(QPen(QColor("#122034"), 1.4))
-    painter.setBrush(QColor("#122034"))
-    painter.drawRoundedRect(1, 1, 30, 30, 8, 8)
-    painter.setPen(Qt.PenStyle.NoPen)
-    painter.setBrush(_STATE_COLORS[status])
-    painter.drawEllipse(19, 3, 10, 10)
-    painter.setPen(QColor("#f5f8fc"))
-    painter.drawText(pixmap.rect(), Qt.AlignmentFlag.AlignCenter, "T")
-    painter.end()
-    return QIcon(pixmap)
+    """Use the approved cursor brand icon with a state-color badge."""
+    brand_icon = QIcon(str(resource_path("assets/tremorshield.svg")))
+    status_icon = QIcon()
+    for size in (16, 20, 24, 32, 48, 64):
+        pixmap = brand_icon.pixmap(size, size)
+        if pixmap.isNull():
+            continue
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        badge_size = max(4, round(size * 0.30))
+        border_size = max(1, round(size * 0.05))
+        painter.setPen(QPen(QColor("#122034"), border_size))
+        painter.setBrush(_STATE_COLORS[status])
+        painter.drawEllipse(size - badge_size - 1, 1, badge_size, badge_size)
+        painter.end()
+        status_icon.addPixmap(pixmap)
+    return status_icon
 
 
 class SystemTrayController(QObject):
