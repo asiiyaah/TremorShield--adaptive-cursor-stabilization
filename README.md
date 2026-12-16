@@ -4,9 +4,9 @@
 
 TremorShield is an assistive technology project designed to improve computer accessibility for individuals experiencing hand tremors and motor impairments.
 
-**Current status:** the repository contains code through the machine-learning classification phase. The Adaptive Kalman Filter is in progress; desktop real-time processing is not completed. The website is a static preview. No cursor stabilization runtime is currently available.
+**Current status:** source and portable tests exist for Phase 06 filtering/analysis and Phase 07 tray application, with a Windows I/O prototype and packaging definitions. Native hooks/cursor output, a built installer, live ML integration and real-user efficacy remain unverified or incomplete. Stabilization starts OFF. The public website preview is excluded from scope. See [the combined repository audit](AUDIT/PROJECT_AUDIT.md) and [ML integration plan](AUDIT/ML_INTEGRATION_PLAN.md).
 
-**Primary project handoff:** [TREMORSHIELD_MASTER_PROJECT_DOCUMENTATION.md](TREMORSHIELD_MASTER_PROJECT_DOCUMENTATION.md) consolidates the current architecture, evidence, limitations, ML integration status and next-step guidance. Phase READMEs and audit reports remain supporting records.
+**Primary project handoff:** use the [repository audit](AUDIT/PROJECT_AUDIT.md) for implementation, risk, and verification status, and the [ML integration plan](AUDIT/ML_INTEGRATION_PLAN.md) for teammate inputs, model delivery, coordinate compatibility, and acceptance gates. Research evidence remains in the research foundation and evidence register.
 
 The system aims to provide smoother, more controlled and stable cursor movement by combining machine learning-based interaction recognition with an adaptive Kalman filtering approach.
 
@@ -27,7 +27,6 @@ TremorShield addresses this challenge through a modular framework consisting of:
 * Machine learning-based interaction classification.
 * Adaptive Kalman filter integration.
 * A downloadable desktop application.
-* A public website for accessing and downloading the application.
 
 The ultimate objective is to develop an accessible desktop solution that can adapt cursor behaviour to different interaction requirements.
 
@@ -35,7 +34,7 @@ The ultimate objective is to develop an accessible desktop solution that can ada
 
 ## System Architecture
 
-The project is organized into eight major development phases.
+The in-scope project is organized into seven implementation phases. The former Phase 08 static website preview is excluded from the final deliverable.
 
 | Phase | Module                      | Description                                                                                     |
 | ----- | --------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -44,9 +43,8 @@ The project is organized into eight major development phases.
 | 03    | Synthetic Tremor Generation | Generates synthetic tremor patterns for experimentation and model development.                  |
 | 04    | Data Validation             | Evaluates generated data using signal, spatial and statistical validation techniques.           |
 | 05    | ML Models                   | Develops and evaluates machine learning models for interaction classification.                  |
-| 06    | Adaptive Kalman Filter      | Planned context-aware filtering; implementation is in progress and not complete.                 |
-| 07    | Desktop Application         | Planned integration; real-time processing is not complete.                                      |
-| 08    | Website                     | Static preview; not connected to a running desktop application.                                  |
+| 06    | Adaptive Kalman Filter      | Filtering, context policy, calibration, replay and optional Windows I/O source; native behavior unverified. |
+| 07    | Desktop Application         | Tray UI, settings, calibration/profile screens and packaging definitions; live ML and native Windows use unverified. |
 
 ### Overall Workflow
 
@@ -72,20 +70,17 @@ The project is organized into eight major development phases.
      Adaptive Kalman Integration
                  |
                  v
-       Desktop Application
-                 |
-                 v
-          User Interface
-                 ^
-                 |
-          Download Website
+           Desktop Application
+                  |
+                  v
+       Desktop User Interface
 ```
 
 ---
 
 ## Repository Structure
 
-The repository has eight numbered phase folders. The current checkout contains implementation code through the ML phase; phases 06–08 are placeholders or previews. A legacy, untracked `05_ML_MODALS/data/` directory also exists locally; it is a misspelled duplicate data location, not a separate project phase.
+The in-scope repository has seven numbered phase folders. Phases 01–07 contain source. The static Phase 08 website preview is excluded and removed; Phase 01's browser collector remains part of the research data-collection pipeline. Phases 06–07 include portable tests, while native Windows behavior and ML-backed desktop operation remain unverified.
 
 01_DATA_COLLECTION/
 02_DATA_CLEANING/
@@ -94,12 +89,10 @@ The repository has eight numbered phase folders. The current checkout contains i
 05_ML_MODELS/        ML feature code, data, experiments and results
 06_ADAPTIVE_KALMAN_FILTER/
 07_DESKTOP_APPLICATION/
-08_WEBSITE/
 docs/
-src/                 README only; no shared Python implementation
 
-See the [second repository audit](docs/SECOND_REPOSITORY_AUDIT.md) for current data availability, reproducibility issues, model artifact status, and validation findings. The earlier audit and remediation evidence are retained for history.
-Use the [pre-next-phase fix checklist](docs/PRE_NEXT_PHASE_FIX_LIST.md) to track the work required before Adaptive Kalman Filter and desktop implementation.
+Supporting research, data-provenance, and implementation records remain under `docs/` and the Phase 04/05 evidence directories. Current data availability and integration status are summarized in AUDIT/PROJECT_AUDIT.md.
+For current integration readiness and next work, use the [combined audit](AUDIT/PROJECT_AUDIT.md) and [ML integration plan](AUDIT/ML_INTEGRATION_PLAN.md).
 ## Development Phases
 
 ### 01. Data Collection
@@ -166,18 +159,14 @@ We acknowledge the creators of the **RobustPDx dataset** for making their resear
 
 This phase contains window feature processing, task-classification training, diagnostics, experiments, and saved results.
 
-The current experimental dataset is `05_ML_MODELS/data/windows/window_generation_corrected_20261215T161742Z/` (manifest SHA-256 `8ec4c2c62d7602e8f240d83b94025deb3ebbb39bd4c0b7cb988f8a9564aba14e`). It contains 103,991 training windows and 52,754 test windows, with clean and tremor test files kept separate and a combined test file. The current local experimental evaluation is `05_ML_MODELS/data/training_runs/local_corrected_20261215T175528Z/`. Both are experimental references; dataset integrity is verified, while upstream provenance, model provenance, and approval remain **UNVERIFIED**. The old 103,778/28,404 mixed-condition pair, five-class tables, screenshots, and their metrics are historical only and must not be used as the current baseline.
+The older dataset and results reports name a corrected 2026-12-15 generation and a local run, but those dated paths are absent from this integration checkout. The schema defines Navigation, Clicking, Dragging and Idle with 46 ordered features; currently available inputs and their provenance are described in [the local dataset manifest](docs/LOCAL_DATASET_MANIFEST.md) and [the current audit](AUDIT/PROJECT_AUDIT.md). Do not use absent paths as validation defaults or claim training reproduction from older tracked tables. Production inference remains blocked on verified inputs and an approved artifact. See 05_ML_MODELS/README.md.
 
-The active notebook is `05_ML_MODELS/experiments/canonical_four_model_training.ipynb`; the shared validator/trainer/evaluator scripts resolve to the corrected generation by default. The approved classes are `Navigation`, `Clicking`, `Dragging`, and `Idle`, and the contract is `05_ML_MODELS/models/ml_schema.json`. The inference gate remains unchanged and rejects unverified artifacts. Raw-to-clean lineage and trusted approval still block production ML integration.
 ### 06. Adaptive Kalman Filter Integration
 
-**Status: In progress; not completed.** This phase currently contains placeholder folders and documentation, but no adaptive filter implementation source. The intended work is to reduce tremor-related cursor fluctuations while preserving intentional movement, then integrate context from the ML phase.
+**Status: portable filtering and calibration source implemented; native Windows behavior unverified.** See the [Phase 06 README](06_ADAPTIVE_KALMAN_FILTER/README.md). Synthetic results are not user-efficacy evidence.
 ### 07. Desktop Application
 
-**Status: In progress; real-time processing is not completed.** The phase currently contains placeholder folders and documentation, without a desktop runtime implementation. Planned work includes cursor capture, ML integration, adaptive filtering, user controls, and packaging.
-### 08. Website
-
-The current website is a static HTML interface preview. It presents project information and a mockup, but does not connect its controls to a running desktop application. The stabilization engine and real-time processing are still in progress.
+**Status: desktop source and packaging definitions present; native operation and built package unverified.** The desktop currently has no production feature-window builder or live model wiring. See the [Phase 07 README](07_DESKTOP_APPLICATION/README.md).
 ## Technology Stack
 
 The project currently uses or is intended to use the following technologies.
@@ -190,11 +179,11 @@ The project currently uses or is intended to use the following technologies.
 | Scientific Computing    | SciPy                 |
 | Backend                 | FastAPI               |
 | Real-Time Communication | WebSockets            |
-| Frontend                | HTML, CSS, JavaScript |
+| Data collection client  | HTML, CSS, JavaScript |
 | Data Visualization      | Matplotlib            |
 | Version Control         | Git and GitHub        |
 
-Additional technologies may be introduced during adaptive filtering, desktop application development and website development.
+The browser client is retained for data collection. The excluded website preview had no shared runtime or Python dependencies.
 
 ---
 
@@ -204,14 +193,13 @@ Additional technologies may be introduced during adaptive filtering, desktop app
 | --- | --- |
 | 01 Data Collection | Backend and browser collector source are present. |
 | 02 Data Cleaning | Cleaner source is present; raw participant CSVs are not available for verification. |
-| 03 Synthetic Tremor Generation | Cleaned input is present locally but ignored by Git (555,321 rows; 66 participants; SHA-256 recorded in the local manifest). Raw source files and consent/provenance are unavailable, so canonical status is unverified. |
+| 03 Synthetic Tremor Generation | Generator source is present; its data directory is absent from this integration checkout. Raw-source lineage and consent remain unresolved. |
 | 04 Data Validation | Validator source and RobustPDx reference files are present; data licensing and reproducibility remain to be confirmed. |
-| 05 ML Models | Corrected four-class feature generation and local experimental runs are documented. Generated dataset integrity is verified, while upstream raw-to-clean provenance and model approval remain unresolved; production inference is blocked. |
+| 05 ML Models | Offline schema/windowing/training/inference source exists. Corrected dated data/run paths are absent here; artifact provenance/approval and production inference remain unresolved. |
 | 06 Adaptive Kalman Filter | Motion analysis, standard/adaptive filters, context policy, calibration/profile logic, replay, and Windows I/O source are present. Native hook and cursor-output behavior remain unverified. |
 | 07 Desktop Application | Tray application, settings/calibration/profile/diagnostics screens, ML integration interfaces, and packaging definitions are present. Live model use and packaged Windows deployment remain unverified. |
-| 08 Website | Static interface preview; not connected to the runtime application. |
 
-Folder-level details and review findings are recorded in the README files throughout the repository. See [the audit](docs/REPOSITORY_AUDIT.md), [the detailed remediation report](docs/ML_PHASE_REMEDIATION_REPORT.md), [the data manifest](docs/LOCAL_DATASET_MANIFEST.md), and [the schema contract](docs/DATA_AND_ML_SCHEMA_CONTRACT.md).
+Folder-level detail is in phase READMEs. See [the current integration audit](AUDIT/PROJECT_AUDIT.md), [ML integration plan](AUDIT/ML_INTEGRATION_PLAN.md), and the [research evidence register](docs/RESEARCH_EVIDENCE_REGISTER.md). The [dataset manifest](docs/LOCAL_DATASET_MANIFEST.md) records the inspected local snapshot and its evidence limits.
 ## Getting Started
 
 ### Clone the Repository
@@ -248,15 +236,9 @@ Native Windows hook tests remain opt-in. These portable test commands do not act
 
 For a minimal inference-only environment, install `05_ML_MODELS/requirements-runtime.txt` into the active environment. Inference accepts only model artifacts with an approved provenance manifest and matching checksum/schema. The currently supplied model files lack qualifying manifests and are not approved for use through the service.
 
-### Validate the current ML dataset (PowerShell)
+### ML dataset availability
 
-Run from the repository root. This verifies the corrected generation without changing it. `-B` prevents Python bytecode writes.
-
-```powershell
-.\.venv\Scripts\python.exe -B 05_ML_MODELS/scripts/validate_dataset.py
-```
-
-The completed local experimental results are recorded under `05_ML_MODELS/data/training_runs/local_corrected_20261215T175528Z/`; validation does not train or overwrite anything. For a deliberately new experiment, use `05_ML_MODELS/scripts/train_models.py`, which uses the corrected generation by default and creates a new run directory. Do not use the older `train_all_4_models_task_classification.py` workflow or the 28,404-row historical test data as the current baseline. The earlier synthetic-generation/windowing commands are historical documentation, not the active ML reference workflow.
+The corrected generation and local training run named in older documentation are absent from this integration checkout. Verify the exact inputs and manifest before running validation or training. Do not claim current dataset reproduction from the older tracked feature tables. See [Phase 05 status](05_ML_MODELS/README.md) and the [audit](AUDIT/PROJECT_AUDIT.md).
 
 ## Repository Guidelines
 
@@ -284,7 +266,6 @@ Potential improvements include:
 * Personalized stabilization settings.
 * Cross-platform desktop support.
 * Installer and executable generation.
-* Website-based application distribution.
 * Usability testing and performance evaluation.
 
 ---

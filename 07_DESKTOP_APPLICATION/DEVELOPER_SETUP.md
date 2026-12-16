@@ -176,7 +176,7 @@ Run from the repository root with the shared interpreter:
 
 There is no repository-wide pytest configuration or one-command recursive test target. Run all three suites for a broad portable check. The root model-artifact tests use temporary fake bytes and mocks; they do not deserialize the repository's model artifacts. The desktop ML tests use fake downloaders/backends; they do not contact Hugging Face or load a real model.
 
-Known root-suite result in this checkout: 21 of 22 tests passed, while `test_process_dataset_can_skip_expanded_events_without_changing_ml_schema` failed because it expected 14 windows and produced 16. This test failure is in the existing data/ML processing contract, not in developer setup. Report it to the data/ML owners; do not change the expected value or ML code as an environment workaround. Re-run the documented command after that issue is resolved.
+Audit run on 2026-12-16: root suite completed 37/37 tests successfully using the shared root .venv. The previously recorded 21/22 failure describes an older checkout/run and is superseded by this result; rerun all documented suites after source changes. Root tests use fixtures/mocks and do not deserialize supplied model artifacts.
 
 The opt-in native test at `06_ADAPTIVE_KALMAN_FILTER/tests_windows/test_win32_native.py` installs a passive native mouse hook and uninstalls it. It is skipped by default and is not part of setup verification. Do not run it as a routine environment check. It requires an interactive Windows session and explicit opt-in; it is not a cursor-output test. Portable mocks do not verify native hook behavior.
 

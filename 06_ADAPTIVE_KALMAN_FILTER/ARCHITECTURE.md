@@ -1,6 +1,6 @@
 # Adaptive filtering architecture and module interfaces
 
-Status: Stages 1–4 offline foundation and Stage 6 calibration/personalization are implemented; Stage 5 Windows I/O prototype has portable mocks but native Windows behavior is **NOT VERIFIED**. Stage 7 has a PySide6 tray/overview shell with mocked lifecycle tests; native tray, hook and cursor behavior are **NOT VERIFIED**, and calibration/settings views plus packaging remain pending. Calibration and six-method evaluation use synthetic evidence only; real-recording validation is blocked on an approved dataset. ICS remains unavailable because calibration alone does not define or validate that score. Live ML integration remains unimplemented; the ML pipeline is owned by its separate branch.
+Current status at the integration audit: Phase 06 filter, context, calibration/profile, replay and optional Windows I/O source are present with portable tests; native Windows behavior is **NOT VERIFIED**. Phase 07 contains a tray UI, calibration/profile/settings/diagnostics/about views and packaging definitions, but built deployment is unverified. Production feature-window generation and live ML wiring are absent; coordinate/feature parity and trusted model bundle are unresolved. Synthetic evidence is not user efficacy; ICS remains unavailable.
 
 ## Existing code and reuse
 

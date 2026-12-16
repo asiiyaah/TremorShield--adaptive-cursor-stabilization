@@ -1,20 +1,14 @@
 # Adaptive Kalman and desktop development plan
 
-Branch: `feature/adaptive-kalman-desktop`
-Status: Stages 1–4 and 6 implemented; Stage 5 partially implemented (native behavior unverified); Stages 7–9 remain planned, 2026-12-13
-Scope: Phase 06 filtering foundation and future Phase 07 desktop development. Offline adaptive filtering and a mock-tested Win32 I/O prototype are present; desktop app, live ML integration and real-time model prediction are not implemented. Work in `05_ML_MODELS` is independent and must not be modified by this branch.
+Current integration snapshot: 2026-12-16, branch integration/ml-adaptive-kalman, HEAD 8aa749590ec414035c7bf51935a86a6a2b16f930.
+
+The dated stage log below is retained as implementation history. Current source includes Phase 06 filtering/calibration and Windows I/O prototype plus the Phase 07 tray application and packaging definitions. Native Windows behavior is unverified; a production feature-window builder, live ML wiring and trusted deployment are absent. See ../AUDIT/PROJECT_AUDIT.md for current evidence and ../AUDIT/ML_INTEGRATION_PLAN.md for remaining work. Do not treat older planned-status statements inside dated stage entries as current status.
+
+Scope: Phase 06 filtering/calibration and Phase 07 desktop development. ML training/data/model artifacts remain outside this phase's implementation scope.
 
 ## Readiness and boundaries
 
-This branch can build and validate the filter core using deterministic synthetic labels/trajectories and task-driven calibration without waiting on live inference. It also contains an optional disabled-by-default native input/output prototype behind a portable worker controller. Native behavior is not verified and there is still no desktop UI/packaged application. The ML phase presently exposes an offline CSV prediction CLI returning only hard labels; it does not yet offer a streaming inference interface or calibrated classifier confidence, and model provenance/manifest availability remains unresolved. Therefore:
-
-- Build against a small typed interaction-context contract and a simulated provider first.
-- Do not import training/windowing scripts from the filter hot path or claim live ML integration.
-- When the ML branch publishes a stable inference contract, add a narrow adapter and contract tests without editing that branch.
-- Keep model artifacts and ML dependency pins out of the core filter package.
-- A production release remains gated on input/output safety, measured responsiveness, user-controlled bypass, and desktop packaging decisions.
-
-See [architecture and module interfaces](ARCHITECTURE.md) for detailed contracts and existing-code findings.
+Current branch-wide implementation and evidence status is maintained in ../AUDIT/PROJECT_AUDIT.md. This plan's dated stage entries preserve historical implementation decisions and should not override current source/tests. The filter core can operate with deterministic fixtures without an ML model. Native Windows behavior remains unverified; desktop ML feature generation and live inference wiring remain incomplete.
 
 ## Implementation evidence
 
@@ -166,7 +160,7 @@ Implementation and evidence are recorded in Stage 3 above and the architecture d
 
 Supply/approve an appropriately consented recorded dataset with provenance metadata and determine what independently annotated intent reference exists. Run the recorded replay workflow; metrics without intention remain null. Define and calibrate ICS only after its target construct and independent outcomes have been established. Decide whether EMA remains a standalone mode or merits an independently evaluated cascade.
 
-### Stage 5 — Windows I/O prototype: partially implemented, native behavior not verified
+### Stage 5 — Windows I/O prototype: source implemented; native behavior not verified
 
 Added isolated `src/tremorshield_filter/windows_io/` modules. `Win32MouseInputSource` uses `ctypes`/`WH_MOUSE_LL`; `Win32CursorOutput` uses `SendInput`; both require per-monitor-v2 thread awareness. `MouseIoRuntime` calls the existing `ContextAwareAdaptiveFilter.update` on a worker. Activation is disabled by default; explicit enable/disable and Ctrl+Alt+F12 emergency bypass are present. The 512-entry default queue coalesces adjacent moves, preserves accepted transitions, and fails open on overflow while accounting for rejected/cancelled transitions. Injected flags plus a private extra-info tag prevent feedback. Stale events (>100 ms default), filter delay (>25 ms default), exceptions and queue/output failures bypass future capture; pending intercepted events are restored raw where possible. Shutdown bypasses first, unhooks capture, then drains and joins the worker.
 
@@ -191,7 +185,7 @@ Added isolated `src/tremorshield_filter/windows_io/` modules. `Win32MouseInputSo
 - Added Stage 6 comparison methods for six paths on identical inputs, a synthetic fast path, a synthetic fine/subpixel path, parameter stability, deterministic same-fixture repeatability and insufficient-calibration default fallback. `experiments/CALIBRATION.md` documents measures and interpretation limits.
 - Evidence: `tests/test_calibration.py` covers session transitions, invalid/order/injected samples, task/sampling/spectral quality gates, fallback/bounds, profile persistence/corruption/expiry/recalibration, explicit pipeline apply/reset, recorded-replay API compatibility and deterministic six-method replay. `run_stage6_personalization.py` produced 19 explicitly synthetic scenarios in `experiments/results/stage6_personalization_validation.json`; computational repeatability was exact for same-seed metrics/parameters. In the generated fast path, personalized RMS was 0.056 px versus default context-aware 2.753 px; in the fine path it was 0.164 px versus 0.188 px. These fixture-specific results are not user efficacy evidence. Existing Stage 2, Stage 3 and Stage 4 runners wrote 13, 18 and 19 reports respectively to temporary output paths. The complete Phase 06 suite passed **113/113** with CPython 3.12.14. No approved recorded dataset, real-user calibration or real-hardware validation was available/performed.
 
-### Stage 7 — Desktop host and settings: in progress
+### Stage 7 — Desktop host/settings/packaging source implemented; build and native operation unverified
 
 The selected host is Python/PySide6 with Qt system tray APIs. Desktop code is organized under `07_DESKTOP_APPLICATION/src/tremorshield_desktop/`; it imports/reuses this phase's backend without duplicating it. The tray host, background runtime workers, calibration/profile services and calibration/profile views are implemented. Settings is implemented; diagnostics, About and packaging remain pending.
 
@@ -256,7 +250,7 @@ The next desktop step after the complete Stage 7.5 verification is packaging and
 
 Wait for the ML branch to publish the real-time input-feature and output contract, label/version semantics, cadence, error/stale behavior and any confidence calibration. Implement only the adapter to `InteractionContext`; do not change model/training code here or assume the existing batch CLI meets real-time requirements. Acceptance: schema/version compatibility and fallback contract tests using stubs plus an authorized, provenance-checked model bundle when available. Integration is not complete until actual interface and packaging are verified.
 
-### Stage 9 — Windows packaging and release hardening
+### Stage 9 — packaging definitions present; build and release hardening unverified
 
 Package a minimal desktop build after runtime/API decisions. Verify clean-machine install/uninstall, offline model policy if applicable, code-signing/distribution requirements, configuration migration, permissions, crash logs/privacy and an immediate user bypass. Do not bundle current local model artifacts until provenance, manifest and distribution approval are established.
 
@@ -281,4 +275,4 @@ Use seeded synthetic calibration/tremor trajectories and approved recorded mouse
 
 ## Branch work boundary
 
-Allowed on this branch: Phase 06 filtering/calibration/evaluation source, tests and documentation, plus future Phase 07 desktop work. Stage 6 calibration and personalization are implemented inside Phase 06; desktop host and live ML inference remain unimplemented. Do not modify `main`, ML source/data/results/model artifacts or ML requirements to force an interface. Coordinate future integration by consuming a versioned documented interface from the ML branch.
+Historical boundary note: the integration branch contains Phase 07 desktop source. Live ML inference remains unwired; use the current audit for branch-wide status. Keep ML source, datasets, results and model artifacts unchanged unless the ML owner explicitly authorizes a separate task.

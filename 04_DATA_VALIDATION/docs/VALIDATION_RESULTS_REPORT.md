@@ -1,13 +1,13 @@
 # TremorShield Phase 04 — Results and Audit Report
 
-**Earlier condition-correct audit run (historical; predates the false-flag parser fix):** [`audit_run_repro_20261216T000000Z`](../data/results/audit_run_repro_20261216T000000Z/)
+**Earlier condition-correct audit run (historical; predates the false-flag parser fix):** `audit_run_repro_20261216T000000Z` (archive reference: ../data/results/audit_run_repro_20261216T000000Z/; run output not included in this checkout)
 
-**Execution evidence:** [`execution_manifest.json`](../data/results/audit_run_repro_20261216T000000Z/execution_manifest.json)
-**Generated report:** [`validation_report.md`](../data/results/audit_run_repro_20261216T000000Z/validation_report.md)
+**Execution evidence:** `execution_manifest.json` (archive reference: ../data/results/audit_run_repro_20261216T000000Z/execution_manifest.json; run output not included in this checkout)
+**Generated report:** `validation_report.md` (archive reference: ../data/results/audit_run_repro_20261216T000000Z/validation_report.md; run output not included in this checkout)
 
 Execution manifest SHA-256: `16c612cd4571fb581eef27ff221f3d5eaa0b296db2a557c1b72a71c7f2880241`.
 
-**Latest corrected full execution:** [`robustpdx_full_20261216T4`](../data/results/robustpdx_full_20261216T4/), repeated byte-for-byte in [`robustpdx_full_20261216T3`](../data/results/robustpdx_full_20261216T3/).
+**Latest corrected full execution:** `robustpdx_full_20261216T4` (archive reference: ../data/results/robustpdx_full_20261216T4/; run output not included in this checkout), repeated byte-for-byte in `robustpdx_full_20261216T3` (archive reference: ../data/results/robustpdx_full_20261216T3/; run output not included in this checkout).
 
 Corrected execution manifest SHA-256: `ea90ba95be6538f052091d2712f2bdc42bbb7516ec2fd275523feba1511d517d`.
 
@@ -96,7 +96,7 @@ Plots were inspected: PSD plots mark the injected target, the synthetic spatial 
 
 ## Outputs and hashes
 
-The final run contains 18 generated CSV, PNG, and Markdown files. Exact SHA-256 hashes and byte lengths for every output and all 12 source files are in [`execution_manifest.json`](../data/results/audit_run_repro_20261216T000000Z/execution_manifest.json). Key output hashes:
+The final run contains 18 generated CSV, PNG, and Markdown files. Exact SHA-256 hashes and byte lengths for every output and all 12 source files are in `execution_manifest.json` (archive reference: ../data/results/audit_run_repro_20261216T000000Z/execution_manifest.json; run output not included in this checkout). Key output hashes:
 
 | Output | SHA-256 |
 | --- | --- |
