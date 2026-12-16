@@ -49,15 +49,8 @@ Training chooses a UTC run ID and refuses to overwrite an existing run. To reeva
 
 The completed run's metrics and plots are under `data/training_runs/local_corrected_20261215T175528Z/`. Its four model manifests remain unverified and are intentionally rejected by the unchanged inference trust gate. Model selection is pending owner review.
 
-## Reproducible ML environment
+## Shared Python environment
 
-For the tested Windows/Python 3.12.10 ML environment, create and install the exact lock:
+Use the repository-root `.venv` for ML and all other project phases. Module dependency groups are maintained under root `requirements/`, and the repository-wide `requirements-lock.txt` is canonical. Create the root environment and install the lock as described in the root README. The phase-level requirements files remain compatibility entry points; do not create a phase-specific virtual environment.
 
-```powershell
-python -B -m venv 05_ML_MODELS/.venv
-05_ML_MODELS/.venv/Scripts/python.exe -B -m pip install -r 05_ML_MODELS/requirements-lock.txt
-```
-
-The ML lock uses scikit-learn 1.6.1 and NumPy 2.4.6 to match the supplied model metadata. Collector and cleaner requirements are separate; a single environment for every phase has not been validated.
-
-For an inference-only environment, install `05_ML_MODELS/requirements-runtime.txt`. Current local models cannot be used through the verified service until trusted, approved run manifests are provided. This repository has not tested a packaged Windows executable.
+For a minimal inference-only install in the active environment, use `05_ML_MODELS/requirements-runtime.txt`. The verified inference service checks approved provenance, artifact checksum and size, exact feature schema/classes, and runtime compatibility before deserializing a model. The currently supplied model files lack qualifying trusted manifests and remain rejected; this integration does not claim live model use.

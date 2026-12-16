@@ -206,9 +206,9 @@ Additional technologies may be introduced during adaptive filtering, desktop app
 | 02 Data Cleaning | Cleaner source is present; raw participant CSVs are not available for verification. |
 | 03 Synthetic Tremor Generation | Cleaned input is present locally but ignored by Git (555,321 rows; 66 participants; SHA-256 recorded in the local manifest). Raw source files and consent/provenance are unavailable, so canonical status is unverified. |
 | 04 Data Validation | Validator source and RobustPDx reference files are present; data licensing and reproducibility remain to be confirmed. |
-| 05 ML Models | Four-label train/test window-feature CSVs are present locally and participant-disjoint (53/13 participants), but their generation lineage is unverified. The processed CSVs and historical metrics include five labels. All four supplied model files are present locally; their provenance and verified run manifests are incomplete. |
-| 06 Adaptive Kalman Filter | In progress; implementation not completed. |
-| 07 Desktop Application | In progress; real-time processing not completed. |
+| 05 ML Models | Corrected four-class feature generation and local experimental runs are documented. Generated dataset integrity is verified, while upstream raw-to-clean provenance and model approval remain unresolved; production inference is blocked. |
+| 06 Adaptive Kalman Filter | Motion analysis, standard/adaptive filters, context policy, calibration/profile logic, replay, and Windows I/O source are present. Native hook and cursor-output behavior remain unverified. |
+| 07 Desktop Application | Tray application, settings/calibration/profile/diagnostics screens, ML integration interfaces, and packaging definitions are present. Live model use and packaged Windows deployment remain unverified. |
 | 08 Website | Static interface preview; not connected to the runtime application. |
 
 Folder-level details and review findings are recorded in the README files throughout the repository. See [the audit](docs/REPOSITORY_AUDIT.md), [the detailed remediation report](docs/ML_PHASE_REMEDIATION_REPORT.md), [the data manifest](docs/LOCAL_DATASET_MANIFEST.md), and [the schema contract](docs/DATA_AND_ML_SCHEMA_CONTRACT.md).
@@ -224,45 +224,39 @@ git clone https://github.com/ryukkz/TremorShield.git
 cd TremorShield
 ```
 
-### Set Up the Machine Learning Environment
+### Set Up the Shared Python Environment
 
-From the repository root, create a virtual environment:
-
-```bash
-python -B -m venv venv
-```
-
-Activate it on Windows:
+From the repository root, create the project-wide Python 3.12 environment:
 
 ```powershell
-venv\Scripts\activate
+py -3.12 -B -m venv .venv
+.\.venv\Scripts\Activate.ps1
+.\.venv\Scripts\python.exe -B -m pip install -r requirements-lock.txt
 ```
 
-Install dependencies:
+Alternatively, run `scripts/setup.ps1` to initialize the root environment and verify package consistency. The root `requirements/` files keep module dependency groups organized; phase-level requirement files remain compatibility entry points. Do not create phase-specific virtual environments.
 
-```bash
-python -B -m pip install -r 05_ML_MODELS/requirements-lock.txt
-```
-
-For a local inference-only environment, install the minimal pinned dependencies with:
+Portable tests use the same environment:
 
 ```powershell
-python -B -m pip install -r 05_ML_MODELS/requirements-runtime.txt
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -B -m unittest discover -s 06_ADAPTIVE_KALMAN_FILTER/tests -v
+.\.venv\Scripts\python.exe -B -m unittest discover -s 07_DESKTOP_APPLICATION/tests -v
 ```
 
-Inference accepts only model artifacts with an approved provenance manifest and matching checksum/schema. The currently supplied model files have no such manifests and are not yet approved for use through the new service.
+Native Windows hook tests remain opt-in. These portable test commands do not activate cursor output. For setup details, application launch, ML integration status, and troubleshooting, see the [Developer Setup Guide](07_DESKTOP_APPLICATION/DEVELOPER_SETUP.md).
+
+For a minimal inference-only environment, install `05_ML_MODELS/requirements-runtime.txt` into the active environment. Inference accepts only model artifacts with an approved provenance manifest and matching checksum/schema. The currently supplied model files lack qualifying manifests and are not approved for use through the service.
 
 ### Validate the current ML dataset (PowerShell)
 
 Run from the repository root. This verifies the corrected generation without changing it. `-B` prevents Python bytecode writes.
 
 ```powershell
-05_ML_MODELS/.venv/Scripts/python.exe -B 05_ML_MODELS/scripts/validate_dataset.py
+.\.venv\Scripts\python.exe -B 05_ML_MODELS/scripts/validate_dataset.py
 ```
 
-The completed local experimental results are already recorded under `05_ML_MODELS/data/training_runs/local_corrected_20261215T175528Z/`; running validation does not train or overwrite anything. For a deliberately new experiment only, `05_ML_MODELS/scripts/train_models.py` uses the corrected generation by default and creates a new run directory. Do not use the older `train_all_4_models_task_classification.py` workflow or the 28,404-row historical test data as the current baseline. The earlier synthetic-generation/windowing commands are preserved in historical documentation, not the active ML reference workflow.
-
----
+The completed local experimental results are recorded under `05_ML_MODELS/data/training_runs/local_corrected_20261215T175528Z/`; validation does not train or overwrite anything. For a deliberately new experiment, use `05_ML_MODELS/scripts/train_models.py`, which uses the corrected generation by default and creates a new run directory. Do not use the older `train_all_4_models_task_classification.py` workflow or the 28,404-row historical test data as the current baseline. The earlier synthetic-generation/windowing commands are historical documentation, not the active ML reference workflow.
 
 ## Repository Guidelines
 

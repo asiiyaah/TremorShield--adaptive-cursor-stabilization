@@ -1,0 +1,7 @@
+# Machine-learning training, evaluation and artifact interfaces.
+-r base.txt
+joblib==1.6.0
+scikit-learn==1.6.1
+matplotlib==3.11.2
+seaborn==0.13.2
+huggingface_hub==2.7.0

@@ -3,6 +3,10 @@ src/__pycache__/
 __pycache__/
 *.py[cod]
 venv/
+/.venv/
+/07_DESKTOP_APPLICATION/build/
+/07_DESKTOP_APPLICATION/dist/
+/07_DESKTOP_APPLICATION/packaging/output/
 # Generated data (regenerable)
 /03_SYNTHETIC_TREMOR_GENERATION/data/
 /05_ML_MODALS/data/

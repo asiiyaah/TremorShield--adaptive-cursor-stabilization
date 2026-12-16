@@ -1,0 +1,5 @@
+# Shared numeric/data dependencies used across Phases 02, 03, 04 and 06.
+# Keep NumPy/scikit-learn compatibility aligned with supplied model metadata.
+numpy==2.4.6
+pandas==3.1.2
+scipy==1.18.1

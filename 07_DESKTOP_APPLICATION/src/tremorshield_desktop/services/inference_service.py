@@ -1,0 +1,265 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+import math
+from queue import Empty, Full, Queue
+from threading import Event, Lock, Thread
+from time import perf_counter
+from typing import Callable, Optional, Protocol
+
+from .ml_contract import (
+    FeatureVector,
+    InferenceBackend,
+    ModelUnavailableError,
+)
+from .model_manager import ModelManager
+from .prediction_adapter import PredictionAdapter
+
+
+class InferenceState(str, Enum):
+    NOT_CONFIGURED = "not_configured"
+    NOT_DOWNLOADED = "not_downloaded"
+    DOWNLOADING = "downloading"
+    LOADING = "loading"
+    READY = "ready"
+    STOPPING = "stopping"
+    STOPPED = "stopped"
+    ERROR = "error"
+
+
+@dataclass(frozen=True)
+class InferenceSnapshot:
+    state: InferenceState
+    model_version: Optional[str]
+    feature_schema_version: Optional[str]
+    model_source: Optional[str]
+    bytes_received: int
+    bytes_total: Optional[int]
+    dropped_feature_count: int
+    worker_alive: bool
+    error: Optional[str]
+
+
+class _BackendFactory(Protocol):
+    def __call__(self) -> InferenceBackend: ...
+
+
+class AsyncInferenceService:
+    """Load and run an application-supplied backend on a dedicated worker.
+
+    ``submit`` is nonblocking and keeps at most one pending feature window.
+    Slow inference therefore cannot build an unbounded queue. The service has
+    no cursor/runtime reference and never performs cursor I/O.
+    """
+
+    def __init__(
+        self,
+        model_manager: ModelManager,
+        backend_factory: _BackendFactory,
+        prediction_adapter: PredictionAdapter,
+        *,
+        clock: Callable[[], float] = perf_counter,
+    ) -> None:
+        if not isinstance(model_manager, ModelManager):
+            raise TypeError("model_manager must be ModelManager.")
+        if not callable(backend_factory):
+            raise TypeError("backend_factory must be callable.")
+        if not isinstance(prediction_adapter, PredictionAdapter):
+            raise TypeError("prediction_adapter must be PredictionAdapter.")
+        if not callable(clock):
+            raise TypeError("clock must be callable.")
+        self.model_manager = model_manager
+        self.backend_factory = backend_factory
+        self.prediction_adapter = prediction_adapter
+        self.clock = clock
+        self._queue: Queue[FeatureVector | None] = Queue(maxsize=1)
+        self._lock = Lock()
+        self._stopping = Event()
+        self._ready = Event()
+        self._thread: Optional[Thread] = None
+        self._state = (
+            InferenceState.NOT_CONFIGURED
+            if model_manager.deployment is None
+            else InferenceState.NOT_DOWNLOADED
+        )
+        self._error: Optional[str] = None
+        self._dropped_features = 0
+
+    @property
+    def snapshot(self) -> InferenceSnapshot:
+        with self._lock:
+            manager = self.model_manager.snapshot
+            return InferenceSnapshot(
+                state=self._state,
+                model_version=manager.model_version,
+                feature_schema_version=manager.feature_schema_version,
+                model_source=manager.source,
+                bytes_received=manager.bytes_received,
+                bytes_total=manager.bytes_total,
+                dropped_feature_count=self._dropped_features,
+                worker_alive=self._thread is not None and self._thread.is_alive(),
+                error=self._error or manager.error,
+            )
+
+    def start(self, *, allow_download: bool = False) -> None:
+        if not isinstance(allow_download, bool):
+            raise TypeError("allow_download must be bool.")
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                raise RuntimeError("Inference service is already running.")
+            self._stopping.clear()
+            self._ready.clear()
+            self._error = None
+            self._state = InferenceState.LOADING
+            self._queue = Queue(maxsize=1)
+            self._thread = Thread(
+                target=self._worker_main,
+                args=(allow_download,),
+                name="TremorShieldInference",
+                daemon=True,
+            )
+            self._thread.start()
+
+    def submit(self, features: FeatureVector) -> bool:
+        if not isinstance(features, FeatureVector):
+            raise TypeError("features must be FeatureVector.")
+        with self._lock:
+            if self._state not in {InferenceState.LOADING, InferenceState.DOWNLOADING, InferenceState.READY}:
+                return False
+            try:
+                self._queue.put_nowait(features)
+                return True
+            except Full:
+                pass
+            try:
+                self._queue.get_nowait()
+            except Empty:
+                pass
+            try:
+                self._queue.put_nowait(features)
+            except Full:
+                self._dropped_features += 1
+                return False
+            self._dropped_features += 1
+            return True
+
+    def wait_until_ready(self, timeout_s: float) -> bool:
+        """Test/support helper; desktop callers should observe snapshots instead."""
+        if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or not math.isfinite(timeout_s) or timeout_s < 0:
+            raise ValueError("timeout_s must be finite and nonnegative.")
+        self._ready.wait(float(timeout_s))
+        return self.snapshot.state == InferenceState.READY
+
+    def stop(self, timeout_s: float = 2.0) -> bool:
+        if isinstance(timeout_s, bool) or not isinstance(timeout_s, (int, float)) or not math.isfinite(timeout_s) or timeout_s < 0:
+            raise ValueError("timeout_s must be finite and nonnegative.")
+        with self._lock:
+            thread = self._thread
+            if thread is None:
+                if self._state != InferenceState.ERROR:
+                    self._state = InferenceState.STOPPED
+                return True
+            self._stopping.set()
+            self._state = InferenceState.STOPPING
+            try:
+                self._queue.put_nowait(None)
+            except Full:
+                try:
+                    self._queue.get_nowait()
+                except Empty:
+                    pass
+                try:
+                    self._queue.put_nowait(None)
+                except Full:
+                    pass
+        thread.join(timeout=float(timeout_s))
+        if thread.is_alive():
+            with self._lock:
+                self._error = "Inference worker did not stop before the requested timeout."
+                self._state = InferenceState.STOPPING
+            return False
+        return True
+
+    def _worker_main(self, allow_download: bool) -> None:
+        backend: Optional[InferenceBackend] = None
+        failed = False
+        try:
+            self._set_state(InferenceState.LOADING)
+            bundle = self.model_manager.prepare(
+                allow_download=allow_download,
+                progress=self._on_download_progress,
+                cancel_event=self._stopping,
+            )
+            if self._stopping.is_set():
+                return
+            self._set_state(InferenceState.LOADING)
+            backend = self.backend_factory()
+            self.model_manager.verify_bundle(bundle)
+            backend.load(bundle)
+            if self._stopping.is_set():
+                return
+            self._set_state(InferenceState.READY)
+            self._ready.set()
+            while not self._stopping.is_set():
+                try:
+                    features = self._queue.get(timeout=0.05)
+                except Empty:
+                    continue
+                if features is None:
+                    break
+                if features.feature_schema_version != bundle.deployment.feature_schema_version:
+                    failed = True
+                    self._set_error(
+                        "FeatureVector schema version does not match the loaded model deployment."
+                    )
+                    break
+                try:
+                    prediction = backend.predict(features)
+                except Exception as exc:
+                    failed = True
+                    self._set_error(f"Inference failed: {type(exc).__name__}: {exc}")
+                    break
+                # A slow result completing during shutdown must not be delivered.
+                if self._stopping.is_set():
+                    break
+                accepted = self.prediction_adapter.publish(prediction, now_s=self.clock())
+                if not accepted and self.prediction_adapter.last_error:
+                    with self._lock:
+                        self._error = self.prediction_adapter.last_error
+        except Exception as exc:
+            failed = True
+            if isinstance(exc, ModelUnavailableError):
+                self._set_error(f"Model unavailable: {exc}")
+            else:
+                self._set_error(f"{type(exc).__name__}: {exc}")
+        finally:
+            self._ready.set()
+            if backend is not None:
+                try:
+                    backend.close()
+                except Exception as exc:
+                    failed = True
+                    self._set_error(f"Inference backend cleanup failed: {type(exc).__name__}: {exc}")
+            with self._lock:
+                if self._stopping.is_set():
+                    self._state = InferenceState.STOPPED if not failed else InferenceState.ERROR
+                elif failed:
+                    self._state = InferenceState.ERROR
+
+    def _on_download_progress(self, received: int, total: Optional[int]) -> None:
+        if received < 0 or (total is not None and total < 0):
+            self._set_error("Model downloader reported invalid progress values.")
+            return
+        with self._lock:
+            if not self._stopping.is_set():
+                self._state = InferenceState.DOWNLOADING
+
+    def _set_state(self, state: InferenceState) -> None:
+        with self._lock:
+            self._state = state
+
+    def _set_error(self, error: str) -> None:
+        with self._lock:
+            self._error = error
+            self._state = InferenceState.ERROR
