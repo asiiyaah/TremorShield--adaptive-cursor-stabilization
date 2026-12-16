@@ -1,7 +1,7 @@
 # TREMORSHIELD Data Provenance and Model Approval Audit
 
 Audit date: 2026-12-16
-Scope: repository and local evidence inspection; no dataset regeneration, model training, model evaluation, or source changes. Local participant-data files were inspected by hashes, schemas, counts, manifests, and prior row-accounted checks. No participant names, emails, raw identifiers, or row contents are reproduced here.
+Scope: repository and local evidence inspection; no dataset regeneration, no TREMORSHIELD model retraining/evaluation, and no source changes. Local participant-data files were inspected by hashes, schemas, counts, manifests, and prior row-accounted checks. The focused inference-service tests use temporary synthetic fixtures only (including a tiny fixture classifier); they do not load, train, or evaluate the TREMORSHIELD model artifacts. No participant names, emails, raw identifiers, or row contents are reproduced here.
 
 ## Executive result
 
