@@ -16,6 +16,7 @@ from . import __version__
 from .runtime_controller import RuntimeController, RuntimeSnapshot, RuntimeStatus
 from .runtime_factory import DEFAULT_FILTER_PARAMETERS, create_default_runtime
 from .settings import AppSettings, SettingsStore, default_config_directory
+from .theme import apply_application_theme
 from .calibration_widget import CalibrationWidget
 from .profiles_widget import ProfilesWidget
 from .settings_widget import SettingsWidget
@@ -45,6 +46,7 @@ class DesktopApplication(QObject):
     ):
         super().__init__(application)
         self.application = application
+        apply_application_theme(application)
         self.application.setApplicationName("TREMORSHIELD")
         self.application.setApplicationVersion(__version__)
         self.application.setQuitOnLastWindowClosed(False)

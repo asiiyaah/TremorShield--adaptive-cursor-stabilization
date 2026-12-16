@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QGroupBox,
     QSlider,
     QVBoxLayout,
     QWidget,
@@ -45,29 +46,33 @@ class SettingsWidget(QWidget):
         )
         intro.setWordWrap(True)
 
-        form = QFormLayout()
+        behavior_group = QGroupBox("Application behavior", self)
+        behavior_form = QFormLayout(behavior_group)
         self.start_with_windows = QCheckBox("Run TREMORSHIELD when I sign in", self)
         self.start_with_windows.setEnabled(self.windows_startup_available)
         self.start_with_windows.setAccessibleName("Start TREMORSHIELD with Windows")
-        form.addRow("Windows sign-in", self.start_with_windows)
+        behavior_form.addRow("Windows sign-in", self.start_with_windows)
         self.startup_note = QLabel(
             "Uses this user's Windows Run key; no administrator rights are requested."
             if self.windows_startup_available
             else "Available only in the Windows desktop build.", self,
         )
         self.startup_note.setWordWrap(True)
-        form.addRow("", self.startup_note)
+        behavior_form.addRow("", self.startup_note)
 
         self.minimize_to_tray = QCheckBox("Hide the dashboard to the tray when closed", self)
-        form.addRow("Window behavior", self.minimize_to_tray)
+        behavior_form.addRow("Window behavior", self.minimize_to_tray)
         self.notifications_enabled = QCheckBox("Show runtime error notifications", self)
-        form.addRow("Notifications", self.notifications_enabled)
+        behavior_form.addRow("Notifications", self.notifications_enabled)
+
+        stabilization_group = QGroupBox("Stabilization preferences", self)
+        stabilization_form = QFormLayout(stabilization_group)
 
         filtering_info = QLabel(
             "Automatic context-aware adaptive filtering is used whenever stabilization is on.", self
         )
         filtering_info.setWordWrap(True)
-        form.addRow("Stabilization", filtering_info)
+        stabilization_form.addRow("Filtering mode", filtering_info)
 
         strength_container = QWidget(self)
         strength_layout = QHBoxLayout(strength_container)
@@ -84,14 +89,16 @@ class SettingsWidget(QWidget):
         self.filter_strength.valueChanged.connect(self._update_strength_label)
         strength_layout.addWidget(self.filter_strength, 1)
         strength_layout.addWidget(self.strength_value)
-        form.addRow("Smoothing preference", strength_container)
+        stabilization_form.addRow("Smoothing preference", strength_container)
         strength_note = QLabel(
             "Adjusts the filter's bounded process and measurement noise. "
             "It is a preference, not a measured reduction percentage.", self
         )
         strength_note.setWordWrap(True)
-        form.addRow("About this control", strength_note)
+        stabilization_form.addRow("About this control", strength_note)
 
+        storage_group = QGroupBox("Storage", self)
+        storage_form = QFormLayout(storage_group)
         self.profile_directory = QLineEdit(self)
         self.profile_directory.setAccessibleName("Calibration profile directory")
         browse = QPushButton("Browse…", self)
@@ -101,11 +108,13 @@ class SettingsWidget(QWidget):
         path_layout.setContentsMargins(0, 0, 0, 0)
         path_layout.addWidget(self.profile_directory, 1)
         path_layout.addWidget(browse)
-        form.addRow("Profile storage folder", path_row)
+        storage_form.addRow("Profile storage folder", path_row)
 
+        advanced_group = QGroupBox("Advanced", self)
+        advanced_form = QFormLayout(advanced_group)
         self.log_level = QComboBox(self)
         self.log_level.addItems(["DEBUG", "INFO", "WARNING", "ERROR"])
-        form.addRow("Log level", self.log_level)
+        advanced_form.addRow("Log level", self.log_level)
 
         actions = QHBoxLayout()
         self.save_button = QPushButton("Save settings", self)
@@ -121,7 +130,10 @@ class SettingsWidget(QWidget):
 
         root.addWidget(title)
         root.addWidget(intro)
-        root.addLayout(form)
+        root.addWidget(behavior_group)
+        root.addWidget(stabilization_group)
+        root.addWidget(storage_group)
+        root.addWidget(advanced_group)
         root.addLayout(actions)
         root.addWidget(self.status)
         root.addStretch(1)
