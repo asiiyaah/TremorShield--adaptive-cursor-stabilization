@@ -42,6 +42,7 @@ _DIAGNOSTIC_FIELDS = (
     ("processing_delay_count", "Processing delays"),
     ("input_order_error_count", "Input ordering errors"),
     ("output_failure_count", "Output failures"),
+    ("coordinate_fallback_count", "Out-of-bounds filter predictions safely bypassed"),
     ("output_faulted", "Output fault latched"),
     ("last_output_error", "Last output error"),
     ("raw_restoration_success_count", "Raw restoration successes"),

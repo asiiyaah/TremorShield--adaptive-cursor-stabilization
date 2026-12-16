@@ -20,3 +20,16 @@ Opening the application does not install a mouse hook. Calibration capture is ex
 
 ## Packaging
 Packaging source is present at packaging/TREMORSHIELD.spec, packaging/TREMORSHIELD.iss, and repository scripts/build_desktop.ps1 and scripts/build_installer.ps1. The expected outputs are dist/TREMORSHIELD.exe and packaging/output/TREMORSHIELD-Setup.exe. Their build/install lifecycle was not verified in this audit. Inno Setup 7 is required for installer creation. Startup and desktop shortcut installer tasks are optional; stabilization remains OFF.
+
+# Controlled native Windows validation plan
+
+Portable tests and mocked Windows APIs do not verify real system-wide hook or cursor behavior. Before treating desktop-wide stabilization as verified, run this controlled check on the target Windows account with stabilization initially OFF and emergency bypass available:
+
+1. Turn stabilization ON from the dashboard, confirm Overview reports the global input hook and worker healthy, and inspect Diagnostics for filtering enabled and the current context fallback.
+2. Move, click, select, and drag in Calculator, a browser, Microsoft Word, and File Explorer. Switch focus repeatedly while moving; confirm the same state remains active and keyboard input is unchanged.
+3. Test ordinary movement, deliberate fast movement, and a short held drag. Then test cursor positions at each reachable desktop corner and edges. On multi-monitor systems, repeat on left/above monitors with negative virtual origins and across monitors with different scaling.
+4. Watch Overview and Diagnostics for bypasses, queue pressure, coordinate fallback counts, worker/hook health, and output errors. Confirm a coordinate fallback preserves the raw cursor position for that sample and does not falsely report filtering as faulted.
+5. If cursor output becomes unexpected, use Emergency bypass immediately. Confirm raw pass-through and only retry after checking mouse/button state and acknowledging any output recovery prompt.
+6. Repeat after a display topology or scaling change only as a separate test, noting that native mixed-DPI, remote-desktop, secure-desktop, and elevated-app behavior is not guaranteed by mock tests.
+
+Do not perform this test on unsaved or safety-critical work. Record Windows version, monitor layout/scales, application, visible runtime status, and whether the issue reproduces; do not record screen contents or mouse coordinates in the diagnostic log.

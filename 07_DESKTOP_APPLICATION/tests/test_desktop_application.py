@@ -106,6 +106,31 @@ class DesktopApplicationTests(unittest.TestCase):
         self.assertIn("OFF", self.desktop.tray.tray_icon.toolTip())
         self.assertTrue(all(not make_status_icon(state).isNull() for state in RuntimeStatus))
 
+    def test_overview_reports_global_hook_worker_filter_and_context_fallback(self):
+        self.runtime.enabled = True
+        self.runtime.diagnostics = lambda: SimpleNamespace(
+            started=True,
+            input_alive=True,
+            enabled=self.runtime.enabled,
+            worker_alive=True,
+            bypass_reason=None,
+        )
+        self.runtime.pipeline = SimpleNamespace(last_context_status="missing")
+        self.desktop.runtime_controller._runtime = self.runtime
+        self.desktop.dashboard.set_runtime_snapshot(RuntimeSnapshot(RuntimeStatus.ON))
+
+        self.desktop._refresh_runtime_health()
+
+        self.assertIn("Global input hook: active", self.desktop.dashboard.hook_health.text())
+        self.assertIn("Processing worker: healthy", self.desktop.dashboard.worker_health.text())
+        self.assertEqual(self.desktop.dashboard.filter_health.text(), "Filter: operating")
+        self.assertIn("motion-feature fallback", self.desktop.dashboard.context_health.text())
+
+        self.runtime.enabled = False
+        self.desktop._apply_snapshot(RuntimeSnapshot(RuntimeStatus.OFF))
+        self.assertEqual(self.desktop.dashboard.filter_health.text(), "Filter: OFF")
+        self.assertIn("unavailable while stabilization is off", self.desktop.dashboard.context_health.text())
+
     def test_runtime_log_records_health_without_mouse_coordinates(self):
         self.runtime.diagnostics = lambda: SimpleNamespace(
             started=True,

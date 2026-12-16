@@ -165,9 +165,17 @@ class DashboardWindow(QMainWindow, _StatusView):
         self.status_detail.setWordWrap(True)
         self.profile_value = QLabel("Profile: not loaded", status_card)
         self.profile_value.setObjectName("statusDetail")
+        self.hook_health = QLabel("Global input hook: inactive", status_card)
+        self.worker_health = QLabel("Processing worker: inactive", status_card)
+        self.filter_health = QLabel("Filter: OFF", status_card)
+        self.context_health = QLabel("Context: unavailable while stabilization is off", status_card)
         status_layout.addWidget(self.status_value)
         status_layout.addWidget(self.status_detail)
         status_layout.addWidget(self.profile_value)
+        status_layout.addWidget(self.hook_health)
+        status_layout.addWidget(self.worker_health)
+        status_layout.addWidget(self.filter_health)
+        status_layout.addWidget(self.context_health)
         filtering_card = QFrame(overview)
         filtering_card.setObjectName("surfaceCard")
         filtering_layout = QVBoxLayout(filtering_card)
@@ -178,6 +186,13 @@ class DashboardWindow(QMainWindow, _StatusView):
         self.filtering_info.setWordWrap(True)
 
         filtering_layout.addWidget(self.filtering_info)
+        self.desktop_scope_info = QLabel(
+            "When enabled, the native mouse hook processes movement across the Windows desktop, including other ordinary apps. The dashboard is only for controls and status; keyboard input is not processed. See Diagnostics for hook, worker, filter and available context status.",
+            filtering_card,
+        )
+        self.desktop_scope_info.setWordWrap(True)
+        self.desktop_scope_info.setObjectName("statusDetail")
+        filtering_layout.addWidget(self.desktop_scope_info)
         actions = QHBoxLayout()
         self.toggle_button = QPushButton("Turn stabilization ON", overview)
         self.toggle_button.setObjectName("stabilizationToggle")
@@ -253,6 +268,45 @@ class DashboardWindow(QMainWindow, _StatusView):
             self.profile_value.setText("Profile: personalization reset to defaults")
         elif profile_id:
             self.profile_value.setText(f"Profile: {profile_id} ({status})")
+
+    def set_runtime_diagnostics(self, diagnostics) -> None:
+        if diagnostics is None:
+            self.hook_health.setText("Global input hook: unavailable")
+            self.worker_health.setText("Processing worker: unavailable")
+            self.filter_health.setText("Filter: unavailable")
+            self.context_health.setText("Context: unavailable")
+            return
+        started = getattr(diagnostics, "started", None)
+        hook = getattr(diagnostics, "input_alive", None)
+        worker = getattr(diagnostics, "worker_alive", None)
+        enabled = getattr(diagnostics, "enabled", None)
+        reason = getattr(diagnostics, "bypass_reason", None)
+        context = getattr(getattr(self, "_runtime_pipeline", None), "last_context_status", None)
+        self.hook_health.setText(
+            "Global input hook: active" if started and hook is True
+            else "Global input hook: stopped" if hook is False
+            else "Global input hook: inactive"
+        )
+        self.worker_health.setText(
+            "Processing worker: healthy" if worker is True
+            else "Processing worker: stopped" if worker is False
+            else "Processing worker: unavailable"
+        )
+        if enabled is True:
+            self.filter_health.setText("Filter: operating")
+        elif reason and self._snapshot.status in {RuntimeStatus.BYPASS, RuntimeStatus.ERROR}:
+            self.filter_health.setText(f"Filter: safety bypass ({reason})")
+        else:
+            self.filter_health.setText("Filter: OFF")
+        if self._snapshot.status == RuntimeStatus.OFF:
+            self.context_health.setText("Context: unavailable while stabilization is off")
+        elif context in {"missing", "expired", "invalid", None}:
+            self.context_health.setText("Context: motion-feature fallback; live semantic/ML context is unavailable")
+        else:
+            self.context_health.setText(f"Context: {context}")
+
+    def set_runtime_pipeline(self, pipeline) -> None:
+        self._runtime_pipeline = pipeline
 
     def _toggle(self) -> None:
         if self._snapshot.status == RuntimeStatus.ON:

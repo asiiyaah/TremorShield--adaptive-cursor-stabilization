@@ -343,9 +343,22 @@ class DesktopApplication(QObject):
 
     def _refresh_runtime_health(self) -> None:
         snapshot = self.runtime_controller.refresh_health()
+        self._update_overview_diagnostics()
         if snapshot != self._snapshot:
             self._set_snapshot(snapshot)
         self._log_runtime_diagnostics(snapshot)
+
+    def _update_overview_diagnostics(self) -> None:
+        runtime = self.runtime_controller.runtime
+        diagnostics = None
+        if runtime is not None:
+            reader = getattr(runtime, "diagnostics", None)
+            try:
+                diagnostics = reader() if callable(reader) else None
+                self.dashboard.set_runtime_pipeline(getattr(runtime, "pipeline", None))
+            except Exception:
+                diagnostics = None
+        self.dashboard.set_runtime_diagnostics(diagnostics)
 
     def _log_runtime_diagnostics(self, snapshot: RuntimeSnapshot, *, force: bool = False) -> None:
         """Log coarse runtime health without recording mouse coordinates/events."""
@@ -403,6 +416,7 @@ class DesktopApplication(QObject):
             "stale_samples": getattr(diagnostics, "stale_sample_count", None),
             "processing_delays": getattr(diagnostics, "processing_delay_count", None),
             "output_failures": getattr(diagnostics, "output_failure_count", None),
+            "coordinate_fallbacks": getattr(diagnostics, "coordinate_fallback_count", None),
             "output_faulted": getattr(diagnostics, "output_faulted", None),
             "last_output_error": getattr(diagnostics, "last_output_error", None),
             "context_status": context_status,
@@ -432,6 +446,7 @@ class DesktopApplication(QObject):
             self._runtime_health_timer.stop()
         self.tray.set_runtime_snapshot(snapshot)
         self.dashboard.set_runtime_snapshot(snapshot)
+        self._update_overview_diagnostics()
         if snapshot != previous:
             self._log_runtime_diagnostics(snapshot, force=True)
         if (
