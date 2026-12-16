@@ -108,8 +108,8 @@ class AppSettingsTests(unittest.TestCase):
 
     def test_config_path_uses_windows_per_user_appdata(self):
         self.assertEqual(
-            default_config_directory({"APPDATA": r"C:\Users\testuser\AppData\Roaming"}),
-            Path(r"C:\Users\testuser\AppData\Roaming") / "TREMORSHIELD",
+            default_config_directory({"APPDATA": r"C:\Users\user\AppData\Roaming"}),
+            Path(r"C:\Users\user\AppData\Roaming") / "TREMORSHIELD",
         )
 
 
@@ -227,7 +227,91 @@ class RuntimeControllerTests(unittest.TestCase):
         snapshot = controller.refresh_health()
 
         self.assertEqual(snapshot.status, RuntimeStatus.ERROR)
-        self.assertEqual(snapshot.detail, "mock output failure")
+        self.assertIn("mock output failure", snapshot.detail)
+        self.assertIn("raw cursor input is passing through", snapshot.detail)
+
+    def test_dead_worker_is_reported_as_safety_bypass_even_if_enabled_flag_is_stale(self):
+        runtime = FakeRuntime()
+        runtime.diagnostics = lambda: SimpleNamespace(
+            started=True,
+            enabled=True,
+            worker_alive=False,
+            bypass_reason="worker_stopped",
+            output_faulted=False,
+            uncertain_button_state=False,
+            last_output_error=None,
+        )
+        controller = RuntimeController(lambda: runtime)
+        controller.activate()
+
+        snapshot = controller.refresh_health()
+
+        self.assertEqual(snapshot.status, RuntimeStatus.BYPASS)
+        self.assertIn("worker is no longer running", snapshot.detail)
+        self.assertIn("raw cursor input is passing through", snapshot.detail)
+
+    def test_dead_input_hook_is_reported_as_safety_bypass(self):
+        runtime = FakeRuntime()
+        runtime.diagnostics = lambda: SimpleNamespace(
+            started=True,
+            input_alive=False,
+            enabled=True,
+            worker_alive=True,
+            bypass_reason=None,
+            output_faulted=False,
+            uncertain_button_state=False,
+            last_output_error=None,
+        )
+        controller = RuntimeController(lambda: runtime)
+        controller.activate()
+
+        snapshot = controller.refresh_health()
+
+        self.assertEqual(snapshot.status, RuntimeStatus.BYPASS)
+        self.assertIn("native input hook is no longer running", snapshot.detail)
+
+    def test_health_read_failure_does_not_leave_runtime_marked_on(self):
+        runtime = FakeRuntime()
+        def fail_read():
+            raise OSError("diagnostics unavailable")
+
+        runtime.diagnostics = fail_read
+        controller = RuntimeController(lambda: runtime)
+        controller.activate()
+
+        snapshot = controller.refresh_health()
+
+        self.assertEqual(snapshot.status, RuntimeStatus.ERROR)
+        self.assertIn("health could not be read", snapshot.detail)
+
+    def test_explicit_activation_reinitializes_a_dead_worker_after_clean_release(self):
+        failed_runtime = FakeRuntime()
+        failed_runtime.diagnostics = lambda: SimpleNamespace(
+            started=True,
+            input_alive=True,
+            enabled=True,
+            worker_alive=False,
+            output_faulted=False,
+            uncertain_button_state=False,
+        )
+        replacement = FakeRuntime()
+        created = []
+
+        def factory():
+            runtime = failed_runtime if not created else replacement
+            created.append(runtime)
+            return runtime
+
+        controller = RuntimeController(factory)
+        self.assertEqual(controller.activate().status, RuntimeStatus.ON)
+        self.assertEqual(controller.refresh_health().status, RuntimeStatus.BYPASS)
+
+        snapshot = controller.activate()
+
+        self.assertEqual(snapshot.status, RuntimeStatus.ON)
+        self.assertIs(controller.runtime, replacement)
+        self.assertEqual(len(created), 2)
+        self.assertIn("stop", failed_runtime.calls)
 
     def test_failed_activation_reports_error_and_cleans_partial_runtime(self):
         runtime = FakeRuntime(fail_enable=True)

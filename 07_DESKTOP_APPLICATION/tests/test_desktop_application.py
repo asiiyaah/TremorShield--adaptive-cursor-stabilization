@@ -17,7 +17,7 @@ sys.path.insert(0, str(DESKTOP_SRC))
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 from tremorshield_desktop.application import DesktopApplication, create_application  # noqa: E402
-from tremorshield_desktop.runtime_controller import RuntimeStatus  # noqa: E402
+from tremorshield_desktop.runtime_controller import RuntimeSnapshot, RuntimeStatus  # noqa: E402
 from tremorshield_desktop.settings import SettingsStore  # noqa: E402
 from tremorshield_desktop.tray import make_status_icon  # noqa: E402
 
@@ -105,6 +105,44 @@ class DesktopApplicationTests(unittest.TestCase):
         self.assertTrue(self.desktop.tray.tray_icon.isVisible())
         self.assertIn("OFF", self.desktop.tray.tray_icon.toolTip())
         self.assertTrue(all(not make_status_icon(state).isNull() for state in RuntimeStatus))
+
+    def test_runtime_log_records_health_without_mouse_coordinates(self):
+        self.runtime.diagnostics = lambda: SimpleNamespace(
+            started=True,
+            input_alive=True,
+            enabled=True,
+            worker_alive=True,
+            bypass_reason=None,
+            queue_depth=2,
+            queue_capacity=512,
+            overflow_count=0,
+            dropped_movement_count=0,
+            stale_sample_count=0,
+            processing_delay_count=0,
+            output_failure_count=0,
+            output_faulted=False,
+            last_output_error=None,
+        )
+        self.runtime.pipeline = SimpleNamespace(
+            adaptation_snapshot=SimpleNamespace(
+                adaptive_factor=1.1,
+                innovation_norm_px=0.5,
+                measurement_sigma_px=1.0,
+                q_scale=1.25,
+            ),
+            last_context_status="missing",
+        )
+        self.desktop.runtime_controller._runtime = self.runtime
+
+        self.desktop._log_runtime_diagnostics(RuntimeSnapshot(RuntimeStatus.ON), force=True)
+        self.desktop._log_handler.flush()
+        log_text = (Path(self.temp.name) / "logs" / "tremorshield.log").read_text(encoding="utf-8")
+
+        self.assertIn("worker_alive=True", log_text)
+        self.assertIn("queue_depth=2", log_text)
+        self.assertIn("q_scale=1.25", log_text)
+        self.assertNotIn("x_px", log_text)
+        self.assertNotIn("y_px", log_text)
 
     def test_internal_runtime_bypass_updates_dashboard_and_tray(self):
         self.desktop.activate()

@@ -78,6 +78,7 @@ class DesktopDiagnosticsTests(unittest.TestCase):
 
         actual = SimpleNamespace(
             started=True,
+            input_alive=True,
             enabled=True,
             bypass_reason=None,
             native_event_count=23,
@@ -111,16 +112,31 @@ class DesktopDiagnosticsTests(unittest.TestCase):
             shutdown_clean=None,
         )
         runtime = FakeDiagnosticsRuntime(actual)
+        runtime.pipeline = SimpleNamespace(
+            adaptation_snapshot=SimpleNamespace(
+                adaptive_factor=1.25,
+                innovation_norm_px=2.5,
+                measurement_sigma_px=0.75,
+                q_scale=1.5,
+            )
+        )
         controller = RuntimeController(lambda: runtime)
         self.assertEqual(controller.activate().status, RuntimeStatus.ON)
         widget = DiagnosticsWidget(controller)
         self.addCleanup(widget.deleteLater)
         widget.refresh_button.click()
         self.assertTrue(self._wait(lambda: widget._worker is None and widget.rows.rowCount() > 0))
-        self.assertEqual(runtime.read_count, 1)
+        self.assertEqual(runtime.read_count, 2)  # One health reconciliation and one diagnostics read.
         self.assertIn("23", [widget.rows.itemAt(i, widget.rows.ItemRole.FieldRole).widget().text() for i in range(widget.rows.rowCount())])
         labels = [widget.rows.itemAt(i, widget.rows.ItemRole.LabelRole).widget().text() for i in range(widget.rows.rowCount())]
         self.assertIn("Native events", labels)
+        self.assertIn("Input runtime", labels)
+        self.assertIn("Filter state", labels)
+        self.assertIn("Residual Q scale", labels)
+        field_values = [widget.rows.itemAt(i, widget.rows.ItemRole.FieldRole).widget().text() for i in range(widget.rows.rowCount())]
+        self.assertIn("Active", field_values)
+        self.assertIn("Operating", field_values)
+        self.assertIn("1.500", field_values)
         self.assertIn("Unavailable", [widget.rows.itemAt(i, widget.rows.ItemRole.FieldRole).widget().text() for i in range(widget.rows.rowCount())])
 
     def test_runtime_without_api_and_diagnostics_errors_are_clear(self):

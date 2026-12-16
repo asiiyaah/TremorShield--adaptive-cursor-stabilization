@@ -91,6 +91,11 @@ class Win32MouseInputSource:
         with self._timing_lock:
             return tuple(self._callback_ns)
 
+    @property
+    def input_alive(self) -> bool:
+        """Whether the native hook message thread is still running."""
+        return bool(self._startup_succeeded and self._thread and self._thread.is_alive())
+
     def start(self, callback: Callable[[MouseIoEvent], bool]) -> None:
         if self._thread and self._thread.is_alive():
             if self._stop_requested.is_set():

@@ -49,6 +49,7 @@ _DIAGNOSTIC_FIELDS = (
     ("dropped_after_output_fault_count", "Dropped after output fault"),
     ("uncertain_button_state", "Button state uncertain"),
     ("worker_alive", "Runtime worker alive"),
+    ("input_alive", "Native input hook alive"),
     ("shutdown_clean", "Clean shutdown confirmed"),
     ("enabled", "Filtering enabled"),
     ("bypass_reason", "Bypass reason"),
@@ -61,11 +62,14 @@ class DiagnosticsSnapshot:
     available: bool
     message: str
     diagnostics: object | None = None
+    input_status: str = "Unavailable"
+    filter_status: str = "Unavailable"
+    adaptation: object | None = None
 
 
 def collect_diagnostics(runtime_controller: RuntimeController) -> DiagnosticsSnapshot:
     """Read one backend snapshot; unavailable measurements stay unavailable."""
-    runtime_status = runtime_controller.snapshot.status.value.upper()
+    runtime_status = runtime_controller.refresh_health().status.value.upper()
     runtime = runtime_controller.runtime
     if runtime is None:
         return DiagnosticsSnapshot(
@@ -77,7 +81,40 @@ def collect_diagnostics(runtime_controller: RuntimeController) -> DiagnosticsSna
     if not callable(reader):
         return DiagnosticsSnapshot(runtime_status, False, "The current runtime does not expose diagnostics().")
     try:
-        return DiagnosticsSnapshot(runtime_status, True, "Latest runtime diagnostics snapshot.", reader())
+        diagnostics = reader()
+        started = getattr(diagnostics, "started", None)
+        input_alive = getattr(diagnostics, "input_alive", None)
+        enabled = getattr(diagnostics, "enabled", None)
+        worker_alive = getattr(diagnostics, "worker_alive", None)
+        if input_alive is False:
+            input_status = "Stopped"
+        elif started:
+            input_status = "Active" if input_alive is True else "Started (health unavailable)"
+        else:
+            input_status = "Inactive" if started is not None else "Unavailable"
+        if input_alive is False:
+            filter_status = "Safety bypass (input hook stopped)"
+        elif worker_alive is False:
+            filter_status = "Stopped (worker unavailable)"
+        elif enabled:
+            filter_status = "Operating" if worker_alive is not False else "Stopped"
+        elif started:
+            filter_status = "Safety bypass" if getattr(diagnostics, "bypass_reason", None) else "Off"
+        else:
+            filter_status = "Off"
+        pipeline = getattr(runtime, "pipeline", None)
+        adaptation = getattr(pipeline, "adaptation_snapshot", None)
+        if callable(adaptation):
+            adaptation = adaptation()
+        return DiagnosticsSnapshot(
+            runtime_status,
+            True,
+            "Latest runtime and filter diagnostics snapshot.",
+            diagnostics,
+            input_status,
+            filter_status,
+            adaptation,
+        )
     except Exception as exc:
         return DiagnosticsSnapshot(runtime_status, False, f"Diagnostics read failed: {type(exc).__name__}: {exc}")
 
@@ -147,6 +184,8 @@ class DiagnosticsWidget(QWidget):
         snapshot: DiagnosticsSnapshot = result.value
         self.runtime_state.setText(f"Runtime status: {snapshot.runtime_status}")
         self.availability.setText(snapshot.message)
+        self.rows.addRow("Input runtime", QLabel(snapshot.input_status, self))
+        self.rows.addRow("Filter state", QLabel(snapshot.filter_status, self))
         if not snapshot.available or snapshot.diagnostics is None:
             return
         if getattr(snapshot.diagnostics, "output_faulted", False):
@@ -159,6 +198,14 @@ class DiagnosticsWidget(QWidget):
         for field, label in _DIAGNOSTIC_FIELDS:
             value = getattr(snapshot.diagnostics, field, None)
             self.rows.addRow(label, QLabel(self._format(value), self))
+        if snapshot.adaptation is not None:
+            for field, label in (
+                ("adaptive_factor", "Residual adaptive factor"),
+                ("innovation_norm_px", "Innovation magnitude (px)"),
+                ("measurement_sigma_px", "Measurement sigma (px)"),
+                ("q_scale", "Residual Q scale"),
+            ):
+                self.rows.addRow(label, QLabel(self._format(getattr(snapshot.adaptation, field, None)), self))
 
     def _clear_rows(self) -> None:
         while self.rows.rowCount():

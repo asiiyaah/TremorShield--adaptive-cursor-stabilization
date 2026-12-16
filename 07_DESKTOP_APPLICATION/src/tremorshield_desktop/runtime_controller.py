@@ -56,33 +56,64 @@ class RuntimeController:
             return self._snapshot
 
     def refresh_health(self) -> RuntimeSnapshot:
-        """Reconcile an ON snapshot with the runtime's actual enabled state."""
+        """Reconcile ON with enabled state and the runtime worker's health."""
         with self._lock:
             runtime = self._runtime
             snapshot = self._snapshot
         if snapshot.status != RuntimeStatus.ON or runtime is None:
             return snapshot
+        output_faulted = False
+        uncertain_buttons = False
+        worker_alive = None
+        input_alive = None
+        started = None
+        diagnostics_enabled = True
+        health_read_failed = False
         try:
-            if runtime.enabled:
-                return snapshot
             reader = getattr(runtime, "diagnostics", None)
             diagnostics = reader() if callable(reader) else None
+            runtime_enabled = bool(runtime.enabled)
+            worker_alive = getattr(diagnostics, "worker_alive", None)
+            input_alive = getattr(diagnostics, "input_alive", None)
+            started = getattr(diagnostics, "started", None)
+            diagnostics_enabled = getattr(diagnostics, "enabled", runtime_enabled)
             output_faulted = bool(getattr(diagnostics, "output_faulted", False))
             uncertain_buttons = bool(getattr(diagnostics, "uncertain_button_state", False))
             reason = getattr(diagnostics, "bypass_reason", None)
             output_error = getattr(diagnostics, "last_output_error", None)
+            if (
+                runtime_enabled
+                and not output_faulted
+                and not uncertain_buttons
+                and worker_alive is not False
+                and input_alive is not False
+                and started is not False
+                and diagnostics_enabled is not False
+            ):
+                return snapshot
             if output_faulted or uncertain_buttons:
                 status = RuntimeStatus.ERROR
-                detail = output_error or reason or "Output state is uncertain. Explicit recovery is required."
-            else:
+                cause = output_error or reason or "Output state is uncertain."
+                detail = f"{cause} Filtering is off and raw cursor input is passing through; explicit recovery is required."
+            elif not runtime_enabled or worker_alive is False or input_alive is False or started is False or diagnostics_enabled is False:
                 status = RuntimeStatus.BYPASS
-                detail = (
-                    f"Filtering stopped safely ({reason}); raw cursor input is passing through."
-                    if reason else "Filtering stopped safely; raw cursor input is passing through."
-                )
+                if worker_alive is False:
+                    detail = "Filtering stopped because the runtime worker is no longer running; raw cursor input is passing through. Turn stabilization on to reinitialize the runtime."
+                elif input_alive is False:
+                    detail = "Filtering stopped because the native input hook is no longer running; raw cursor input is passing through. Turn stabilization on to reinitialize the runtime."
+                elif started is False:
+                    detail = "The input runtime is no longer active; raw cursor input is passing through. Turn stabilization on to reinitialize the runtime."
+                else:
+                    detail = (
+                        f"Filtering stopped safely ({reason}); raw cursor input is passing through."
+                        if reason else "Filtering stopped safely; raw cursor input is passing through."
+                    )
+            else:
+                return snapshot
         except Exception as exc:
             status = RuntimeStatus.ERROR
             detail = f"Filtering stopped, but runtime health could not be read: {type(exc).__name__}: {exc}"
+            health_read_failed = True
 
         with self._lock:
             if self._runtime is runtime and self._snapshot.status == RuntimeStatus.ON:
@@ -90,7 +121,16 @@ class RuntimeController:
                     still_disabled = not runtime.enabled
                 except Exception:
                     still_disabled = True
-                if still_disabled:
+                if (
+                    still_disabled
+                    or worker_alive is False
+                    or input_alive is False
+                    or started is False
+                    or diagnostics_enabled is False
+                    or output_faulted
+                    or uncertain_buttons
+                    or health_read_failed
+                ):
                     self._snapshot = RuntimeSnapshot(status, detail, output_faulted or uncertain_buttons)
             return self._snapshot
 
@@ -127,6 +167,34 @@ class RuntimeController:
                         with self._lock:
                             return self._snapshot
                     runtime.start()
+                else:
+                    reader = getattr(runtime, "diagnostics", None)
+                    diagnostics = reader() if callable(reader) else None
+                    failed_worker = getattr(diagnostics, "worker_alive", None) is False
+                    failed_input = getattr(diagnostics, "input_alive", None) is False
+                    failed_runtime = getattr(diagnostics, "started", None) is False
+                    output_faulted = bool(getattr(diagnostics, "output_faulted", False))
+                    uncertain_buttons = bool(getattr(diagnostics, "uncertain_button_state", False))
+                    if (failed_worker or failed_input or failed_runtime) and not (output_faulted or uncertain_buttons):
+                        # A failed thread cannot be re-enabled in place. Release
+                        # the old runtime cleanly, then build a fresh instance
+                        # only because the user explicitly requested activation.
+                        with self._activation_gate:
+                            clean = runtime.stop()
+                        if clean is False:
+                            raise RuntimeError("Failed runtime did not confirm clean shutdown; reinitialization was stopped.")
+                        runtime = self._factory()
+                        with self._lock:
+                            if self._generation != generation or self._snapshot.status != RuntimeStatus.STARTING:
+                                cancelled = True
+                            else:
+                                cancelled = False
+                                self._runtime = runtime
+                        if cancelled:
+                            self._stop_safely(runtime)
+                            with self._lock:
+                                return self._snapshot
+                        runtime.start()
                 with self._activation_gate:
                     with self._lock:
                         cancelled = self._generation != generation or self._snapshot.status != RuntimeStatus.STARTING
@@ -140,7 +208,10 @@ class RuntimeController:
                     with self._lock:
                         if self._generation == generation and self._snapshot.status == RuntimeStatus.STARTING:
                             self._runtime = runtime
-                            self._snapshot = RuntimeSnapshot(RuntimeStatus.ON)
+                            self._snapshot = RuntimeSnapshot(
+                                RuntimeStatus.ON,
+                                "Input runtime active; filtering is enabled. Use Runtime diagnostics to confirm worker and filter health.",
+                            )
                             return self._snapshot
                         snapshot = self._snapshot
                     # A bypass requested during enable wins before this action
