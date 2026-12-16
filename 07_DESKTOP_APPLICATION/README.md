@@ -6,6 +6,8 @@ Provide the user-facing Windows tray application.
 ## Current status
 The source contains dashboard navigation and Overview, Calibration, Profiles, Settings, Diagnostics and About views; persistent settings/profile services; a lazy runtime controller; model-management/inference interfaces; and packaging definitions. Startup is OFF. Calibration capture and runtime activation require explicit actions. Closing the dashboard hides the tray application; explicit Exit shuts down. Startup registration is opt-in.
 
+On first launch, the welcome screen explains planned ML context detection and the current unavailable model state. Continuing records the acknowledgement and opens the dashboard. Later launches skip the welcome. The application never downloads a model automatically; the release deployment configuration is intentionally unset. Until an approved model and feature-window integration exist, interaction context uses the motion-feature fallback and ML is not active.
+
 When enabled, stabilization always uses automatic context-aware adaptive filtering. Users do not select the internal Kalman or EMA implementations. The Smoothing preference adjusts bounded base process and measurement noise: lower settings favor responsiveness and higher settings favor smoothing. It is not a percentage of tremor reduction. Legacy saved `filter_mode` values are ignored; other settings remain loadable.
 
 Portable desktop tests use offscreen Qt and fake native/model adapters. They do not verify Windows notification-area behavior, hooks, registry, cursor output, real model loading or physical input. Production feature-window generation and live model wiring are absent. No production model is configured.
@@ -16,7 +18,7 @@ From repository root, use the shared .venv:
 - Tests: .venv/Scripts/python.exe -B -m unittest discover -s 07_DESKTOP_APPLICATION/tests -v
 - ML interface tests: .venv/Scripts/python.exe -B -m unittest discover -s 07_DESKTOP_APPLICATION/tests -p test_ml_integration.py -v
 
-Opening the application does not install a mouse hook. Calibration capture is explicit and passes physical movement through. Do not use cursor output as a setup check.
+Opening the application does not install a mouse hook or activate stabilization. On Windows it registers the keyboard-only ON/OFF shortcut hook. Calibration capture is explicit and passes physical movement through. Do not use cursor output as a setup check.
 
 ## Packaging
 Packaging source is present at packaging/TREMORSHIELD.spec, packaging/TREMORSHIELD.iss, and repository scripts/build_desktop.ps1 and scripts/build_installer.ps1. The expected outputs are dist/TREMORSHIELD.exe and packaging/output/TREMORSHIELD-Setup.exe. Their build/install lifecycle was not verified in this audit. Inno Setup 7 is required for installer creation. Startup and desktop shortcut installer tasks are optional; stabilization remains OFF.
@@ -25,7 +27,7 @@ Packaging source is present at packaging/TREMORSHIELD.spec, packaging/TREMORSHIE
 
 Portable tests and mocked Windows APIs do not verify real system-wide hook or cursor behavior. Before treating desktop-wide stabilization as verified, run this controlled check on the target Windows account with stabilization initially OFF and emergency bypass available:
 
-Global keyboard controls are available while the dashboard is minimized or another ordinary desktop application is focused: **Ctrl+Alt+S** toggles stabilization, and **Ctrl+Alt+X** requests the emergency bypass. Both actions remain OFF by default until explicitly requested. The keyboard hook passes key events through to the focused application; if hook registration fails, the tray reports the failure and the application log records its details.
+Global keyboard controls are available while the dashboard is minimized or another ordinary desktop application is focused: **Ctrl+Alt+S** turns stabilization ON, and **Ctrl+Alt+D** turns it OFF. Stabilization remains OFF by default. The keyboard hook passes key events through to the focused application; if hook registration fails, the tray reports the failure and the application log records its details. Emergency bypass remains available through the application controls and existing safety mechanisms, with no emergency-bypass keyboard shortcut.
 
 1. Turn stabilization ON from the dashboard, confirm Overview reports the global input hook and worker healthy, and inspect Diagnostics for filtering enabled and the current context fallback.
 2. Move, click, select, and drag in Calculator, a browser, Microsoft Word, and File Explorer. Switch focus repeatedly while moving; confirm the same state remains active and keyboard input is unchanged.

@@ -76,6 +76,8 @@ class DesktopSettingsTests(unittest.TestCase):
 
     def _dispose(self, desktop):
         desktop._runtime_health_timer.stop()
+        if desktop.onboarding_dialog is not None:
+            desktop.onboarding_dialog.hide()
         for worker in tuple(desktop._workers):
             worker.wait(1500)
         for widget in (desktop.calibration_widget, desktop.profiles_widget, desktop.settings_widget):
@@ -112,6 +114,10 @@ class DesktopSettingsTests(unittest.TestCase):
         ))
         self.assertFalse(hasattr(widget, "filter_mode"))
         self.assertEqual(widget.strength_value.text(), "Smoother")
+        self.assertIn("Ctrl + Alt + S", widget.shortcut_info.text())
+        self.assertIn("Ctrl + Alt + D", widget.shortcut_info.text())
+        self.assertIn("future update", widget.ml_installation.text())
+        self.assertFalse(widget.findChild(QWidget, "downloadModel"))
 
     def test_settings_sections_scroll_without_squeezing_controls_or_hiding_actions(self):
         widget = SettingsWidget(AppSettings(), windows_startup_available=True)
@@ -127,11 +133,13 @@ class DesktopSettingsTests(unittest.TestCase):
         self.assertLess(widget.save_button.geometry().bottom(), widget.height())
         self.assertLess(widget.status.geometry().bottom(), widget.height())
         groups = widget.scroll_area.widget().findChildren(QGroupBox)
+        groups.sort(key=lambda group: group.mapTo(widget.scroll_area.widget(), group.rect().topLeft()).y())
         self.assertEqual(
             [group.title() for group in groups],
             [
                 "Application behavior",
                 "Automatic stabilization preferences",
+                "Machine learning context setup",
                 "Storage and profile location",
                 "Diagnostics and logging",
             ],

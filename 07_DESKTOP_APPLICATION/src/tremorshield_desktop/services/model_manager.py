@@ -24,9 +24,14 @@ from .ml_contract import (
 
 class ModelStatus(str, Enum):
     NOT_CONFIGURED = "not_configured"
-    NOT_DOWNLOADED = "not_downloaded"
+    NOT_AVAILABLE = "not_available"
+    # Backward-compatible name used by existing callers and tests.
+    NOT_DOWNLOADED = "not_available"
     DOWNLOADING = "downloading"
+    VERIFYING = "verifying"
+    LOADING = "loading"
     READY = "ready"
+    VERIFICATION_FAILED = "verification_failed"
     ERROR = "error"
 
 
@@ -129,7 +134,7 @@ class ModelManager:
         self._prepare_lock = Lock()
         self._status_lock = Lock()
         self._snapshot = ModelManagerSnapshot(
-            status=ModelStatus.NOT_CONFIGURED if deployment is None else ModelStatus.NOT_DOWNLOADED,
+            status=ModelStatus.NOT_CONFIGURED if deployment is None else ModelStatus.NOT_AVAILABLE,
             model_version=None if deployment is None else deployment.model_version,
             feature_schema_version=None if deployment is None else deployment.feature_schema_version,
             cache_directory=None if deployment is None else str(self.cache_directory),
@@ -169,7 +174,7 @@ class ModelManager:
                     )
                     return bundle
                 if not allow_download:
-                    self._set_status(ModelStatus.NOT_DOWNLOADED, "No compatible cached model is available offline.")
+                    self._set_status(ModelStatus.NOT_AVAILABLE, "No compatible cached model is available offline.")
                     raise ModelUnavailableError("No compatible cached model is available for offline use.")
                 if cancel_event is not None and cancel_event.is_set():
                     raise InterruptedError("Model preparation was cancelled.")
@@ -181,27 +186,35 @@ class ModelManager:
             except ModelUnavailableError:
                 raise
             except Exception as exc:
-                self._set_status(ModelStatus.ERROR, f"{type(exc).__name__}: {exc}")
+                status = ModelStatus.VERIFICATION_FAILED if isinstance(exc, ModelIntegrityError) else ModelStatus.ERROR
+                self._set_status(status, f"{type(exc).__name__}: {exc}")
                 raise
 
     def verify_bundle(self, bundle: VerifiedModelBundle) -> None:
         """Recheck the manager-issued bundle immediately before backend load."""
-        if not isinstance(bundle, VerifiedModelBundle) or self.deployment is None:
-            raise ModelIntegrityError("Only a verified bundle from the configured deployment may be loaded.")
-        expected_directory = self.cache_directory
-        expected_artifact = expected_directory.joinpath(*self.deployment.artifact_filename.split("/"))
-        if (
-            bundle.deployment_fingerprint != self.deployment.fingerprint
-            or Path(bundle.directory) != expected_directory
-            or Path(bundle.artifact_path) != expected_artifact
-        ):
-            raise ModelIntegrityError("Verified model bundle does not match the configured cache path.")
-        self._verify_directory(expected_directory)
+        try:
+            if not isinstance(bundle, VerifiedModelBundle) or self.deployment is None:
+                raise ModelIntegrityError("Only a verified bundle from the configured deployment may be loaded.")
+            expected_directory = self.cache_directory
+            expected_artifact = expected_directory.joinpath(*self.deployment.artifact_filename.split("/"))
+            if (
+                bundle.deployment_fingerprint != self.deployment.fingerprint
+                or Path(bundle.directory) != expected_directory
+                or Path(bundle.artifact_path) != expected_artifact
+            ):
+                raise ModelIntegrityError("Verified model bundle does not match the configured cache path.")
+            self._set_status(ModelStatus.VERIFYING, None)
+            self._verify_directory(expected_directory)
+            self._set_status(ModelStatus.READY, None, source="verified_cache")
+        except ModelIntegrityError as exc:
+            self._set_status(ModelStatus.VERIFICATION_FAILED, f"{type(exc).__name__}: {exc}")
+            raise
 
     def _load_compatible_cache(self) -> VerifiedModelBundle | None:
         folder = self.cache_directory
         if not folder.exists():
             return None
+        self._set_status(ModelStatus.VERIFYING, None)
         self._verify_directory(folder)
         return self._bundle(folder)
 
@@ -245,8 +258,10 @@ class ModelManager:
                 )
                 if cancel_event is not None and cancel_event.is_set():
                     raise InterruptedError("Model preparation was cancelled.")
+                self._set_status(ModelStatus.VERIFYING, None)
                 self._verify_artifact(destination, entry)
             self._write_local_manifest(staging)
+            self._set_status(ModelStatus.VERIFYING, None)
             self._verify_directory(staging)
             final = self.cache_directory
             if final.exists():

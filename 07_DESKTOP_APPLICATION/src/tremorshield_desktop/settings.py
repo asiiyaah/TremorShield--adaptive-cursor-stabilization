@@ -23,9 +23,10 @@ class AppSettings:
     filter_strength: int = 50
     profile_directory: str | None = None
     log_level: str = "INFO"
+    onboarding_completed: bool = False
 
     def __post_init__(self) -> None:
-        for name in ("start_with_windows", "minimize_to_tray", "notifications_enabled"):
+        for name in ("start_with_windows", "minimize_to_tray", "notifications_enabled", "onboarding_completed"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"{name} must be bool.")
         if isinstance(self.filter_strength, bool) or not isinstance(self.filter_strength, int):

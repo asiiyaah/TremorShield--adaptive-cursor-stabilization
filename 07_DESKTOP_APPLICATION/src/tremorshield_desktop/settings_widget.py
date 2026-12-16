@@ -176,7 +176,32 @@ class SettingsWidget(QWidget):
         logging_note.setObjectName("mutedText")
         diagnostics_layout.addWidget(logging_note)
 
-        for group in (behavior_group, stabilization_group, storage_group, diagnostics_group):
+        ml_group = QGroupBox("Machine learning context setup", content)
+        ml_layout = self._section_layout(ml_group)
+        self.ml_status = QLabel("Model not configured", ml_group)
+        self.ml_status.setObjectName("modelLifecycleStatus")
+        self.ml_message = QLabel(
+            "ML context detection is not active. Motion-feature context fallback remains in use.",
+            ml_group,
+        )
+        self.ml_message.setWordWrap(True)
+        self.ml_message.setObjectName("mutedText")
+        self.ml_installation = QLabel(
+            "Model installation will be available in a future update.", ml_group
+        )
+        self.ml_installation.setObjectName("mutedText")
+        self.shortcut_info = QLabel(
+            "Keyboard shortcuts\nCtrl + Alt + S: Turn stabilization ON\n"
+            "Ctrl + Alt + D: Turn stabilization OFF",
+            ml_group,
+        )
+        self.shortcut_info.setObjectName("mutedText")
+        ml_layout.addWidget(self.ml_status)
+        ml_layout.addWidget(self.ml_message)
+        ml_layout.addWidget(self.ml_installation)
+        ml_layout.addWidget(self.shortcut_info)
+
+        for group in (behavior_group, stabilization_group, ml_group, storage_group, diagnostics_group):
             group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
             sections.addWidget(group)
         sections.addStretch(1)
@@ -224,6 +249,21 @@ class SettingsWidget(QWidget):
         self.profile_directory.setText(settings.profile_directory or "")
         self.log_level.setCurrentText(settings.log_level)
 
+    def set_ml_status(self, status: str, message: str | None = None) -> None:
+        labels = {
+            "not_configured": "Model not configured",
+            "not_available": "Model unavailable",
+            "downloading": "Model downloading",
+            "verifying": "Verifying model integrity",
+            "loading": "Loading model",
+            "ready": "Model ready",
+            "verification_failed": "Model verification failed",
+            "error": "Model setup error",
+        }
+        self.ml_status.setText(labels.get(status, "Model unavailable"))
+        if message:
+            self.ml_message.setText(message)
+
     def candidate(self) -> AppSettings:
         profile_directory = self.profile_directory.text().strip() or None
         return AppSettings(
@@ -237,6 +277,7 @@ class SettingsWidget(QWidget):
             filter_strength=self.filter_strength.value(),
             profile_directory=profile_directory,
             log_level=self.log_level.currentText(),
+            onboarding_completed=self._settings.onboarding_completed,
         )
 
     def save(self) -> None:

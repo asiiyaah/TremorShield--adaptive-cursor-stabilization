@@ -34,6 +34,7 @@ from tremorshield_desktop.services.model_manager import (  # noqa: E402
     ModelManager,
     ModelStatus,
 )
+from tremorshield_desktop.services.model_config import MODEL_DEPLOYMENT_CONFIG  # noqa: E402
 from tremorshield_desktop.services.prediction_adapter import PredictionAdapter  # noqa: E402
 from tremorshield_filter import FilterParameters, MouseSample  # noqa: E402
 
@@ -101,6 +102,31 @@ def wait_for(predicate, timeout=1.0):
 
 
 class ModelManagerTests(unittest.TestCase):
+    def test_release_model_configuration_is_unset_until_approved(self):
+        self.assertIsNone(MODEL_DEPLOYMENT_CONFIG)
+        manager = ModelManager(MODEL_DEPLOYMENT_CONFIG)
+        self.assertEqual(manager.snapshot.status, ModelStatus.NOT_CONFIGURED)
+        with self.assertRaises(ModelUnavailableError):
+            manager.prepare(allow_download=False)
+        self.assertEqual(manager.snapshot.status, ModelStatus.NOT_CONFIGURED)
+
+    def test_artifact_integrity_checks_report_verifying_lifecycle_state(self):
+        deployment, contents = make_deployment()
+        with tempfile.TemporaryDirectory() as directory:
+            manager = ModelManager(deployment, model_directory=directory, downloader=FakeDownloader(contents))
+            observed = []
+            original_verify = manager._verify_artifact
+
+            def record_verify(path, artifact):
+                observed.append(manager.snapshot.status)
+                return original_verify(path, artifact)
+
+            manager._verify_artifact = record_verify
+            manager.prepare()
+
+        self.assertTrue(observed)
+        self.assertTrue(all(status == ModelStatus.VERIFYING for status in observed))
+
     def test_deployment_requires_pinned_revision_and_safe_relative_artifacts(self):
         with self.assertRaises(ValueError):
             TrustedArtifact("../model.bin", hashlib.sha256(b"x").hexdigest())
@@ -114,6 +140,17 @@ class ModelManagerTests(unittest.TestCase):
                 artifact_filename=deployment.artifact_filename,
                 trusted_artifacts=deployment.trusted_artifacts,
                 supported_python=deployment.supported_python,
+            )
+        with self.assertRaisesRegex(ValueError, "supported_labels"):
+            ModelDeploymentConfig(
+                repository_id=deployment.repository_id,
+                revision=deployment.revision,
+                model_version=deployment.model_version,
+                feature_schema_version=deployment.feature_schema_version,
+                artifact_filename=deployment.artifact_filename,
+                trusted_artifacts=deployment.trusted_artifacts,
+                supported_python=deployment.supported_python,
+                supported_labels=("navigation", "made_up"),
             )
 
     def test_first_download_verifies_and_caches_all_trusted_files(self):
@@ -153,7 +190,7 @@ class ModelManagerTests(unittest.TestCase):
             with self.assertRaises(ModelIntegrityError):
                 manager.prepare()
             self.assertEqual(path.read_bytes(), b"corrupt")
-            self.assertEqual(manager.snapshot.status, ModelStatus.ERROR)
+            self.assertEqual(manager.snapshot.status, ModelStatus.VERIFICATION_FAILED)
 
     def test_download_hash_mismatch_does_not_publish_cache(self):
         deployment, contents = make_deployment()
@@ -163,7 +200,7 @@ class ModelManagerTests(unittest.TestCase):
             with self.assertRaisesRegex(ModelIntegrityError, "SHA-256"):
                 manager.prepare()
             self.assertFalse(manager.cache_directory.exists())
-            self.assertEqual(manager.snapshot.status, ModelStatus.ERROR)
+            self.assertEqual(manager.snapshot.status, ModelStatus.VERIFICATION_FAILED)
             self.assertEqual(list(Path(directory).glob(".tremorshield-staging-*")), [])
 
     def test_interrupted_download_leaves_no_loadable_partial_cache(self):
@@ -194,10 +231,10 @@ class ModelManagerTests(unittest.TestCase):
     def test_default_cache_directory_uses_roaming_appdata(self):
         from tremorshield_desktop.services.model_manager import default_model_directory
 
-        with mock.patch.dict("os.environ", {"APPDATA": r"C:\Users\testuser\AppData\Roaming"}):
+        with mock.patch.dict("os.environ", {"APPDATA": r"C:\Users\tester\AppData\Roaming"}):
             self.assertEqual(
                 default_model_directory(),
-                Path(r"C:\Users\testuser\AppData\Roaming") / "TREMORSHIELD" / "models",
+                Path(r"C:\Users\tester\AppData\Roaming") / "TREMORSHIELD" / "models",
             )
 
     def test_offline_cache_reuse_and_offline_missing_model(self):
@@ -426,7 +463,7 @@ class AsyncInferenceTests(unittest.TestCase):
             adapter = PredictionAdapter(model_version="test-1", feature_schema_version="schema-test-1")
             service = AsyncInferenceService(manager, lambda: backend, adapter)
             service.start(allow_download=False)
-            self.assertTrue(wait_for(lambda: service.snapshot.state == InferenceState.ERROR))
+            self.assertTrue(wait_for(lambda: service.snapshot.state == InferenceState.VERIFICATION_FAILED))
             self.assertIn("SHA-256", service.snapshot.error)
             self.assertFalse(backend.loaded.is_set())
 

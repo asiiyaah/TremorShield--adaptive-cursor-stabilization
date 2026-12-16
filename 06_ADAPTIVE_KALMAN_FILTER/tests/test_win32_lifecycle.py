@@ -246,7 +246,7 @@ class HookLifecycleTests(unittest.TestCase):
         setter.assert_called_once()
         self.assertEqual(setter.call_args.args[0].value, ctypes.c_void_p(-4).value)
 
-    def test_global_shortcut_parser_toggles_bypasses_and_ignores_key_repeat(self):
+    def test_global_shortcut_parser_uses_explicit_on_off_chords_and_ignores_repeat(self):
         with mock.patch.object(win32, "_require_windows"):
             source = Win32MouseInputSource(mouse_hook_enabled=False, hotkey_enabled=True)
 
@@ -254,15 +254,14 @@ class HookLifecycleTests(unittest.TestCase):
         self.assertIsNone(source.process_keyboard_event(win32.VK_S, key_up=True))
         self.assertIsNone(source.process_keyboard_event(win32.VK_LCONTROL, key_up=False))
         self.assertIsNone(source.process_keyboard_event(win32.VK_LMENU, key_up=False))
-        self.assertEqual(source.process_keyboard_event(win32.VK_S, key_up=False), "toggle")
+        self.assertEqual(source.process_keyboard_event(win32.VK_S, key_up=False), "activate")
         self.assertIsNone(source.process_keyboard_event(win32.VK_S, key_up=False))
         self.assertIsNone(source.process_keyboard_event(win32.VK_S, key_up=True))
-        self.assertEqual(source.process_keyboard_event(win32.VK_S, key_up=False), "toggle")
+        self.assertEqual(source.process_keyboard_event(win32.VK_S, key_up=False), "activate")
 
-        self.assertEqual(source.process_keyboard_event(win32.VK_X, key_up=False), "bypass")
-        self.assertIsNone(source.process_keyboard_event(win32.VK_X, key_up=False))
-        self.assertIsNone(source.process_keyboard_event(win32.VK_X, key_up=True))
-        self.assertEqual(source.process_keyboard_event(win32.VK_F12, key_up=False), "bypass")
+        self.assertEqual(source.process_keyboard_event(win32.VK_D, key_up=False), "deactivate")
+        self.assertIsNone(source.process_keyboard_event(win32.VK_D, key_up=False))
+        self.assertIsNone(source.process_keyboard_event(win32.VK_D, key_up=True))
 
     def test_global_shortcut_parser_accepts_modifiers_already_held_before_hook_start(self):
         with mock.patch.object(win32, "_require_windows"):
@@ -275,7 +274,7 @@ class HookLifecycleTests(unittest.TestCase):
                 control_down=True,
                 alt_down=True,
             ),
-            "toggle",
+            "activate",
         )
 
     def test_global_shortcut_parser_does_not_trigger_on_injected_keys_or_partial_chords(self):
@@ -287,6 +286,7 @@ class HookLifecycleTests(unittest.TestCase):
         self.assertNotIn(win32.VK_S, source._held_keys)
         self.assertIsNone(source.process_keyboard_event(win32.VK_S, key_up=False))
         self.assertIsNone(source.process_keyboard_event(win32.VK_S, key_up=True))
+        self.assertIsNone(source.process_keyboard_event(win32.VK_D, key_up=False))
 
     def test_passive_test_cleanup_runs_after_assertion_error(self):
         class FakeSource:

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from .runtime_controller import RuntimeController
+from .services.model_manager import ModelManager
 from .workers import DesktopTaskResult, DesktopTaskWorker
 
 
@@ -66,21 +67,46 @@ class DiagnosticsSnapshot:
     input_status: str = "Unavailable"
     filter_status: str = "Unavailable"
     adaptation: object | None = None
+    model_status: str = "unavailable"
+    model_version: str | None = None
+    feature_schema_version: str | None = None
+    model_progress: str = "Unavailable"
+    model_error: str | None = None
 
 
-def collect_diagnostics(runtime_controller: RuntimeController) -> DiagnosticsSnapshot:
+def collect_diagnostics(
+    runtime_controller: RuntimeController,
+    model_manager: ModelManager | None = None,
+) -> DiagnosticsSnapshot:
     """Read one backend snapshot; unavailable measurements stay unavailable."""
     runtime_status = runtime_controller.refresh_health().status.value.upper()
+    model = None if model_manager is None else model_manager.snapshot
+    model_fields = {
+        "model_status": "unavailable" if model is None else model.status.value,
+        "model_version": None if model is None else model.model_version,
+        "feature_schema_version": None if model is None else model.feature_schema_version,
+        "model_progress": "Unavailable" if model is None else (
+            f"{model.bytes_received} bytes" if model.bytes_total is None
+            else f"{model.bytes_received} / {model.bytes_total} bytes"
+        ),
+        "model_error": None if model is None else model.error,
+    }
     runtime = runtime_controller.runtime
     if runtime is None:
         return DiagnosticsSnapshot(
             runtime_status,
             False,
             "Runtime has not been initialized. Native I/O diagnostics are unavailable until stabilization is explicitly started.",
+            **model_fields,
         )
     reader = getattr(runtime, "diagnostics", None)
     if not callable(reader):
-        return DiagnosticsSnapshot(runtime_status, False, "The current runtime does not expose diagnostics().")
+        return DiagnosticsSnapshot(
+            runtime_status,
+            False,
+            "The current runtime does not expose diagnostics().",
+            **model_fields,
+        )
     try:
         diagnostics = reader()
         started = getattr(diagnostics, "started", None)
@@ -115,15 +141,22 @@ def collect_diagnostics(runtime_controller: RuntimeController) -> DiagnosticsSna
             input_status,
             filter_status,
             adaptation,
+            **model_fields,
         )
     except Exception as exc:
-        return DiagnosticsSnapshot(runtime_status, False, f"Diagnostics read failed: {type(exc).__name__}: {exc}")
+        return DiagnosticsSnapshot(
+            runtime_status,
+            False,
+            f"Diagnostics read failed: {type(exc).__name__}: {exc}",
+            **model_fields,
+        )
 
 
 class DiagnosticsWidget(QWidget):
-    def __init__(self, runtime_controller: RuntimeController, parent=None):
+    def __init__(self, runtime_controller: RuntimeController, model_manager: ModelManager | None = None, parent=None):
         super().__init__(parent)
         self.runtime_controller = runtime_controller
+        self.model_manager = model_manager
         self._worker: DesktopTaskWorker | None = None
         root = QVBoxLayout(self)
         root.setContentsMargins(22, 20, 22, 20)
@@ -165,7 +198,7 @@ class DiagnosticsWidget(QWidget):
             return
         worker = DesktopTaskWorker(
             "diagnostics",
-            lambda: collect_diagnostics(self.runtime_controller),
+            lambda: collect_diagnostics(self.runtime_controller, self.model_manager),
             self,
         )
         self._worker = worker
@@ -185,6 +218,12 @@ class DiagnosticsWidget(QWidget):
         snapshot: DiagnosticsSnapshot = result.value
         self.runtime_state.setText(f"Runtime status: {snapshot.runtime_status}")
         self.availability.setText(snapshot.message)
+        self.rows.addRow("ML model lifecycle", QLabel(snapshot.model_status.replace("_", " ").title(), self))
+        self.rows.addRow("ML model version", QLabel(snapshot.model_version or "Not configured", self))
+        self.rows.addRow("Feature schema version", QLabel(snapshot.feature_schema_version or "Unavailable", self))
+        self.rows.addRow("Model transfer", QLabel(snapshot.model_progress, self))
+        if snapshot.model_error:
+            self.rows.addRow("Model lifecycle detail", QLabel(snapshot.model_error, self))
         self.rows.addRow("Input runtime", QLabel(snapshot.input_status, self))
         self.rows.addRow("Filter state", QLabel(snapshot.filter_status, self))
         if not snapshot.available or snapshot.diagnostics is None:

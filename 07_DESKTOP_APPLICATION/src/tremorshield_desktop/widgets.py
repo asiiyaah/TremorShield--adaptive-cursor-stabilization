@@ -200,6 +200,9 @@ class DashboardWindow(QMainWindow, _StatusView):
         self.mouse_input_value = self._make_status_indicator(system_layout, "Mouse input")
         self.kalman_value = self._make_status_indicator(system_layout, "Adaptive Kalman filter")
         self.context_value = self._make_status_indicator(system_layout, "Interaction context")
+        self.ml_summary = QLabel("ML model: Not configured · Context source: motion-feature fallback", overview)
+        self.ml_summary.setObjectName("mlAvailabilitySummary")
+        self.ml_summary.setWordWrap(True)
 
         profile_section = QWidget(overview)
         self.profile_section = profile_section
@@ -235,6 +238,7 @@ class DashboardWindow(QMainWindow, _StatusView):
         layout.addLayout(header)
         layout.addWidget(status_card)
         layout.addWidget(system_status)
+        layout.addWidget(self.ml_summary)
         separator = QFrame(overview)
         separator.setObjectName("overviewSeparator")
         separator.setFrameShape(QFrame.Shape.HLine)
@@ -385,12 +389,26 @@ class DashboardWindow(QMainWindow, _StatusView):
         elif pipeline is None or not hasattr(pipeline, "last_context_status"):
             self._set_indicator(self.context_value, "Unavailable", "unavailable")
         elif context in {"missing", "expired", "invalid", None}:
-            self._set_indicator(self.context_value, "Fallback", "fallback")
+            self._set_indicator(self.context_value, "Motion fallback", "fallback")
         else:
-            self._set_indicator(self.context_value, "Available", "ready")
+            source = getattr(pipeline, "last_context_source", "unavailable")
+            self._set_indicator(self.context_value, source.title(), "ready")
 
     def set_runtime_pipeline(self, pipeline) -> None:
         self._runtime_pipeline = pipeline
+
+    def set_ml_status(self, status: str, context_source: str = "motion-feature fallback") -> None:
+        display = {
+            "not_configured": "Not configured",
+            "not_available": "Unavailable",
+            "downloading": "Downloading",
+            "verifying": "Verifying",
+            "loading": "Loading",
+            "ready": "Ready",
+            "verification_failed": "Verification failed",
+            "error": "Setup error",
+        }.get(status, "Unavailable")
+        self.ml_summary.setText(f"ML model: {display} · Context source: {context_source}")
 
     def _toggle(self) -> None:
         if self._snapshot.status == RuntimeStatus.ON:

@@ -6,12 +6,12 @@ Status: prototype code and portable mock tests implemented; **native interactive
 
 The native adapter uses only Python `ctypes` and Windows APIs:
 
-- `SetWindowsHookExW(WH_MOUSE_LL)` captures mouse moves and left/right/middle button transitions. A low-level keyboard hook watches Ctrl+Alt+F12 for emergency bypass. Wheel and X-button events pass through unchanged.
+- `SetWindowsHookExW(WH_MOUSE_LL)` captures mouse moves and left/right/middle button transitions. An optional low-level keyboard hook reports non-consuming key chords to its owner. Wheel and X-button events pass through unchanged.
 - `SendInput` injects filtered virtual-desktop movement and replayed button transitions. `dwExtraInfo` carries a TremorShield tag; low-level injected flags and the tag both prevent feedback into the processing queue.
 - `GetSystemMetrics(SM_X/Y/CX/CYVIRTUALSCREEN)` obtains the signed virtual-screen rectangle. Coordinates are not clamped to the primary display.
 - `SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)` is required on both the hook and output worker threads. The adapter refuses to start if this API/context is unavailable. PMv2 is documented from Windows 10 version 1703; this repository currently states a conservative 1803+ target floor, pending a release compatibility decision. This does not prove DPI behavior on every hardware/remote-desktop topology.
 
-`WH_MOUSE_LL` is installed with a null target thread ID, so the hook observes ordinary desktop mouse input across foreground application changes; the runtime has no foreground-window or application-specific filtering. The dashboard controls this global mouse path and is not its boundary. A low-level keyboard hook is installed only for the optional Ctrl+Alt+F12 emergency bypass; its callback passes keyboard events onward and does not alter keys. This is the implementation scope, not a claim of native verification on every Windows configuration. Secure desktops (including UAC prompts and the lock screen), other sessions, integrity-level boundaries, remote desktop, and application-specific input restrictions may prevent hooks or injected output from working as expected. Run the app at an appropriate integrity level and use the explicit bypass if input behavior is uncertain.
+`WH_MOUSE_LL` is installed with a null target thread ID, so the hook observes ordinary desktop mouse input across foreground application changes; the runtime has no foreground-window or application-specific filtering. The dashboard controls this global mouse path and is not its boundary. Keyboard shortcuts pass key events onward and do not alter normal typing. The desktop application owns one keyboard hook for Ctrl+Alt+S (ON) and Ctrl+Alt+D (OFF); it does not register an emergency-bypass shortcut. This is the implementation scope, not a claim of native verification on every Windows configuration. Secure desktops (including UAC prompts and the lock screen), other sessions, integrity-level boundaries, remote desktop, and application-specific input restrictions may prevent hooks or injected output from working as expected. Use the visible emergency bypass if input behavior is uncertain.
 
 No external Windows package is added. `win32.py` is imported/constructed explicitly; importing `tremorshield_filter` or `windows_io` on non-Windows systems does not load Windows DLLs.
 
@@ -41,7 +41,7 @@ runtime = create_win32_runtime(pipeline, default_stage2_parameters())
 runtime.start()       # hooks install, filter remains disabled
 runtime.enable()      # explicitly intercept mouse move and L/R/M transitions
 runtime.disable()     # immediate bypass; future native events pass through
-# Ctrl+Alt+F12 also invokes emergency_bypass when the hotkey is enabled.
+# The desktop application owns the global ON/OFF keyboard shortcut hook.
 runtime.stop()        # fail open, unregister hooks, drain worker
 ```
 

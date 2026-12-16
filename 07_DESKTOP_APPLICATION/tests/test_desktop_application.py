@@ -18,7 +18,7 @@ sys.path.insert(0, str(DESKTOP_SRC))
 from PySide6.QtWidgets import QApplication  # noqa: E402
 from tremorshield_desktop.application import DesktopApplication, create_application  # noqa: E402
 from tremorshield_desktop.runtime_controller import RuntimeSnapshot, RuntimeStatus  # noqa: E402
-from tremorshield_desktop.settings import SettingsStore  # noqa: E402
+from tremorshield_desktop.settings import AppSettings, SettingsStore  # noqa: E402
 from tremorshield_desktop.tray import make_status_icon  # noqa: E402
 
 
@@ -109,10 +109,12 @@ class DesktopApplicationTests(unittest.TestCase):
             self.factory_calls += 1
             return self.runtime
 
+        settings_store = SettingsStore(Path(self.temp.name) / "settings.json")
+        settings_store.save(AppSettings(onboarding_completed=True))
         self.desktop = DesktopApplication(
             self.qt_app,
             runtime_factory=factory,
-            settings_store=SettingsStore(Path(self.temp.name) / "settings.json"),
+            settings_store=settings_store,
             shortcut_source_factory=shortcut_source_factory,
         )
         self.addCleanup(self._dispose_desktop)
@@ -120,6 +122,8 @@ class DesktopApplicationTests(unittest.TestCase):
     def _dispose_desktop(self):
         self.desktop._runtime_health_timer.stop()
         self.desktop._stop_global_shortcuts()
+        if self.desktop.onboarding_dialog is not None:
+            self.desktop.onboarding_dialog.hide()
         self.desktop.tray.hide()
         self.desktop.dashboard.hide()
         for worker in tuple(self.desktop._workers):
@@ -144,47 +148,103 @@ class DesktopApplicationTests(unittest.TestCase):
         self.assertIn("OFF", self.desktop.tray.tray_icon.toolTip())
         self.assertTrue(all(not make_status_icon(state).isNull() for state in RuntimeStatus))
         self.assertTrue(self.shortcut_sources[0].started)
+        self.assertIn("ML model: Not configured", self.desktop.dashboard.ml_summary.text())
+        self.assertIn("motion-feature fallback", self.desktop.dashboard.ml_summary.text())
+
+    def test_first_launch_welcome_persists_continue_and_skips_on_next_launch(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        store = SettingsStore(Path(temp.name) / "first-launch-settings.json")
+
+        first = DesktopApplication(
+            self.qt_app,
+            runtime_factory=lambda: self.fail("welcome must not initialize the runtime"),
+            settings_store=store,
+        )
+        self.addCleanup(lambda: (first.tray.hide(), first.dashboard.hide(), first.close_logging()))
+        self.assertIsNotNone(first.onboarding_dialog)
+        self.assertTrue(first.onboarding_dialog.isVisible())
+        self.assertFalse(first.dashboard.isVisible())
+        self.assertIn("Model not configured", first.onboarding_dialog.model_status.text())
+        self.assertIn("future update", first.onboarding_dialog.model_message.text())
+        self.assertFalse(store.load().onboarding_completed)
+        first.onboarding_dialog.continue_button.click()
+        self.assertTrue(store.load().onboarding_completed)
+        self.assertIsNone(first.onboarding_dialog)
+        self.assertTrue(first.dashboard.isVisible())
+        self.assertEqual(first.runtime_controller.snapshot.status, RuntimeStatus.OFF)
+        self.assertIsNone(first.runtime_controller.runtime)
+        self.assertIn("ML model: Not configured", first.dashboard.ml_summary.text())
+        first.tray.hide()
+        first.dashboard.hide()
+        first.close_logging()
+        self.qt_app.processEvents()
+
+        later = DesktopApplication(
+            self.qt_app,
+            runtime_factory=lambda: self.fail("subsequent launch must not initialize runtime"),
+            settings_store=store,
+        )
+        self.addCleanup(lambda: (later.tray.hide(), later.dashboard.hide(), later.close_logging()))
+        self.assertIsNone(later.onboarding_dialog)
+        self.assertTrue(later.dashboard.isVisible())
+        self.assertEqual(later.runtime_controller.snapshot.status, RuntimeStatus.OFF)
+        self.assertIsNone(later.runtime_controller.runtime)
+        later.tray.hide()
+        later.dashboard.hide()
+        later.close_logging()
 
     def test_global_toggle_shortcut_works_with_other_app_focused_and_syncs_state(self):
         source = self.shortcut_sources[0]
         with patch.object(self.desktop.tray.tray_icon, "showMessage") as notify:
-            source.emit("toggle", foreground_app="Calculator")
+            source.emit("activate", foreground_app="Calculator")
             self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.ON))
             self.assertEqual(self.factory_calls, 1)
             self.assertEqual(self.desktop.dashboard.status_value.text(), "ON")
             self.assertIn("ON", self.desktop.tray.tray_icon.toolTip())
             self.assertIn("Stabilization ON", notify.call_args.args[0])
 
-            source.emit("toggle", foreground_app="Microsoft Word")
+            source.emit("deactivate", foreground_app="Microsoft Word")
             self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.OFF))
             self.assertEqual(self.desktop.dashboard.status_value.text(), "OFF")
             self.assertIn("OFF", self.desktop.tray.tray_icon.toolTip())
             self.assertIn("Stabilization OFF", notify.call_args.args[0])
 
-    def test_global_emergency_bypass_is_distinct_and_notifies(self):
+    def test_emergency_bypass_control_remains_distinct_from_normal_shortcut_off(self):
         source = self.shortcut_sources[0]
-        source.emit("toggle")
+        source.emit("activate")
         self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.ON))
 
         with patch.object(self.desktop.tray.tray_icon, "showMessage") as notify:
-            source.emit("bypass", foreground_app="File Explorer")
+            self.desktop.emergency_bypass()
             self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.BYPASS))
             self.assertFalse(self.runtime.enabled)
             self.assertEqual(self.desktop.dashboard.status_value.text(), "BYPASS")
             self.assertIn("BYPASS", self.desktop.tray.tray_icon.toolTip())
-            self.assertIn("Emergency bypass active", notify.call_args.args[0])
+            self.assertFalse(notify.called)
 
-    def test_repeated_toggle_requests_do_not_create_duplicate_runtimes_and_bypass_wins(self):
+    def test_rapid_on_off_shortcuts_are_serialized_and_restore_raw_input(self):
         self.runtime.block_start = True
         source = self.shortcut_sources[0]
-        source.emit("toggle")
+        source.emit("activate")
         self.assertTrue(self.runtime.started.wait(0.5))
-        source.emit("toggle")  # A second action during STARTING is ignored.
-        source.emit("bypass")  # Emergency bypass remains available during startup.
-        self.assertTrue(self._wait_for(lambda: any(call == ("bypass", "emergency_bypass") for call in self.runtime.calls)))
+        source.emit("deactivate")
+        source.emit("activate")  # Last request wins after the active startup finishes.
         self.assertEqual(self.factory_calls, 1)
         self.runtime.release.set()
-        self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.BYPASS))
+        self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.ON))
+        self.assertEqual(self.runtime.calls.count("start"), 1)
+
+    def test_rapid_on_then_off_shortcut_during_startup_finishes_off(self):
+        self.runtime.block_start = True
+        source = self.shortcut_sources[0]
+        source.emit("activate")
+        self.assertTrue(self.runtime.started.wait(0.5))
+        source.emit("deactivate")
+        self.runtime.release.set()
+        self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.OFF))
+        self.assertFalse(self.runtime.enabled)
+        self.assertEqual(self.factory_calls, 1)
 
     def test_shortcut_hook_registration_failure_is_reported_without_starting_runtime(self):
         temp = tempfile.TemporaryDirectory()
@@ -232,12 +292,12 @@ class DesktopApplicationTests(unittest.TestCase):
 
     def test_shortcut_shutdown_failure_reports_error_and_keeps_dashboard_available(self):
         source = self.shortcut_sources[0]
-        source.emit("toggle")
+        source.emit("activate")
         self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.ON))
         self.runtime.fail_stop = True
 
         with patch.object(self.desktop.tray.tray_icon, "showMessage") as notify:
-            source.emit("toggle")
+            source.emit("deactivate")
             self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.ERROR))
 
         self.assertFalse(self.desktop._exit_requested)
@@ -273,7 +333,7 @@ class DesktopApplicationTests(unittest.TestCase):
 
         self.assertEqual(self.desktop.dashboard.mouse_input_value.text(), "Ready")
         self.assertEqual(self.desktop.dashboard.kalman_value.text(), "Active")
-        self.assertEqual(self.desktop.dashboard.context_value.text(), "Fallback")
+        self.assertEqual(self.desktop.dashboard.context_value.text(), "Motion fallback")
 
         self.runtime.enabled = False
         self.desktop._apply_snapshot(RuntimeSnapshot(RuntimeStatus.OFF))
@@ -453,6 +513,8 @@ class DesktopApplicationTests(unittest.TestCase):
             self.assertEqual(desktop._snapshot.status, RuntimeStatus.OFF)
             self.assertFalse(desktop.tray.tray_icon.toolTip().endswith("ON"))
         finally:
+            if desktop.onboarding_dialog is not None:
+                desktop.onboarding_dialog.hide()
             desktop.tray.hide()
             desktop.close_logging()
 

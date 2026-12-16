@@ -11,6 +11,7 @@ from typing import Callable, Optional, Protocol
 from .ml_contract import (
     FeatureVector,
     InferenceBackend,
+    ModelIntegrityError,
     ModelUnavailableError,
 )
 from .model_manager import ModelManager
@@ -19,10 +20,13 @@ from .prediction_adapter import PredictionAdapter
 
 class InferenceState(str, Enum):
     NOT_CONFIGURED = "not_configured"
-    NOT_DOWNLOADED = "not_downloaded"
+    NOT_AVAILABLE = "not_available"
+    NOT_DOWNLOADED = "not_available"
     DOWNLOADING = "downloading"
+    VERIFYING = "verifying"
     LOADING = "loading"
     READY = "ready"
+    VERIFICATION_FAILED = "verification_failed"
     STOPPING = "stopping"
     STOPPED = "stopped"
     ERROR = "error"
@@ -81,7 +85,7 @@ class AsyncInferenceService:
         self._state = (
             InferenceState.NOT_CONFIGURED
             if model_manager.deployment is None
-            else InferenceState.NOT_DOWNLOADED
+            else InferenceState.NOT_AVAILABLE
         )
         self._error: Optional[str] = None
         self._dropped_features = 0
@@ -90,8 +94,13 @@ class AsyncInferenceService:
     def snapshot(self) -> InferenceSnapshot:
         with self._lock:
             manager = self.model_manager.snapshot
+            state = self._state
+            if manager.status.value in {
+                "downloading", "verifying", "verification_failed",
+            }:
+                state = InferenceState(manager.status.value)
             return InferenceSnapshot(
-                state=self._state,
+                state=state,
                 model_version=manager.model_version,
                 feature_schema_version=manager.feature_schema_version,
                 model_source=manager.source,
@@ -229,7 +238,11 @@ class AsyncInferenceService:
                         self._error = self.prediction_adapter.last_error
         except Exception as exc:
             failed = True
-            if isinstance(exc, ModelUnavailableError):
+            if isinstance(exc, ModelIntegrityError):
+                with self._lock:
+                    self._state = InferenceState.VERIFICATION_FAILED
+                    self._error = f"Model verification failed: {exc}"
+            elif isinstance(exc, ModelUnavailableError):
                 self._set_error(f"Model unavailable: {exc}")
             else:
                 self._set_error(f"{type(exc).__name__}: {exc}")
@@ -244,7 +257,7 @@ class AsyncInferenceService:
             with self._lock:
                 if self._stopping.is_set():
                     self._state = InferenceState.STOPPED if not failed else InferenceState.ERROR
-                elif failed:
+                elif failed and self._state != InferenceState.VERIFICATION_FAILED:
                     self._state = InferenceState.ERROR
 
     def _on_download_progress(self, received: int, total: Optional[int]) -> None:

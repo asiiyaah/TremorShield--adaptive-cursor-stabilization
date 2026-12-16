@@ -17,6 +17,9 @@ from . import __version__
 from .runtime_controller import RuntimeController, RuntimeSnapshot, RuntimeStatus
 from .runtime_factory import DEFAULT_FILTER_PARAMETERS, create_default_runtime
 from .settings import AppSettings, SettingsStore, default_config_directory
+from .services.model_config import MODEL_DEPLOYMENT_CONFIG
+from .services.model_manager import ModelManager
+from .onboarding_widget import FirstLaunchDialog
 from .theme import apply_application_theme
 from .calibration_widget import CalibrationWidget
 from .profiles_widget import ProfilesWidget
@@ -57,6 +60,7 @@ class DesktopApplication(QObject):
         config_dir = settings_store.path.parent if settings_store is not None else default_config_directory()
         self.settings_store = settings_store or SettingsStore(config_dir / "settings.json")
         self.settings: AppSettings = self.settings_store.load()
+        self._is_first_launch = not self.settings.onboarding_completed
         if sys.platform == "win32" and getattr(sys, "frozen", False):
             try:
                 self.settings = replace(self.settings, start_with_windows=is_startup_registered())
@@ -86,6 +90,9 @@ class DesktopApplication(QObject):
             return runtime
 
         self.runtime_controller = RuntimeController(create_runtime_with_profile)
+        # The unconfigured manager reads status only; construction creates no
+        # directory, starts no worker, and never requests a model download.
+        self.model_manager = ModelManager(MODEL_DEPLOYMENT_CONFIG)
         self._snapshot = self.runtime_controller.snapshot
         self._workers: set[RuntimeActionWorker] = set()
         self._action_worker: RuntimeActionWorker | None = None
@@ -93,7 +100,9 @@ class DesktopApplication(QObject):
         self._exit_requested = False
         self.shortcut_source = None
         self._shortcut_error: str | None = None
-        self._shortcut_bypass_pending = False
+        self._shortcut_target: bool | None = None
+        self._shortcut_operation_active = False
+        self.onboarding_dialog: FirstLaunchDialog | None = None
         self._last_runtime_diagnostic_at = 0.0
         self._last_runtime_diagnostic_signature = None
         self._runtime_health_timer = QTimer(self)
@@ -115,13 +124,14 @@ class DesktopApplication(QObject):
         self.calibration_widget = CalibrationWidget(self.calibration_profiles)
         self.profiles_widget = ProfilesWidget(self.calibration_profiles)
         self.settings_widget = SettingsWidget(self.settings)
-        self.diagnostics_widget = DiagnosticsWidget(self.runtime_controller)
+        self.diagnostics_widget = DiagnosticsWidget(self.runtime_controller, self.model_manager)
         self.about_widget = AboutWidget()
         self.dashboard.set_calibration_widget(self.calibration_widget)
         self.dashboard.set_profiles_widget(self.profiles_widget)
         self.dashboard.set_settings_widget(self.settings_widget)
         self.dashboard.set_diagnostics_widget(self.diagnostics_widget)
         self.dashboard.set_about_widget(self.about_widget)
+        self._update_model_status()
         self.dashboard.profilesRequested.connect(self.open_profiles)
         self.dashboard.diagnosticsRequested.connect(self.open_diagnostics)
         self.calibration_widget.profileSaved.connect(self._on_profile_saved)
@@ -148,6 +158,16 @@ class DesktopApplication(QObject):
         self.tray.show()
         if shortcut_source_factory is not None:
             self._start_global_shortcuts(shortcut_source_factory)
+        if self._is_first_launch:
+            self.onboarding_dialog = FirstLaunchDialog()
+            self.onboarding_dialog.set_model_status(
+                self.model_manager.snapshot.status.value,
+                "ML model installation will be available in a future update.",
+            )
+            self.onboarding_dialog.continueRequested.connect(self._complete_onboarding)
+            self.onboarding_dialog.show()
+        else:
+            self.open_dashboard()
 
     @staticmethod
     def _configure_logging(config_dir: Path):
@@ -168,7 +188,7 @@ class DesktopApplication(QObject):
         self._log_handler.close()
         self._log_handler = None
 
-    def activate(self, *, from_shortcut: bool = False) -> None:
+    def activate(self, *, from_shortcut: bool = False) -> bool:
         acknowledge_output_recovery = False
         if self.runtime_controller.snapshot.recovery_required:
             answer = QMessageBox.question(
@@ -183,30 +203,74 @@ class DesktopApplication(QObject):
                     self.tray.tray_icon.showMessage(
                         "Recovery still required",
                         "Stabilization remains off until recovery is acknowledged.",
-                        QSystemTrayIcon.MessageIcon.Information,
-                        3000,
                     )
-                return
+                return False
             acknowledge_output_recovery = True
-        self._start_worker(
+        return self._start_worker(
             "activate",
             acknowledge_output_recovery=acknowledge_output_recovery,
             shortcut_notification=from_shortcut,
+            shortcut_target=True if from_shortcut else None,
         )
 
-    def deactivate(self) -> None:
-        self._start_worker("deactivate")
+    def deactivate(self, *, from_shortcut: bool = False) -> bool:
+        if from_shortcut:
+            self._set_snapshot(RuntimeSnapshot(RuntimeStatus.STARTING, "Turning stabilization off…"))
+        return self._start_worker(
+            "deactivate",
+            independent=from_shortcut,
+            shortcut_notification=from_shortcut,
+            shortcut_target=False if from_shortcut else None,
+        )
 
-    def emergency_bypass(self, *, from_shortcut: bool = False) -> None:
+    def emergency_bypass(self) -> None:
         # Run bypass independently of an activation worker. Its controller path
         # never waits for filter computation; the GUI thread remains free.
         self._set_snapshot(RuntimeSnapshot(RuntimeStatus.STARTING, "Emergency bypass requested…"))
-        self._start_worker("bypass", independent=True, shortcut_notification=from_shortcut)
+        self._start_worker("bypass", independent=True)
 
     def open_dashboard(self) -> None:
         self.dashboard.showNormal()
         self.dashboard.raise_()
         self.dashboard.activateWindow()
+
+    def _complete_onboarding(self) -> None:
+        if self.onboarding_dialog is None:
+            return
+        completed = replace(self.settings, onboarding_completed=True)
+        try:
+            self.settings_store.save(completed)
+        except Exception as exc:
+            self.onboarding_dialog.set_save_error(f"Setup could not be saved: {type(exc).__name__}: {exc}")
+            return
+        self.settings = completed
+        self.settings_widget.set_settings(completed)
+        dialog = self.onboarding_dialog
+        self.onboarding_dialog = None
+        dialog.accept()
+        dialog.deleteLater()
+        self.open_dashboard()
+
+    def _update_model_status(self) -> None:
+        snapshot = self.model_manager.snapshot
+        status = snapshot.status.value
+        if status == "not_configured":
+            message = "ML context detection is not active. Motion-feature context fallback remains in use."
+        elif status == "not_available":
+            message = "No verified model is installed. The current motion-feature fallback remains available."
+        elif snapshot.error:
+            message = snapshot.error
+        else:
+            message = "ML model lifecycle status is reported by the model manager."
+        self.dashboard.set_ml_status(status)
+        self.settings_widget.set_ml_status(status, message)
+        if self.onboarding_dialog is not None:
+            self.onboarding_dialog.set_model_status(
+                status,
+                "ML model installation will be available in a future update."
+                if status == "not_configured"
+                else message,
+            )
 
     def open_compact_panel(self) -> None:
         self.tray.open_panel()
@@ -315,9 +379,10 @@ class DesktopApplication(QObject):
         independent: bool = False,
         acknowledge_output_recovery: bool = False,
         shortcut_notification: bool = False,
-    ) -> None:
+        shortcut_target: bool | None = None,
+    ) -> bool:
         if not independent and self._action_worker is not None and self._action_worker.isRunning():
-            return
+            return False
         before_close = None
         if action == "close" and self.calibration_profiles is not None:
             before_close = self.calibration_profiles.cancel_calibration
@@ -332,6 +397,7 @@ class DesktopApplication(QObject):
             lambda result, notify=shortcut_notification: self._on_worker_completed(
                 result,
                 notify_shortcut=notify,
+                shortcut_target=shortcut_target,
             )
         )
         worker.finished.connect(lambda worker=worker: self._release_worker(worker))
@@ -343,8 +409,15 @@ class DesktopApplication(QObject):
         elif action == "deactivate":
             self._set_snapshot(RuntimeSnapshot(RuntimeStatus.STARTING, "Turning stabilization off…"))
         worker.start()
+        return True
 
-    def _on_worker_completed(self, result: RuntimeWorkerResult, *, notify_shortcut: bool = False) -> None:
+    def _on_worker_completed(
+        self,
+        result: RuntimeWorkerResult,
+        *,
+        notify_shortcut: bool = False,
+        shortcut_target: bool | None = None,
+    ) -> None:
         self._set_snapshot(result.snapshot)
         self.logger.info(
             "Runtime action %s completed with status %s",
@@ -353,10 +426,10 @@ class DesktopApplication(QObject):
         )
         if result.snapshot.detail:
             self.logger.warning("Runtime detail: %s", result.snapshot.detail)
-        if result.action == "bypass" and notify_shortcut:
-            self._shortcut_bypass_pending = False
         if notify_shortcut:
-            self._notify_shortcut_result(result.snapshot)
+            self._finish_shortcut_action(result.snapshot, shortcut_target)
+        elif self._shortcut_target is not None:
+            self._process_shortcut_target()
         if result.action == "close":
             if result.snapshot.status == RuntimeStatus.OFF:
                 self.tray.hide()
@@ -390,10 +463,10 @@ class DesktopApplication(QObject):
             self.tray.tray_icon.showMessage(
                 "Global shortcuts unavailable",
                 (
-                    "Ctrl+Alt+S and Ctrl+Alt+X could not be registered. Hook cleanup also failed; "
+                    "Ctrl+Alt+S and Ctrl+Alt+D could not be registered. Hook cleanup also failed; "
                     "see the application log."
                     if cleanup_error is not None
-                    else "Ctrl+Alt+S and Ctrl+Alt+X could not be registered. See the application log."
+                    else "Ctrl+Alt+S and Ctrl+Alt+D could not be registered. See the application log."
                 ),
                 QSystemTrayIcon.MessageIcon.Warning,
                 5000,
@@ -424,29 +497,57 @@ class DesktopApplication(QObject):
     def _on_global_shortcut(self, action: str) -> None:
         if self._exit_requested:
             return
-        if action == "toggle":
-            if self._snapshot.status == RuntimeStatus.STARTING:
-                return
-            if self._snapshot.status == RuntimeStatus.ON:
-                self._start_worker("deactivate", shortcut_notification=True)
-            else:
-                self.activate(from_shortcut=True)
-        elif action == "bypass":
-            if self._shortcut_bypass_pending:
-                return
-            self._shortcut_bypass_pending = True
-            self.emergency_bypass(from_shortcut=True)
+        if action not in {"activate", "deactivate"}:
+            self.logger.warning("Ignoring unknown global keyboard action: %s", action)
+            return
+        self._shortcut_target = action == "activate"
+        self._process_shortcut_target()
 
-    def _notify_shortcut_result(self, snapshot: RuntimeSnapshot) -> None:
+    def _process_shortcut_target(self) -> None:
+        target = self._shortcut_target
+        if target is None or self._shortcut_operation_active or self._exit_requested:
+            return
+        status = self._snapshot.status
+        if any(worker.isRunning() for worker in self._workers):
+            # Keep the latest requested state; completion will drain it.
+            return
+        if (target and status == RuntimeStatus.ON) or (not target and status == RuntimeStatus.OFF):
+            self._shortcut_target = None
+            self._notify_shortcut_result(self._snapshot, already=True)
+            return
+
+        self._shortcut_operation_active = True
+        started = (
+            self.activate(from_shortcut=True)
+            if target
+            else self.deactivate(from_shortcut=True)
+        )
+        if not started:
+            self._shortcut_operation_active = False
+            if target == self._shortcut_target:
+                self._shortcut_target = None
+            else:
+                self._process_shortcut_target()
+
+    def _finish_shortcut_action(self, snapshot: RuntimeSnapshot, target: bool | None) -> None:
+        self._shortcut_operation_active = False
+        if target is not None and target == self._shortcut_target:
+            self._shortcut_target = None
+        self._notify_shortcut_result(snapshot)
+        self._process_shortcut_target()
+
+    def _notify_shortcut_result(self, snapshot: RuntimeSnapshot, *, already: bool = False) -> None:
         if snapshot.recovery_required:
             title = "Recovery required"
             message = "Check mouse and button state before acknowledging and retrying."
         elif snapshot.status == RuntimeStatus.ON:
-            title, message = "Stabilization ON", "Context-aware cursor stabilization is active."
+            title = "Stabilization already ON" if already else "Stabilization ON"
+            message = "Context-aware cursor stabilization is active."
         elif snapshot.status == RuntimeStatus.OFF:
-            title, message = "Stabilization OFF", "Raw cursor input is passing through."
+            title = "Stabilization already OFF" if already else "Stabilization OFF"
+            message = "Raw cursor input is passing through."
         elif snapshot.status == RuntimeStatus.BYPASS:
-            title, message = "Emergency bypass active", "Raw cursor input is passing through."
+            title, message = "Filtering bypassed", "Raw cursor input is passing through."
         else:
             title = "Stabilization error"
             message = snapshot.detail or "The runtime could not confirm the requested state."
@@ -462,6 +563,8 @@ class DesktopApplication(QObject):
         if self._action_worker is worker:
             self._action_worker = None
         worker.deleteLater()
+        if self._shortcut_target is not None:
+            self._process_shortcut_target()
 
     def _set_snapshot(self, snapshot: RuntimeSnapshot) -> None:
         self.snapshotChanged.emit(snapshot)
@@ -476,14 +579,19 @@ class DesktopApplication(QObject):
     def _update_overview_diagnostics(self) -> None:
         runtime = self.runtime_controller.runtime
         diagnostics = None
+        pipeline = None
         if runtime is not None:
             reader = getattr(runtime, "diagnostics", None)
             try:
                 diagnostics = reader() if callable(reader) else None
-                self.dashboard.set_runtime_pipeline(getattr(runtime, "pipeline", None))
+                pipeline = getattr(runtime, "pipeline", None)
+                self.dashboard.set_runtime_pipeline(pipeline)
             except Exception:
                 diagnostics = None
         self.dashboard.set_runtime_diagnostics(diagnostics)
+        source = getattr(pipeline, "last_context_source", "fallback")
+        context_source = "motion-feature fallback" if source == "fallback" else source
+        self.dashboard.set_ml_status(self.model_manager.snapshot.status.value, context_source)
 
     def _log_runtime_diagnostics(self, snapshot: RuntimeSnapshot, *, force: bool = False) -> None:
         """Log coarse runtime health without recording mouse coordinates/events."""

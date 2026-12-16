@@ -29,8 +29,8 @@ WM_MBUTTONDOWN, WM_MBUTTONUP = 0x0207, 0x0208
 WM_XBUTTONDOWN, WM_XBUTTONUP = 0x020B, 0x020C
 WM_KEYDOWN, WM_SYSKEYDOWN = 0x0100, 0x0104
 WM_KEYUP, WM_SYSKEYUP = 0x0101, 0x0105
-VK_F12, VK_CONTROL, VK_MENU = 0x7B, 0x11, 0x12
-VK_S, VK_X = 0x53, 0x58
+VK_CONTROL, VK_MENU = 0x11, 0x12
+VK_S, VK_D = 0x53, 0x44
 VK_LCONTROL, VK_RCONTROL = 0xA2, 0xA3
 VK_LMENU, VK_RMENU = 0xA4, 0xA5
 _CONTROL_KEYS = {VK_CONTROL, VK_LCONTROL, VK_RCONTROL}
@@ -59,7 +59,7 @@ class HookLifecycleError(RuntimeError):
 
 
 class Win32MouseInputSource:
-    """WH_MOUSE_LL capture plus Ctrl+Alt+F12 emergency bypass hotkey.
+    """WH_MOUSE_LL capture plus optional non-consuming global key chords.
 
     The callback only snapshots the native event, timestamps it, invokes the
     runtime's enqueue-only callback and returns the hook decision. Unsupported
@@ -71,7 +71,7 @@ class Win32MouseInputSource:
         self,
         *,
         startup_timeout_s: float = 3.0,
-        hotkey_enabled: bool = True,
+        hotkey_enabled: bool = False,
         mouse_hook_enabled: bool = True,
         shortcut_callback: Optional[Callable[[str], None]] = None,
     ) -> None:
@@ -320,7 +320,7 @@ class Win32MouseInputSource:
                     vk_code = int(native.vkCode)
                     key_up = wparam in (WM_KEYUP, WM_SYSKEYUP) or bool(native.flags & 0x80)
                     injected = bool(native.flags & LLKHF_INJECTED)
-                    is_chord_key = not key_up and not injected and vk_code in (VK_S, VK_X, VK_F12)
+                    is_chord_key = not key_up and not injected and vk_code in (VK_S, VK_D)
                     action = self.process_keyboard_event(
                         vk_code,
                         key_up=key_up,
@@ -344,15 +344,6 @@ class Win32MouseInputSource:
                         except Exception:
                             # Never let client code interrupt the global hook chain.
                             pass
-                    elif action == "bypass":
-                        callback_owner = getattr(self._callback, "__self__", None)
-                        bypass = getattr(callback_owner, "emergency_bypass", None)
-                        if callable(bypass):
-                            try:
-                                bypass("emergency_hotkey_ctrl_alt_f12")
-                            except Exception:
-                                # Preserve keyboard delivery even if legacy client code fails.
-                                pass
             return user32.CallNextHookEx(None, code, wparam, lparam)
 
         mouse_proc, keyboard_proc = HOOKPROC(mouse_callback), HOOKPROC(keyboard_callback)
@@ -421,7 +412,7 @@ class Win32MouseInputSource:
             return None
         if not alt_down and not any(key in self._held_keys for key in _ALT_KEYS):
             return None
-        return {VK_S: "toggle", VK_X: "bypass", VK_F12: "bypass"}.get(vk_code)
+        return {VK_S: "activate", VK_D: "deactivate"}.get(vk_code)
 
     def _event_from_native(self, message: int, native, *, injected: bool) -> Optional[MouseIoEvent]:
         mapping = {
@@ -553,7 +544,7 @@ class Win32CursorOutput:
 def create_win32_runtime(pipeline, parameters: FilterParameters, **runtime_options) -> MouseIoRuntime:
     """Assemble the optional native capture/output around the existing pipeline."""
     return MouseIoRuntime(
-        Win32MouseInputSource(hotkey_enabled=runtime_options.pop("hotkey_enabled", True)),
+        Win32MouseInputSource(hotkey_enabled=runtime_options.pop("hotkey_enabled", False)),
         Win32CursorOutput(),
         pipeline,
         parameters,

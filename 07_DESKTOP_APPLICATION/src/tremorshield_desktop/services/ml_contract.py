@@ -100,6 +100,7 @@ class ModelDeploymentConfig:
     trusted_artifacts: tuple[TrustedArtifact, ...]
     supported_python: str
     dependency_versions: tuple[tuple[str, str], ...] = ()
+    supported_labels: tuple[str, ...] = CANONICAL_CLASS_LABELS
 
     def __post_init__(self) -> None:
         if not isinstance(self.repository_id, str) or not _REPO_RE.fullmatch(self.repository_id):
@@ -128,6 +129,14 @@ class ModelDeploymentConfig:
             for item in self.dependency_versions
         ):
             raise ValueError("dependency_versions must be (package, version) string pairs.")
+        if (
+            not isinstance(self.supported_labels, tuple)
+            or not self.supported_labels
+            or any(not isinstance(label, str) for label in self.supported_labels)
+            or len(set(self.supported_labels)) != len(self.supported_labels)
+            or any(label not in CANONICAL_CLASS_LABELS for label in self.supported_labels)
+        ):
+            raise ValueError("supported_labels must be unique canonical interaction labels.")
 
     @property
     def fingerprint(self) -> str:
@@ -140,6 +149,7 @@ class ModelDeploymentConfig:
             "trusted_artifacts": sorted((item.filename, item.sha256) for item in self.trusted_artifacts),
             "supported_python": self.supported_python,
             "dependency_versions": sorted(self.dependency_versions),
+            "supported_labels": sorted(self.supported_labels),
         }
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
 

@@ -64,6 +64,7 @@ class DesktopFilterPipeline:
         self.mode = mode
         self._personalized = None
         self._filter = self._create_filter()
+        self.last_context_source = "fallback" if mode == "context_aware" else "unavailable"
 
     def _create_filter(self):
         if self.mode == "context_aware":
@@ -89,7 +90,9 @@ class DesktopFilterPipeline:
         effective = parameters
         if self._personalized is not None and self.mode != "context_aware":
             effective = self._personalized.filter_parameters(parameters)
-        return self._filter.update(sample, effective)
+        result = self._filter.update(sample, effective)
+        self.last_context_source = result.interaction_source or "fallback"
+        return result
 
     def reset(self, reason: DiscontinuityReason = DiscontinuityReason.MANUAL_RESET) -> None:
         self._filter.reset(reason)

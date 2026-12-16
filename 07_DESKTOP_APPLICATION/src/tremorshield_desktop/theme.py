@@ -58,6 +58,7 @@ QFrame#stabilizationCard[runtimeState="error"], QFrame#stabilizationCard[runtime
 QLabel#eyebrow { color: #94a6ba; font-size: 8pt; font-weight: 700; }
 QLabel#profileName { color: #edf4fa; font-size: 11pt; font-weight: 600; }
 QLabel#systemStatusValue { color: #d6e0eb; font-size: 9pt; font-weight: 600; }
+QLabel#mlAvailabilitySummary, QLabel#modelLifecycleStatus { color: #b9c6d6; font-size: 9pt; font-weight: 600; }
 QLabel#systemStatusLabel { color: #9fb0c2; font-size: 8.5pt; }
 QLabel#statusDot[indicatorState="ready"] { color: #61e8dc; }
 QLabel#statusDot[indicatorState="off"] { color: #8493a5; }

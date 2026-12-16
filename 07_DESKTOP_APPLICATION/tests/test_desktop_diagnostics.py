@@ -168,7 +168,12 @@ class DesktopDiagnosticsTests(unittest.TestCase):
             runtime_factory=lambda: factories.append("runtime"),
             settings_store=SettingsStore(Path(temp.name) / "settings.json"),
         )
-        self.addCleanup(lambda: (desktop.tray.hide(), desktop.close_logging(), self.qt_app.processEvents()))
+        self.addCleanup(lambda: (
+            desktop.onboarding_dialog.hide() if desktop.onboarding_dialog is not None else None,
+            desktop.tray.hide(),
+            desktop.close_logging(),
+            self.qt_app.processEvents(),
+        ))
         desktop.tray.diagnostics_action.trigger()
         self.assertEqual(desktop.dashboard.tabs.currentWidget(), desktop.diagnostics_widget)
         self.assertTrue(self._wait(lambda: desktop.diagnostics_widget._worker is None))
