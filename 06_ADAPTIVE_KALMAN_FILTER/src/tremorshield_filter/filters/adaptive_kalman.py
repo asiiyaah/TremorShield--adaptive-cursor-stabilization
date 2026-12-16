@@ -26,7 +26,10 @@ class RSAKFConfig:
     initial_velocity_variance_px2_s2: float = 10_000.0
     initial_position_variance_px2: Optional[float] = None
     min_q_scale: float = 0.05
-    max_q_scale: float = 20.0
+    # Keep residual mismatch from making the cursor filter follow sustained
+    # high-frequency motion too closely. Intentional displacement responsiveness
+    # is checked against deterministic step and straight-line replays.
+    max_q_scale: float = 4.0
     min_r_scale: float = 0.25
     max_r_scale: float = 25.0
     covariance_tolerance: float = 1e-9
