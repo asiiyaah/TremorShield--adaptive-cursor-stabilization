@@ -6,6 +6,8 @@ TremorShield is an assistive technology project designed to improve computer acc
 
 **Current status:** the repository contains code through the machine-learning classification phase. The Adaptive Kalman Filter is in progress; desktop real-time processing is not completed. The website is a static preview. No cursor stabilization runtime is currently available.
 
+**Primary project handoff:** [TREMORSHIELD_MASTER_PROJECT_DOCUMENTATION.md](TREMORSHIELD_MASTER_PROJECT_DOCUMENTATION.md) consolidates the current architecture, evidence, limitations, ML integration status and next-step guidance. Phase READMEs and audit reports remain supporting records.
+
 The system aims to provide smoother, more controlled and stable cursor movement by combining machine learning-based interaction recognition with an adaptive Kalman filtering approach.
 
 Unlike conventional cursor stabilization techniques that apply the same filtering behaviour continuously, TremorShield aims to adapt cursor stabilization according to the user's movement patterns and interaction context.
