@@ -16,7 +16,7 @@ DESKTOP_SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(DESKTOP_SRC))
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
-from tremorshield_desktop.application import DesktopApplication, create_application  # noqa: E402
+from tremorshield_desktop.application import DesktopApplication, create_application, main  # noqa: E402
 from tremorshield_desktop.runtime_controller import RuntimeSnapshot, RuntimeStatus  # noqa: E402
 from tremorshield_desktop.settings import AppSettings, SettingsStore  # noqa: E402
 from tremorshield_desktop.tray import make_status_icon  # noqa: E402
@@ -681,6 +681,86 @@ class DesktopApplicationTests(unittest.TestCase):
         self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.OFF))
         self.assertFalse(self.runtime.enabled)
         self.assertFalse(self.desktop.tray.tray_icon.isVisible())
+
+    def test_application_exit_stays_available_if_runtime_cleanup_fails(self):
+        self.desktop.activate()
+        self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.ON))
+        self.runtime.fail_stop = True
+
+        with patch.object(self.desktop.application, "exit") as exit_application:
+            self.desktop.request_exit()
+            self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.ERROR))
+
+        exit_application.assert_not_called()
+        self.assertFalse(self.desktop._exit_requested)
+        self.assertTrue(self.desktop.tray.tray_icon.isVisible())
+
+    def test_application_exit_waits_until_shutdown_workers_finish(self):
+        class FakeSignal:
+            def __init__(self):
+                self.callbacks = []
+
+            def connect(self, callback):
+                self.callbacks.append(callback)
+
+            def emit(self, *args):
+                for callback in tuple(self.callbacks):
+                    callback(*args)
+
+        class DelayedFinishWorker:
+            def __init__(self, *_args, **_kwargs):
+                self.action = "close"
+                self.completed = FakeSignal()
+                self.finished = FakeSignal()
+                self.deleted = False
+
+            def start(self):
+                self.completed.emit(SimpleNamespace(
+                    action="close",
+                    snapshot=RuntimeSnapshot(RuntimeStatus.OFF),
+                ))
+
+            def wait(self, _timeout):
+                return True
+
+            def deleteLater(self):
+                self.deleted = True
+
+        class PendingSettingsWorker:
+            def __init__(self):
+                self.running = True
+                self.deleted = False
+
+            def isRunning(self):
+                return self.running
+
+            def deleteLater(self):
+                self.deleted = True
+
+        with patch("tremorshield_desktop.application.RuntimeActionWorker", DelayedFinishWorker):
+            with patch.object(self.desktop.application, "exit") as exit_application:
+                settings_worker = PendingSettingsWorker()
+                self.desktop._settings_worker = settings_worker
+                self.desktop.request_exit()
+                worker = next(iter(self.desktop._workers))
+                self.assertEqual(exit_application.call_count, 0)
+                worker.finished.emit()
+                self.assertEqual(exit_application.call_count, 0)
+                settings_worker.running = False
+                self.desktop._release_settings_worker(settings_worker)
+                exit_application.assert_called_once_with(0)
+                self.assertTrue(worker.deleted)
+                self.assertTrue(settings_worker.deleted)
+
+    def test_packaged_smoke_exits_without_completing_fresh_onboarding(self):
+        with tempfile.TemporaryDirectory() as config_directory:
+            with patch.dict(os.environ, {"APPDATA": config_directory}):
+                result = main(["TREMORSHIELD", "--packaging-smoke-test"])
+
+            self.assertEqual(result, 0)
+            self.assertFalse(
+                (Path(config_directory) / "TREMORSHIELD" / "settings.json").exists()
+            )
 
 
 if __name__ == "__main__":

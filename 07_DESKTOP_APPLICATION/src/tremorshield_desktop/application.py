@@ -349,6 +349,7 @@ class DesktopApplication(QObject):
         if self._settings_worker is worker:
             self._settings_worker = None
         worker.deleteLater()
+        self._finish_shutdown_if_idle()
 
     def request_exit(self) -> None:
         if self._exit_requested:
@@ -433,8 +434,6 @@ class DesktopApplication(QObject):
         if result.action == "close":
             if result.snapshot.status == RuntimeStatus.OFF:
                 self.tray.hide()
-                self.close_logging()
-                self.application.quit()
             else:
                 # Stay available to the user if shutdown could not be confirmed.
                 self._exit_requested = False
@@ -492,7 +491,9 @@ class DesktopApplication(QObject):
         return True
 
     def _stop_global_shortcuts_after_quit(self) -> None:
+        self.logger.info("QApplication aboutToQuit reached")
         self._stop_global_shortcuts()
+        self.close_logging()
 
     def _on_global_shortcut(self, action: str) -> None:
         if self._exit_requested:
@@ -563,8 +564,35 @@ class DesktopApplication(QObject):
         if self._action_worker is worker:
             self._action_worker = None
         worker.deleteLater()
+        self.logger.info(
+            "Runtime worker finished: action=%s, remaining=%d",
+            worker.action,
+            len(self._workers),
+        )
         if self._shortcut_target is not None:
             self._process_shortcut_target()
+        self._finish_shutdown_if_idle()
+
+    def _finish_shutdown_if_idle(self) -> None:
+        """Exit only after confirmed runtime shutdown and every Qt worker finishes."""
+        settings_worker_running = (
+            self._settings_worker is not None and self._settings_worker.isRunning()
+        )
+        if (
+            self._exit_requested
+            and self._snapshot.status == RuntimeStatus.OFF
+            and not self._workers
+            and not settings_worker_running
+        ):
+            self.logger.info("All application workers finished; exiting Qt event loop")
+            self.tray.hide()
+            self.dashboard.hide()
+            if self.onboarding_dialog is not None:
+                self.onboarding_dialog.hide()
+            # Top-level windows intentionally ignore close events to minimize
+            # to tray or keep onboarding explicit. Exit only after cleanup is
+            # confirmed, and don't ask those windows to close again.
+            self.application.exit(0)
 
     def _set_snapshot(self, snapshot: RuntimeSnapshot) -> None:
         self.snapshotChanged.emit(snapshot)
@@ -740,5 +768,6 @@ def main(argv: list[str] | None = None) -> int:
                 desktop.close_logging()
                 application.exit(11)
 
-        QTimer.singleShot(0, verify_packaged_startup)
+        # Run the smoke check after QApplication.exec() starts dispatching events.
+        QTimer.singleShot(100, verify_packaged_startup)
     return application.exec()
