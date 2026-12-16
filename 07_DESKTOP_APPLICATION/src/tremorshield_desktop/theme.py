@@ -32,9 +32,39 @@ QLabel#runtimeStatus[runtimeState="off"] { color: #a9b8ca; }
 QLabel#runtimeStatus[runtimeState="starting"] { color: #f2c36d; }
 QLabel#runtimeStatus[runtimeState="bypass"] { color: #f2c36d; }
 QLabel#runtimeStatus[runtimeState="error"] { color: #ff8288; }
+QLabel#runtimeStatus[runtimeState="recovery"] { color: #ff8288; font-size: 19pt; }
 QLabel#statusDetail, QLabel#automaticFilteringInfo, QLabel#mutedText {
     color: #b9c6d6;
 }
+QLabel#scopeBadge {
+    background: #152c35;
+    border: 1px solid #28505a;
+    border-radius: 10px;
+    color: #79d9d0;
+    font-size: 8pt;
+    font-weight: 700;
+    padding: 6px 10px;
+}
+QFrame#stabilizationCard {
+    background: #111d2c;
+    border: 1px solid #34475b;
+    border-radius: 14px;
+}
+QFrame#stabilizationCard[runtimeState="on"] { border: 1px solid #278d85; }
+QFrame#stabilizationCard[runtimeState="bypass"] { border: 1px solid #9a7944; }
+QFrame#stabilizationCard[runtimeState="error"], QFrame#stabilizationCard[runtimeState="recovery"] {
+    border: 1px solid #a34b56;
+}
+QLabel#eyebrow { color: #94a6ba; font-size: 8pt; font-weight: 700; }
+QLabel#profileName { color: #edf4fa; font-size: 11pt; font-weight: 600; }
+QLabel#systemStatusValue { color: #d6e0eb; font-size: 9pt; font-weight: 600; }
+QLabel#systemStatusLabel { color: #9fb0c2; font-size: 8.5pt; }
+QLabel#statusDot[indicatorState="ready"] { color: #61e8dc; }
+QLabel#statusDot[indicatorState="off"] { color: #8493a5; }
+QLabel#statusDot[indicatorState="fallback"] { color: #f2c36d; }
+QLabel#statusDot[indicatorState="error"] { color: #ff8288; }
+QLabel#statusDot[indicatorState="unavailable"] { color: #8493a5; }
+QFrame#overviewSeparator { color: #26384c; max-height: 1px; }
 QLabel#settingsFieldLabel { color: #d6e0eb; font-weight: 600; }
 QFrame#surfaceCard, QGroupBox {
     background: #111d2c;
@@ -60,6 +90,23 @@ QPushButton#primaryAction, QPushButton#stabilizationToggle, QPushButton#startCal
     border-color: #36c6ba;
     color: #061a20;
 }
+QPushButton#stabilizationToggle[runtimeState="recovery"] {
+    background: #9a3d49;
+    border-color: #d46773;
+    color: #fff4f4;
+}
+QPushButton#stabilizationToggle[runtimeState="recovery"]:hover { background: #b44b58; }
+QPushButton#secondaryAction, QPushButton#textAction {
+    background: transparent;
+    border-color: #344a60;
+    color: #c4d1de;
+}
+QPushButton#emergencyBypass {
+    background: transparent;
+    border-color: #62404a;
+    color: #e0afb5;
+}
+QPushButton#emergencyBypass:hover { background: #241d28; border-color: #95606a; }
 QPushButton#primaryAction:hover, QPushButton#stabilizationToggle:hover, QPushButton#startCalibration:hover, QPushButton#saveSettings:hover {
     background: #37c8bc;
 }
@@ -68,6 +115,12 @@ QPushButton#emergencyBypass, QPushButton#resetPersonalization {
     border-color: #75424d;
     color: #ffdadd;
 }
+QPushButton#emergencyBypass {
+    background: #1b202b;
+    border-color: #62404a;
+    color: #d7aab0;
+}
+QPushButton#emergencyBypass:hover { background: #28222d; border-color: #95606a; }
 QLineEdit, QComboBox, QListWidget, QStackedWidget {
     background: #0e1927;
     border: 1px solid #2c4055;

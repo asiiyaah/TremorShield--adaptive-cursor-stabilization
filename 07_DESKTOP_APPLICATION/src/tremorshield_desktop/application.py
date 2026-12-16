@@ -117,6 +117,8 @@ class DesktopApplication(QObject):
         self.dashboard.set_settings_widget(self.settings_widget)
         self.dashboard.set_diagnostics_widget(self.diagnostics_widget)
         self.dashboard.set_about_widget(self.about_widget)
+        self.dashboard.profilesRequested.connect(self.open_profiles)
+        self.dashboard.diagnosticsRequested.connect(self.open_diagnostics)
         self.calibration_widget.profileSaved.connect(self._on_profile_saved)
         self.calibration_widget.openProfilesRequested.connect(self.open_profiles)
         self.profiles_widget.profileChanged.connect(self.dashboard.set_profile_summary)

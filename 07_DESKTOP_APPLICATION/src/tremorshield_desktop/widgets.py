@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QPushButton,
+    QScrollArea,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -133,12 +134,14 @@ class DashboardWindow(QMainWindow, _StatusView):
     activateRequested = Signal()
     deactivateRequested = Signal()
     bypassRequested = Signal()
+    profilesRequested = Signal()
+    diagnosticsRequested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("TREMORSHIELD Dashboard")
         self.setObjectName("dashboardWindow")
-        self.setMinimumSize(900, 620)
+        self.setMinimumSize(760, 520)
         self._snapshot = RuntimeSnapshot(RuntimeStatus.OFF)
 
         body = QWidget(self)
@@ -147,74 +150,145 @@ class DashboardWindow(QMainWindow, _StatusView):
         self.tabs.setObjectName("dashboardNavigation")
         overview = QWidget(self.tabs)
         layout = QVBoxLayout(overview)
-        layout.setContentsMargins(32, 28, 32, 28)
-        layout.setSpacing(14)
+        layout.setContentsMargins(26, 20, 26, 20)
+        layout.setSpacing(12)
         title = QLabel("TREMORSHIELD", overview)
         title.setObjectName("brandTitle")
-        subtitle = QLabel("Cursor stabilization overview", overview)
+        subtitle = QLabel("Context-aware cursor stabilization", overview)
         subtitle.setObjectName("brandSubtitle")
+
+        header = QVBoxLayout()
+        brand = QVBoxLayout()
+        brand.setSpacing(2)
+        brand.addWidget(title)
+        brand.addWidget(subtitle)
+        header.addLayout(brand)
+        self.scope_badge = QLabel("ACROSS SUPPORTED WINDOWS APPS", overview)
+        self.scope_badge.setObjectName("scopeBadge")
+        self.scope_badge.setAccessibleName("Works across supported Windows desktop applications")
+        header.addWidget(self.scope_badge, 0, Qt.AlignmentFlag.AlignLeft)
+
         status_card = QFrame(overview)
-        status_card.setObjectName("surfaceCard")
-        status_layout = QVBoxLayout(status_card)
+        status_card.setObjectName("stabilizationCard")
+        self.status_card = status_card
+        status_card.setProperty("runtimeState", "off")
+        status_layout = QHBoxLayout(status_card)
         status_layout.setContentsMargins(22, 18, 22, 18)
-        status_layout.setSpacing(8)
+        status_layout.setSpacing(16)
+        status_copy = QVBoxLayout()
+        status_copy.setSpacing(4)
         self.status_value = QLabel("OFF", status_card)
         self.status_value.setObjectName("runtimeStatus")
         self.status_value.setAccessibleName("Runtime status")
         self.status_detail = QLabel(_StatusView._status_description(RuntimeStatus.OFF), status_card)
         self.status_detail.setWordWrap(True)
-        self.profile_value = QLabel("Profile: not loaded", status_card)
-        self.profile_value.setObjectName("statusDetail")
-        self.hook_health = QLabel("Global input hook: inactive", status_card)
-        self.worker_health = QLabel("Processing worker: inactive", status_card)
-        self.filter_health = QLabel("Filter: OFF", status_card)
-        self.context_health = QLabel("Context: unavailable while stabilization is off", status_card)
-        status_layout.addWidget(self.status_value)
-        status_layout.addWidget(self.status_detail)
-        status_layout.addWidget(self.profile_value)
-        status_layout.addWidget(self.hook_health)
-        status_layout.addWidget(self.worker_health)
-        status_layout.addWidget(self.filter_health)
-        status_layout.addWidget(self.context_health)
-        filtering_card = QFrame(overview)
-        filtering_card.setObjectName("surfaceCard")
-        filtering_layout = QVBoxLayout(filtering_card)
-        filtering_layout.setContentsMargins(22, 16, 22, 16)
-        filtering_layout.addWidget(QLabel("Automatic stabilization", filtering_card))
-        self.filtering_info = QLabel("Filtering adjusts automatically to movement and available context.", filtering_card)
-        self.filtering_info.setObjectName("automaticFilteringInfo")
-        self.filtering_info.setWordWrap(True)
-
-        filtering_layout.addWidget(self.filtering_info)
-        self.desktop_scope_info = QLabel(
-            "When enabled, the native mouse hook processes movement across the Windows desktop, including other ordinary apps. The dashboard is only for controls and status; keyboard input is not processed. See Diagnostics for hook, worker, filter and available context status.",
-            filtering_card,
-        )
-        self.desktop_scope_info.setWordWrap(True)
-        self.desktop_scope_info.setObjectName("statusDetail")
-        filtering_layout.addWidget(self.desktop_scope_info)
-        actions = QHBoxLayout()
+        status_copy.addWidget(self.status_value)
+        status_copy.addWidget(self.status_detail)
+        status_layout.addLayout(status_copy, 1)
         self.toggle_button = QPushButton("Turn stabilization ON", overview)
         self.toggle_button.setObjectName("stabilizationToggle")
-        self.toggle_button.setMinimumHeight(44)
+        self.toggle_button.setMinimumSize(214, 48)
+        self.toggle_button.setAccessibleName("Turn cursor stabilization on or off")
         self.toggle_button.clicked.connect(self._toggle)
+        status_layout.addWidget(self.toggle_button, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        system_status = QWidget(overview)
+        self.system_status = system_status
+        system_layout = QHBoxLayout(system_status)
+        system_layout.setContentsMargins(2, 0, 2, 0)
+        system_layout.setSpacing(0)
+        self.mouse_input_value = self._make_status_indicator(system_layout, "Mouse input")
+        self.kalman_value = self._make_status_indicator(system_layout, "Adaptive Kalman filter")
+        self.context_value = self._make_status_indicator(system_layout, "Interaction context")
+
+        profile_section = QWidget(overview)
+        self.profile_section = profile_section
+        profile_row = QHBoxLayout(profile_section)
+        profile_row.setContentsMargins(2, 4, 2, 4)
+        profile_copy = QVBoxLayout()
+        profile_copy.setSpacing(2)
+        profile_heading = QLabel("PROFILE", profile_section)
+        profile_heading.setObjectName("eyebrow")
+        self.profile_value = QLabel("No profile selected", profile_section)
+        self.profile_value.setObjectName("profileName")
+        profile_copy.addWidget(profile_heading)
+        profile_copy.addWidget(self.profile_value)
+        profile_row.addLayout(profile_copy)
+        profile_row.addStretch(1)
+        self.profiles_button = QPushButton("View profiles", overview)
+        self.profiles_button.setObjectName("secondaryAction")
+        self.profiles_button.clicked.connect(self.profilesRequested.emit)
+        profile_row.addWidget(self.profiles_button)
+
+        actions = QHBoxLayout()
+        self.diagnostics_button = QPushButton("Diagnostics", overview)
+        self.diagnostics_button.setObjectName("textAction")
+        self.diagnostics_button.clicked.connect(self.diagnosticsRequested.emit)
+        actions.addWidget(self.diagnostics_button)
+        actions.addStretch(1)
         self.bypass_button = QPushButton("Emergency bypass", overview)
         self.bypass_button.setObjectName("emergencyBypass")
+        self.bypass_button.setAccessibleName("Immediately stop filtering and pass through raw mouse input")
         self.bypass_button.clicked.connect(self.bypassRequested.emit)
-        actions.addWidget(self.toggle_button)
         actions.addWidget(self.bypass_button)
 
-        layout.addWidget(title)
-        layout.addWidget(subtitle)
-        layout.addSpacing(10)
+        layout.addLayout(header)
         layout.addWidget(status_card)
-        layout.addWidget(filtering_card)
+        layout.addWidget(system_status)
+        separator = QFrame(overview)
+        separator.setObjectName("overviewSeparator")
+        separator.setFrameShape(QFrame.Shape.HLine)
+        layout.addWidget(separator)
+        layout.addWidget(profile_section)
         layout.addLayout(actions)
         layout.addStretch(1)
-        self.tabs.addTab(overview, "Overview")
+
+        self.overview_scroll = QScrollArea(self.tabs)
+        self.overview_scroll.setObjectName("overviewScroll")
+        self.overview_scroll.setWidgetResizable(True)
+        self.overview_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.overview_scroll.setWidget(overview)
+        self.overview_content = overview
+        self.tabs.addTab(self.overview_scroll, "Overview")
         body_layout.addWidget(self.tabs)
         self.setCentralWidget(body)
         self.set_runtime_snapshot(self._snapshot)
+
+    @staticmethod
+    def _make_status_indicator(layout: QHBoxLayout, title: str) -> QLabel:
+        item = QWidget()
+        item.setObjectName("systemStatusItem")
+        item_layout = QVBoxLayout(item)
+        item_layout.setContentsMargins(8, 6, 12, 6)
+        item_layout.setSpacing(3)
+        heading = QHBoxLayout()
+        heading.setSpacing(7)
+        dot = QLabel("●", item)
+        dot.setObjectName("statusDot")
+        dot.setProperty("indicatorState", "unavailable")
+        label = QLabel(title, item)
+        label.setObjectName("systemStatusLabel")
+        label.setWordWrap(True)
+        label.setMinimumWidth(0)
+        value = QLabel("Unavailable", item)
+        value.setObjectName("systemStatusValue")
+        value.setAccessibleName(title)
+        heading.addWidget(dot, 0, Qt.AlignmentFlag.AlignTop)
+        heading.addWidget(label, 1)
+        item_layout.addLayout(heading)
+        item_layout.addWidget(value)
+        layout.addWidget(item, 1)
+        item.setMinimumWidth(0)
+        value._indicator_dot = dot
+        return value
+
+    @staticmethod
+    def _set_indicator(value: QLabel, text: str, state: str) -> None:
+        value.setText(text)
+        dot = value._indicator_dot
+        dot.setProperty("indicatorState", state)
+        dot.style().unpolish(dot)
+        dot.style().polish(dot)
 
     def set_calibration_widget(self, widget: QWidget) -> None:
         if self.tabs.indexOf(widget) < 0:
@@ -265,45 +339,55 @@ class DashboardWindow(QMainWindow, _StatusView):
 
     def set_profile_summary(self, profile_id: str, status: str) -> None:
         if status == "reset":
-            self.profile_value.setText("Profile: personalization reset to defaults")
+            self.profile_value.setText("Default profile")
         elif profile_id:
-            self.profile_value.setText(f"Profile: {profile_id} ({status})")
+            self.profile_value.setText(profile_id)
 
     def set_runtime_diagnostics(self, diagnostics) -> None:
         if diagnostics is None:
-            self.hook_health.setText("Global input hook: unavailable")
-            self.worker_health.setText("Processing worker: unavailable")
-            self.filter_health.setText("Filter: unavailable")
-            self.context_health.setText("Context: unavailable")
+            if self._snapshot.status == RuntimeStatus.OFF:
+                self._set_indicator(self.mouse_input_value, "Off", "off")
+                self._set_indicator(self.kalman_value, "Off", "off")
+                self._set_indicator(self.context_value, "Off", "off")
+            elif self._snapshot.status in {RuntimeStatus.BYPASS, RuntimeStatus.ERROR}:
+                self._set_indicator(self.mouse_input_value, "Unavailable", "unavailable")
+                self._set_indicator(self.kalman_value, "Paused", "error")
+                self._set_indicator(self.context_value, "Unavailable", "unavailable")
+            else:
+                self._set_indicator(self.mouse_input_value, "Unavailable", "unavailable")
+                self._set_indicator(self.kalman_value, "Unavailable", "unavailable")
+                self._set_indicator(self.context_value, "Unavailable", "unavailable")
             return
         started = getattr(diagnostics, "started", None)
         hook = getattr(diagnostics, "input_alive", None)
-        worker = getattr(diagnostics, "worker_alive", None)
         enabled = getattr(diagnostics, "enabled", None)
-        reason = getattr(diagnostics, "bypass_reason", None)
-        context = getattr(getattr(self, "_runtime_pipeline", None), "last_context_status", None)
-        self.hook_health.setText(
-            "Global input hook: active" if started and hook is True
-            else "Global input hook: stopped" if hook is False
-            else "Global input hook: inactive"
-        )
-        self.worker_health.setText(
-            "Processing worker: healthy" if worker is True
-            else "Processing worker: stopped" if worker is False
-            else "Processing worker: unavailable"
-        )
+        pipeline = getattr(self, "_runtime_pipeline", None)
+        context = getattr(pipeline, "last_context_status", None)
+        if hook is True and started:
+            self._set_indicator(self.mouse_input_value, "Ready", "ready")
+        elif hook is False:
+            self._set_indicator(self.mouse_input_value, "Stopped", "error")
+        elif self._snapshot.status == RuntimeStatus.OFF:
+            self._set_indicator(self.mouse_input_value, "Off", "off")
+        else:
+            self._set_indicator(self.mouse_input_value, "Unavailable", "unavailable")
+
         if enabled is True:
-            self.filter_health.setText("Filter: operating")
-        elif reason and self._snapshot.status in {RuntimeStatus.BYPASS, RuntimeStatus.ERROR}:
-            self.filter_health.setText(f"Filter: safety bypass ({reason})")
+            self._set_indicator(self.kalman_value, "Active", "ready")
+        elif self._snapshot.status in {RuntimeStatus.BYPASS, RuntimeStatus.ERROR}:
+            self._set_indicator(self.kalman_value, "Paused", "error")
+        elif enabled is False or self._snapshot.status == RuntimeStatus.OFF:
+            self._set_indicator(self.kalman_value, "Off", "off")
         else:
-            self.filter_health.setText("Filter: OFF")
+            self._set_indicator(self.kalman_value, "Unavailable", "unavailable")
         if self._snapshot.status == RuntimeStatus.OFF:
-            self.context_health.setText("Context: unavailable while stabilization is off")
+            self._set_indicator(self.context_value, "Off", "off")
+        elif pipeline is None or not hasattr(pipeline, "last_context_status"):
+            self._set_indicator(self.context_value, "Unavailable", "unavailable")
         elif context in {"missing", "expired", "invalid", None}:
-            self.context_health.setText("Context: motion-feature fallback; live semantic/ML context is unavailable")
+            self._set_indicator(self.context_value, "Fallback", "fallback")
         else:
-            self.context_health.setText(f"Context: {context}")
+            self._set_indicator(self.context_value, "Available", "ready")
 
     def set_runtime_pipeline(self, pipeline) -> None:
         self._runtime_pipeline = pipeline
@@ -316,6 +400,23 @@ class DashboardWindow(QMainWindow, _StatusView):
 
     def set_runtime_snapshot(self, snapshot: RuntimeSnapshot) -> None:
         _StatusView.set_runtime_snapshot(self, snapshot)
+        if snapshot.status == RuntimeStatus.ERROR and snapshot.recovery_required:
+            self.status_value.setText("RECOVERY REQUIRED")
+            self.status_value.setProperty("runtimeState", "recovery")
+            self.status_detail.setText("Review mouse and button state before acknowledging and retrying.")
+        else:
+            self.status_detail.setText({
+                RuntimeStatus.OFF: "Cursor input passes through unchanged.",
+                RuntimeStatus.STARTING: "Starting stabilization…",
+                RuntimeStatus.ON: "Context-aware stabilization is active.",
+                RuntimeStatus.BYPASS: "Filtering paused; raw cursor movement continues.",
+                RuntimeStatus.ERROR: "A runtime error stopped stabilization. See Diagnostics.",
+            }[snapshot.status])
+        self.status_value.style().unpolish(self.status_value)
+        self.status_value.style().polish(self.status_value)
+        self.status_card.setProperty("runtimeState", "recovery" if snapshot.recovery_required else snapshot.status.value)
+        self.status_card.style().unpolish(self.status_card)
+        self.status_card.style().polish(self.status_card)
         if snapshot.status == RuntimeStatus.ON:
             self.toggle_button.setText("Turn stabilization OFF")
             self.toggle_button.setEnabled(True)
@@ -329,6 +430,9 @@ class DashboardWindow(QMainWindow, _StatusView):
                 else "Turn stabilization ON"
             )
             self.toggle_button.setEnabled(True)
+        self.toggle_button.setProperty("runtimeState", "recovery" if snapshot.recovery_required else snapshot.status.value)
+        self.toggle_button.style().unpolish(self.toggle_button)
+        self.toggle_button.style().polish(self.toggle_button)
 
     def closeEvent(self, event) -> None:
         if getattr(self, "minimize_to_tray", True):

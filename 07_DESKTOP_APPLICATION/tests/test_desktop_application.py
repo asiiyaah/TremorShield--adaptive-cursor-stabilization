@@ -106,7 +106,7 @@ class DesktopApplicationTests(unittest.TestCase):
         self.assertIn("OFF", self.desktop.tray.tray_icon.toolTip())
         self.assertTrue(all(not make_status_icon(state).isNull() for state in RuntimeStatus))
 
-    def test_overview_reports_global_hook_worker_filter_and_context_fallback(self):
+    def test_overview_shows_compact_actual_health_indicators(self):
         self.runtime.enabled = True
         self.runtime.diagnostics = lambda: SimpleNamespace(
             started=True,
@@ -121,15 +121,69 @@ class DesktopApplicationTests(unittest.TestCase):
 
         self.desktop._refresh_runtime_health()
 
-        self.assertIn("Global input hook: active", self.desktop.dashboard.hook_health.text())
-        self.assertIn("Processing worker: healthy", self.desktop.dashboard.worker_health.text())
-        self.assertEqual(self.desktop.dashboard.filter_health.text(), "Filter: operating")
-        self.assertIn("motion-feature fallback", self.desktop.dashboard.context_health.text())
+        self.assertEqual(self.desktop.dashboard.mouse_input_value.text(), "Ready")
+        self.assertEqual(self.desktop.dashboard.kalman_value.text(), "Active")
+        self.assertEqual(self.desktop.dashboard.context_value.text(), "Fallback")
 
         self.runtime.enabled = False
         self.desktop._apply_snapshot(RuntimeSnapshot(RuntimeStatus.OFF))
-        self.assertEqual(self.desktop.dashboard.filter_health.text(), "Filter: OFF")
-        self.assertIn("unavailable while stabilization is off", self.desktop.dashboard.context_health.text())
+        self.assertEqual(self.desktop.dashboard.kalman_value.text(), "Off")
+        self.assertEqual(self.desktop.dashboard.context_value.text(), "Off")
+
+    def test_overview_distinguishes_off_on_error_and_recovery_required(self):
+        dashboard = self.desktop.dashboard
+
+        self.assertEqual(dashboard.status_value.text(), "OFF")
+        self.assertEqual(dashboard.status_detail.text(), "Cursor input passes through unchanged.")
+        self.assertEqual(dashboard.status_card.property("runtimeState"), "off")
+        dashboard.set_runtime_diagnostics(None)
+        self.assertEqual(dashboard.mouse_input_value.text(), "Off")
+        self.assertEqual(dashboard.kalman_value.text(), "Off")
+
+        dashboard.set_runtime_snapshot(RuntimeSnapshot(RuntimeStatus.ON))
+        self.assertEqual(dashboard.status_value.text(), "ON")
+        self.assertEqual(dashboard.status_card.property("runtimeState"), "on")
+        self.assertEqual(dashboard.toggle_button.text(), "Turn stabilization OFF")
+        dashboard.set_runtime_diagnostics(None)
+        self.assertEqual(dashboard.kalman_value.text(), "Unavailable")
+
+        dashboard.set_runtime_snapshot(RuntimeSnapshot(RuntimeStatus.ERROR, "detailed internal error"))
+        self.assertEqual(dashboard.status_value.text(), "ERROR")
+        self.assertEqual(dashboard.status_card.property("runtimeState"), "error")
+        self.assertIn("See Diagnostics", dashboard.status_detail.text())
+
+        dashboard.set_runtime_snapshot(RuntimeSnapshot(RuntimeStatus.ERROR, "output recovery", True))
+        self.assertEqual(dashboard.status_value.text(), "RECOVERY REQUIRED")
+        self.assertEqual(dashboard.status_card.property("runtimeState"), "recovery")
+        self.assertEqual(dashboard.toggle_button.text(), "Acknowledge recovery & retry")
+        dashboard.set_runtime_diagnostics(None)
+        self.assertEqual(dashboard.kalman_value.text(), "Paused")
+        self.assertEqual(dashboard.mouse_input_value.text(), "Unavailable")
+
+    def test_overview_layout_resizes_without_overlapping_primary_sections(self):
+        dashboard = self.desktop.dashboard
+        dashboard.show()
+        for width, height in ((760, 520), (900, 620), (1200, 800)):
+            with self.subTest(size=(width, height)):
+                dashboard.resize(width, height)
+                self.qt_app.processEvents()
+                self.assertGreater(dashboard.overview_scroll.viewport().width(), 0)
+                self.assertGreater(dashboard.overview_scroll.viewport().height(), 0)
+                self.assertGreater(dashboard.status_card.width(), 0)
+                self.assertEqual(dashboard.overview_scroll.horizontalScrollBar().maximum(), 0)
+                for first, second in (
+                    (dashboard.status_card, dashboard.system_status),
+                    (dashboard.system_status, dashboard.profile_section),
+                    (dashboard.profile_section, dashboard.bypass_button),
+                ):
+                    self.assertFalse(first.geometry().intersects(second.geometry()))
+
+    def test_overview_navigation_buttons_open_profiles_and_diagnostics(self):
+        self.desktop.dashboard.profiles_button.click()
+        self.assertEqual(self.desktop.dashboard.tabs.tabText(self.desktop.dashboard.tabs.currentIndex()), "Profiles")
+        self.desktop.dashboard.tabs.setCurrentIndex(0)
+        self.desktop.dashboard.diagnostics_button.click()
+        self.assertEqual(self.desktop.dashboard.tabs.tabText(self.desktop.dashboard.tabs.currentIndex()), "Diagnostics")
 
     def test_runtime_log_records_health_without_mouse_coordinates(self):
         self.runtime.diagnostics = lambda: SimpleNamespace(
@@ -184,7 +238,8 @@ class DesktopApplicationTests(unittest.TestCase):
 
         self.assertEqual(self.desktop._snapshot.status, RuntimeStatus.BYPASS)
         self.assertEqual(self.desktop.dashboard.status_value.text(), "BYPASS")
-        self.assertIn("processing_delay_bypass", self.desktop.dashboard.status_detail.text())
+        self.assertEqual(self.desktop.dashboard.status_detail.text(), "Filtering paused; raw cursor movement continues.")
+        self.assertEqual(self.desktop.dashboard.kalman_value.text(), "Paused")
         self.assertIn("BYPASS", self.desktop.tray.tray_icon.toolTip())
 
     def test_output_recovery_requires_user_confirmation_before_acknowledgement(self):
