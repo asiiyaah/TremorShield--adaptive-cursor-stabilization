@@ -19,6 +19,14 @@ The reference files exist in this checkout:
 
 `load_ml_schema()` verifies the feature-list SHA-256 declared by `ml_schema.json`, exact four-class labels/mapping, and window configuration. Focused tests confirm the 46 implementation output names, `feature_columns.json`, and `training_metadata.json` use the same order. This is code/schema agreement; it does not authenticate upstream dataset lineage or model provenance.
 
+### Input validation added in API 1.0.0
+
+- `timestamp_unit` applies to `timestamp`. When `time_column="elapsed_sec"`, values are already seconds and the API requires `timestamp_unit="seconds"`; the contradictory milliseconds declaration raises `FeatureInputError`. Timestamp seconds, timestamp milliseconds, and equivalent elapsed-second inputs have regression tests for matching boundaries and feature vectors. The underlying offline dataset-generation path and its timestamp behavior are unchanged.
+- The prepared-array entry point requires `elapsed_sec`, checks every supplied per-event array is one-dimensional and the supplied arrays have equal lengths, checks the requested slice bounds before extraction, and requires finite elapsed values throughout that slice. Other derived arrays remain optional at this low-level compatibility boundary because the existing offline implementation treats absent series as empty and produces its established NaN/zero summaries. NaN feature outputs remain valid; no padding or imputation is introduced.
+- `FeatureWindow` now rejects nonfinite boundaries/duration, negative duration, reversed bounds, booleans/non-integers/negative event counts, blank coordinate units, and infinite or nonnumeric feature values. NaN feature values remain permitted. Canonical API/schema versions and feature order are still checked exactly.
+- The public DataFrame entry point reports empty input as `incomplete`, rejects missing required event/kinematic columns and mixed optional participant/session/trial/task/condition identifiers, and wraps malformed timestamp input in a clear `FeatureInputError`. Batch sorting and equal-timestamp handling remain legacy-compatible.
+- Tests exercise the legacy DataFrame reference, optimized array implementation, and public API against static golden values. The fixtures remain regression evidence derived from the legacy reference, not independent scientific validation.
+
 ### Upstream event enrichment used by the corrected generation
 
 The enriched input to windowing is constructed before feature-window extraction:
@@ -148,7 +156,7 @@ Zero-path semantics differ by feature and are deliberate legacy behavior: straig
 
 Tests compare the fixture against the old DataFrame reference exactly for accepted window metadata and with zero tolerance for the static source values (NaN matched as NaN). The new public API is compared to those same stored vectors, with exact count/order and NaN checks and 1e-12 floating comparison. Existing `tests/test_data_ml_contracts.py` separately compares old DataFrame extraction with the optimized array path and tests condition boundaries and dataset output in temporary directories. No canonical output dataset was regenerated.
 
-The golden vectors prove behavior on those fixtures only. They do not constitute independent scientific validation, all-input correctness, model accuracy, or desktop feature parity. They are intentionally derived from the legacy implementation and should be reviewed by an ML owner before being used as a cross-language or production acceptance fixture.
+The golden vectors prove behavior on those fixtures only. They do not constitute independent scientific validation, all-input correctness, model accuracy, or desktop feature parity. They are intentionally derived from the legacy implementation and should be reviewed by an ML owner before being used as a cross-language or production acceptance fixture. Task 4 validation regressions passed 17 focused feature tests and the related data-contract, artifact, inference, and experiment contract suites; this remains offline API evidence only.
 
 ## Proposed future desktop adapter contract (not implemented)
 

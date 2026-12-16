@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import importlib.util
 import json
 import math
@@ -18,7 +19,9 @@ sys.path.insert(0, str(COMMON))
 
 from feature_extraction import (  # noqa: E402
     FEATURE_EXTRACTION_API_VERSION,
+    FeatureWindow,
     FeatureInputError,
+    extract_prepared_feature_window,
     extract_trial_feature_windows,
 )
 from schema import load_ml_schema  # noqa: E402
@@ -167,18 +170,125 @@ class CanonicalFeatureExtractionTests(unittest.TestCase):
         milliseconds = extract_trial_feature_windows(milliseconds_frame, timestamp_unit="milliseconds")
         self.assertEqual(len(seconds.windows), len(milliseconds.windows))
         for left, right in zip(seconds.windows, milliseconds.windows):
+            self.assertEqual(left.window_start_sec, right.window_start_sec)
+            self.assertEqual(left.window_end_sec, right.window_end_sec)
             np.testing.assert_allclose(
                 left.values, right.values, rtol=1e-12, atol=1e-12, equal_nan=True
             )
+
+    def test_timestamp_unit_contract_and_equivalent_elapsed_seconds(self):
+        fixture = next(case for case in self.fixtures["cases"] if case["name"] == "irregular_negative")
+        timestamp_frame = pd.DataFrame(fixture["input_rows"])
+        from_timestamp = extract_trial_feature_windows(
+            timestamp_frame, timestamp_unit="seconds", time_column="timestamp"
+        )
+        prepared = reference_windowing._prepare_trial_for_windowing(
+            timestamp_frame, "seconds", "timestamp"
+        )
+        elapsed_frame = prepared.drop(columns=["timestamp"]).copy()
+        from_elapsed = extract_trial_feature_windows(
+            elapsed_frame, timestamp_unit="seconds", time_column="elapsed_sec"
+        )
+        self.assertEqual(len(from_timestamp.windows), len(from_elapsed.windows))
+        for left, right in zip(from_timestamp.windows, from_elapsed.windows):
+            self.assertEqual(
+                (left.window_start_sec, left.window_end_sec),
+                (right.window_start_sec, right.window_end_sec),
+            )
+            np.testing.assert_allclose(left.values, right.values, rtol=0, atol=0, equal_nan=True)
+        with self.assertRaisesRegex(FeatureInputError, "elapsed_sec is already expressed in seconds"):
+            extract_trial_feature_windows(
+                elapsed_frame, timestamp_unit="milliseconds", time_column="elapsed_sec"
+            )
+
+    def _prepared_arrays(self, fixture_name="navigation"):
+        fixture = next(case for case in self.fixtures["cases"] if case["name"] == fixture_name)
+        prepared = reference_windowing._prepare_trial_for_windowing(
+            pd.DataFrame(fixture["input_rows"]), "seconds", "timestamp"
+        )
+        return reference_windowing._prepare_feature_arrays(prepared)
+
+    def _extract_prepared(self, arrays, start=0, stop=5):
+        return extract_prepared_feature_window(
+            arrays, start, stop, window_start_sec=0.0, window_end_sec=0.5,
+            coordinate_unit="normalized viewport fraction",
+        )
+
+    def test_prepared_array_bounds_and_slice_validation(self):
+        arrays = self._prepared_arrays()
+        for start, stop, message in (
+            (-1, 2, r"nonempty \[start, stop\)"),
+            (3, 3, r"nonempty \[start, stop\)"),
+            (4, 2, r"nonempty \[start, stop\)"),
+        ):
+            with self.subTest(start=start, stop=stop):
+                with self.assertRaisesRegex(FeatureInputError, message):
+                    self._extract_prepared(arrays, start, stop)
+        with self.assertRaisesRegex(FeatureInputError, "exceeds prepared array length"):
+            self._extract_prepared(arrays, 0, 6)
+
+    def test_prepared_array_presence_lengths_and_elapsed_validation(self):
+        arrays = self._prepared_arrays()
+        missing = dict(arrays)
+        del missing["elapsed_sec"]
+        with self.assertRaisesRegex(FeatureInputError, "elapsed_sec"):
+            self._extract_prepared(missing)
+
+        mismatched = dict(arrays)
+        mismatched["observed_x"] = mismatched["observed_x"][:-1]
+        with self.assertRaisesRegex(FeatureInputError, "consistent lengths"):
+            self._extract_prepared(mismatched)
+
+        nonfinite = dict(arrays)
+        nonfinite["elapsed_sec"] = nonfinite["elapsed_sec"].copy()
+        nonfinite["elapsed_sec"][2] = np.inf
+        with self.assertRaisesRegex(FeatureInputError, "elapsed_sec must be finite"):
+            self._extract_prepared(nonfinite, 0, 5)
+
+        malformed = dict(arrays)
+        malformed["velocity_observed"] = np.ones((5, 1))
+        with self.assertRaisesRegex(FeatureInputError, "one-dimensional"):
+            self._extract_prepared(malformed)
+
+    def test_prepared_array_nan_feature_semantics_remain_valid(self):
+        arrays = self._prepared_arrays("zero_path_idle")
+        result = self._extract_prepared(arrays, 0, len(arrays["elapsed_sec"]))
+        self.assertTrue(math.isnan(result.as_mapping()["path_straightness"]))
+
+    def test_feature_window_metadata_validation(self):
+        valid = extract_trial_feature_windows(
+            pd.DataFrame(self.fixtures["cases"][0]["input_rows"]),
+            timestamp_unit="seconds",
+        ).windows[0]
+        for field, value, message in (
+            ("window_start_sec", np.inf, "finite seconds"),
+            ("window_end_sec", np.nan, "finite seconds"),
+            ("observed_duration_sec", np.inf, "finite and nonnegative"),
+            ("observed_duration_sec", -0.1, "finite and nonnegative"),
+            ("event_count", True, "nonnegative integer"),
+            ("event_count", 1.5, "nonnegative integer"),
+            ("event_count", -1, "nonnegative integer"),
+            ("coordinate_unit", "  ", "coordinate_unit must be explicit"),
+            ("values", tuple(np.inf if i == 0 else v for i, v in enumerate(valid.values)),
+             "never infinite"),
+            ("window_end_sec", valid.window_start_sec - 1, "precedes its start"),
+        ):
+            with self.subTest(field=field, value=value):
+                with self.assertRaisesRegex(FeatureInputError, message):
+                    replace(valid, **{field: value})
+        nan_values = tuple(np.nan if i == 0 else v for i, v in enumerate(valid.values))
+        self.assertTrue(math.isnan(replace(valid, values=nan_values).values[0]))
 
     def test_empty_one_event_and_coalesced_incomplete_inputs_are_explicit(self):
         case = next(item for item in self.fixtures["cases"] if item["name"] == "navigation")
         frame = pd.DataFrame(case["input_rows"])
         columns = list(frame.columns)
         empty = extract_trial_feature_windows(pd.DataFrame(columns=columns), timestamp_unit="seconds")
+        empty_without_columns = extract_trial_feature_windows(pd.DataFrame(), timestamp_unit="seconds")
         one = extract_trial_feature_windows(frame.iloc[:1], timestamp_unit="seconds")
         after_coalescing = extract_trial_feature_windows(frame.iloc[[0, 2, 3, 4]], timestamp_unit="seconds")
         self.assertEqual(empty.status, "incomplete")
+        self.assertEqual(empty_without_columns.status, "incomplete")
         self.assertEqual(one.status, "incomplete")
         self.assertEqual(after_coalescing.status, "incomplete")
         self.assertEqual(empty.windows, ())
