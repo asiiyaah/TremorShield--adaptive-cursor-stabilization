@@ -28,7 +28,13 @@ WM_RBUTTONDOWN, WM_RBUTTONUP = 0x0204, 0x0205
 WM_MBUTTONDOWN, WM_MBUTTONUP = 0x0207, 0x0208
 WM_XBUTTONDOWN, WM_XBUTTONUP = 0x020B, 0x020C
 WM_KEYDOWN, WM_SYSKEYDOWN = 0x0100, 0x0104
+WM_KEYUP, WM_SYSKEYUP = 0x0101, 0x0105
 VK_F12, VK_CONTROL, VK_MENU = 0x7B, 0x11, 0x12
+VK_S, VK_X = 0x53, 0x58
+VK_LCONTROL, VK_RCONTROL = 0xA2, 0xA3
+VK_LMENU, VK_RMENU = 0xA4, 0xA5
+_CONTROL_KEYS = {VK_CONTROL, VK_LCONTROL, VK_RCONTROL}
+_ALT_KEYS = {VK_MENU, VK_LMENU, VK_RMENU}
 LLMHF_INJECTED, LLMHF_LOWER_IL_INJECTED = 0x01, 0x02
 LLKHF_INJECTED = 0x10
 MOUSEEVENTF_MOVE = 0x0001
@@ -61,12 +67,27 @@ class Win32MouseInputSource:
     PER_MONITOR_AWARE_V2 when Windows provides the API.
     """
 
-    def __init__(self, *, startup_timeout_s: float = 3.0, hotkey_enabled: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        startup_timeout_s: float = 3.0,
+        hotkey_enabled: bool = True,
+        mouse_hook_enabled: bool = True,
+        shortcut_callback: Optional[Callable[[str], None]] = None,
+    ) -> None:
         _require_windows()
         if startup_timeout_s <= 0:
             raise ValidationError("startup_timeout_s must be positive.")
         self.startup_timeout_s = startup_timeout_s
         self.hotkey_enabled = bool(hotkey_enabled)
+        if not isinstance(mouse_hook_enabled, bool):
+            raise ValidationError("mouse_hook_enabled must be bool.")
+        if not mouse_hook_enabled and not self.hotkey_enabled:
+            raise ValidationError("At least one Windows hook must be enabled.")
+        if shortcut_callback is not None and not callable(shortcut_callback):
+            raise ValidationError("shortcut_callback must be callable or None.")
+        self.mouse_hook_enabled = mouse_hook_enabled
+        self.shortcut_callback = shortcut_callback
         self._callback: Optional[Callable[[MouseIoEvent], bool]] = None
         self._thread: Optional[Thread] = None
         self._ready = Event()
@@ -84,6 +105,7 @@ class Win32MouseInputSource:
         self._thread_id: Optional[int] = None
         self._sequence = 0
         self._pressed: set[str] = set()
+        self._held_keys: set[int] = set()
         self.dpi_awareness_applied: Optional[bool] = None
 
     @property
@@ -232,18 +254,19 @@ class Win32MouseInputSource:
             self._state_changed.notify_all()
         if self._stop_requested.is_set():
             return
-        awareness = getattr(user32, "SetThreadDpiAwarenessContext", None)
-        if awareness is None:
-            self.dpi_awareness_applied = False
-            raise OSError("Per-monitor DPI awareness API is unavailable; refusing ambiguous coordinates.")
-        awareness.argtypes = (ctypes.c_void_p,)
-        awareness.restype = ctypes.c_void_p
-        try:
-            _enter_per_monitor_v2(awareness)
-        except OSError:
-            self.dpi_awareness_applied = False
-            raise
-        self.dpi_awareness_applied = True
+        if self.mouse_hook_enabled:
+            awareness = getattr(user32, "SetThreadDpiAwarenessContext", None)
+            if awareness is None:
+                self.dpi_awareness_applied = False
+                raise OSError("Per-monitor DPI awareness API is unavailable; refusing ambiguous coordinates.")
+            awareness.argtypes = (ctypes.c_void_p,)
+            awareness.restype = ctypes.c_void_p
+            try:
+                _enter_per_monitor_v2(awareness)
+            except OSError:
+                self.dpi_awareness_applied = False
+                raise
+            self.dpi_awareness_applied = True
 
         class MSLLHOOKSTRUCT(ctypes.Structure):
             _fields_ = [
@@ -289,24 +312,59 @@ class Win32MouseInputSource:
                     self._callback_ns.append(perf_counter_ns() - started_ns)
 
         def keyboard_callback(code, wparam, lparam):
-            if code >= 0 and self.hotkey_enabled and wparam in (WM_KEYDOWN, WM_SYSKEYDOWN):
+            if code >= 0 and self.hotkey_enabled and wparam in (
+                WM_KEYDOWN, WM_SYSKEYDOWN, WM_KEYUP, WM_SYSKEYUP,
+            ):
                 native = ctypes.cast(lparam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
-                if not native.flags & LLKHF_INJECTED and native.vkCode == VK_F12:
-                    if user32.GetAsyncKeyState(VK_CONTROL) & 0x8000 and user32.GetAsyncKeyState(VK_MENU) & 0x8000:
+                try:
+                    vk_code = int(native.vkCode)
+                    key_up = wparam in (WM_KEYUP, WM_SYSKEYUP) or bool(native.flags & 0x80)
+                    injected = bool(native.flags & LLKHF_INJECTED)
+                    is_chord_key = not key_up and not injected and vk_code in (VK_S, VK_X, VK_F12)
+                    action = self.process_keyboard_event(
+                        vk_code,
+                        key_up=key_up,
+                        injected=injected,
+                        control_down=any(
+                            user32.GetAsyncKeyState(key) & 0x8000
+                            for key in (VK_CONTROL, VK_LCONTROL, VK_RCONTROL)
+                        ) if is_chord_key else False,
+                        alt_down=any(
+                            user32.GetAsyncKeyState(key) & 0x8000
+                            for key in (VK_MENU, VK_LMENU, VK_RMENU)
+                        ) if is_chord_key else False,
+                    )
+                except Exception:
+                    # A diagnostic/input-state problem must never block typing.
+                    return user32.CallNextHookEx(None, code, wparam, lparam)
+                if action is not None:
+                    if self.shortcut_callback is not None:
+                        try:
+                            self.shortcut_callback(action)
+                        except Exception:
+                            # Never let client code interrupt the global hook chain.
+                            pass
+                    elif action == "bypass":
                         callback_owner = getattr(self._callback, "__self__", None)
                         bypass = getattr(callback_owner, "emergency_bypass", None)
                         if callable(bypass):
-                            bypass("emergency_hotkey_ctrl_alt_f12")
+                            try:
+                                bypass("emergency_hotkey_ctrl_alt_f12")
+                            except Exception:
+                                # Preserve keyboard delivery even if legacy client code fails.
+                                pass
             return user32.CallNextHookEx(None, code, wparam, lparam)
 
         mouse_proc, keyboard_proc = HOOKPROC(mouse_callback), HOOKPROC(keyboard_callback)
         module = kernel32.GetModuleHandleW(None)
-        mouse_hook = user32.SetWindowsHookExW(WH_MOUSE_LL, mouse_proc, module, 0)
-        if not mouse_hook:
-            raise ctypes.WinError(ctypes.get_last_error())
+        mouse_hook = None
         keyboard_hook = None
         primary_error = None
         try:
+            if self.mouse_hook_enabled:
+                mouse_hook = user32.SetWindowsHookExW(WH_MOUSE_LL, mouse_proc, module, 0)
+                if not mouse_hook:
+                    raise ctypes.WinError(ctypes.get_last_error())
             if self.hotkey_enabled:
                 keyboard_hook = user32.SetWindowsHookExW(WH_KEYBOARD_LL, keyboard_proc, module, 0)
                 if not keyboard_hook:
@@ -340,6 +398,31 @@ class Win32MouseInputSource:
         if primary_error is not None:
             raise primary_error
 
+    def process_keyboard_event(
+        self,
+        vk_code: int,
+        *,
+        key_up: bool,
+        injected: bool = False,
+        control_down: bool = False,
+        alt_down: bool = False,
+    ) -> Optional[str]:
+        """Return a global action only for the first down edge of its chord."""
+        if injected:
+            return None
+        vk_code = int(vk_code)
+        if key_up:
+            self._held_keys.discard(vk_code)
+            return None
+        if vk_code in self._held_keys:
+            return None  # Ignore auto-repeat until a matching key-up arrives.
+        self._held_keys.add(vk_code)
+        if not control_down and not any(key in self._held_keys for key in _CONTROL_KEYS):
+            return None
+        if not alt_down and not any(key in self._held_keys for key in _ALT_KEYS):
+            return None
+        return {VK_S: "toggle", VK_X: "bypass", VK_F12: "bypass"}.get(vk_code)
+
     def _event_from_native(self, message: int, native, *, injected: bool) -> Optional[MouseIoEvent]:
         mapping = {
             WM_MOUSEMOVE: "move",
@@ -372,6 +455,26 @@ class Win32MouseInputSource:
             injected=injected,
             extra_info=int(native.dwExtraInfo),
         )
+
+
+class Win32GlobalKeyboardShortcutSource:
+    """Own one global keyboard hook without starting mouse capture/output."""
+
+    def __init__(self, callback: Callable[[str], None], *, startup_timeout_s: float = 3.0) -> None:
+        if not callable(callback):
+            raise ValidationError("callback must be callable.")
+        self._source = Win32MouseInputSource(
+            startup_timeout_s=startup_timeout_s,
+            hotkey_enabled=True,
+            mouse_hook_enabled=False,
+            shortcut_callback=callback,
+        )
+
+    def start(self) -> None:
+        self._source.start(lambda _event: False)
+
+    def stop(self) -> None:
+        self._source.stop()
 
 
 class Win32CursorOutput:

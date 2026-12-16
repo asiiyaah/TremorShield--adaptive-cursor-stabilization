@@ -10,7 +10,7 @@ from time import monotonic
 
 from PySide6.QtCore import QObject, Signal, QTimer
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QSystemTrayIcon
 from PySide6 import QtSvg  # noqa: F401  # Load Qt SVG support for the brand icon.
 
 from . import __version__
@@ -36,6 +36,7 @@ class DesktopApplication(QObject):
     """Own the Qt tray, dashboard and background runtime workers."""
 
     snapshotChanged = Signal(object)
+    globalShortcutRequested = Signal(str)
 
     def __init__(
         self,
@@ -44,6 +45,7 @@ class DesktopApplication(QObject):
         runtime_factory=None,
         settings_store: SettingsStore | None = None,
         startup_registration=set_startup_registration,
+        shortcut_source_factory=None,
     ):
         super().__init__(application)
         self.application = application
@@ -89,6 +91,9 @@ class DesktopApplication(QObject):
         self._action_worker: RuntimeActionWorker | None = None
         self._settings_worker: DesktopTaskWorker | None = None
         self._exit_requested = False
+        self.shortcut_source = None
+        self._shortcut_error: str | None = None
+        self._shortcut_bypass_pending = False
         self._last_runtime_diagnostic_at = 0.0
         self._last_runtime_diagnostic_signature = None
         self._runtime_health_timer = QTimer(self)
@@ -137,8 +142,12 @@ class DesktopApplication(QObject):
         self.tray.aboutRequested.connect(self.open_about)
         self.tray.exitRequested.connect(self.request_exit)
         self.snapshotChanged.connect(self._apply_snapshot)
+        self.globalShortcutRequested.connect(self._on_global_shortcut)
+        self.application.aboutToQuit.connect(self._stop_global_shortcuts_after_quit)
         self._apply_snapshot(self._snapshot)
         self.tray.show()
+        if shortcut_source_factory is not None:
+            self._start_global_shortcuts(shortcut_source_factory)
 
     @staticmethod
     def _configure_logging(config_dir: Path):
@@ -159,7 +168,7 @@ class DesktopApplication(QObject):
         self._log_handler.close()
         self._log_handler = None
 
-    def activate(self) -> None:
+    def activate(self, *, from_shortcut: bool = False) -> None:
         acknowledge_output_recovery = False
         if self.runtime_controller.snapshot.recovery_required:
             answer = QMessageBox.question(
@@ -170,18 +179,29 @@ class DesktopApplication(QObject):
                 QMessageBox.StandardButton.No,
             )
             if answer != QMessageBox.StandardButton.Yes:
+                if from_shortcut:
+                    self.tray.tray_icon.showMessage(
+                        "Recovery still required",
+                        "Stabilization remains off until recovery is acknowledged.",
+                        QSystemTrayIcon.MessageIcon.Information,
+                        3000,
+                    )
                 return
             acknowledge_output_recovery = True
-        self._start_worker("activate", acknowledge_output_recovery=acknowledge_output_recovery)
+        self._start_worker(
+            "activate",
+            acknowledge_output_recovery=acknowledge_output_recovery,
+            shortcut_notification=from_shortcut,
+        )
 
     def deactivate(self) -> None:
         self._start_worker("deactivate")
 
-    def emergency_bypass(self) -> None:
+    def emergency_bypass(self, *, from_shortcut: bool = False) -> None:
         # Run bypass independently of an activation worker. Its controller path
         # never waits for filter computation; the GUI thread remains free.
         self._set_snapshot(RuntimeSnapshot(RuntimeStatus.STARTING, "Emergency bypass requested…"))
-        self._start_worker("bypass", independent=True)
+        self._start_worker("bypass", independent=True, shortcut_notification=from_shortcut)
 
     def open_dashboard(self) -> None:
         self.dashboard.showNormal()
@@ -281,6 +301,9 @@ class DesktopApplication(QObject):
             if answer != QMessageBox.StandardButton.Yes:
                 return
         self._exit_requested = True
+        if not self._stop_global_shortcuts():
+            self._exit_requested = False
+            return
         self.tray.exit_action.setEnabled(False)
         self._set_snapshot(RuntimeSnapshot(RuntimeStatus.STARTING, "Shutting down and releasing mouse hooks…"))
         self._start_worker("close", independent=True)
@@ -291,6 +314,7 @@ class DesktopApplication(QObject):
         *,
         independent: bool = False,
         acknowledge_output_recovery: bool = False,
+        shortcut_notification: bool = False,
     ) -> None:
         if not independent and self._action_worker is not None and self._action_worker.isRunning():
             return
@@ -304,7 +328,12 @@ class DesktopApplication(QObject):
             before_close=before_close,
             acknowledge_output_recovery=acknowledge_output_recovery,
         )
-        worker.completed.connect(self._on_worker_completed)
+        worker.completed.connect(
+            lambda result, notify=shortcut_notification: self._on_worker_completed(
+                result,
+                notify_shortcut=notify,
+            )
+        )
         worker.finished.connect(lambda worker=worker: self._release_worker(worker))
         self._workers.add(worker)
         if not independent:
@@ -315,7 +344,7 @@ class DesktopApplication(QObject):
             self._set_snapshot(RuntimeSnapshot(RuntimeStatus.STARTING, "Turning stabilization off…"))
         worker.start()
 
-    def _on_worker_completed(self, result: RuntimeWorkerResult) -> None:
+    def _on_worker_completed(self, result: RuntimeWorkerResult, *, notify_shortcut: bool = False) -> None:
         self._set_snapshot(result.snapshot)
         self.logger.info(
             "Runtime action %s completed with status %s",
@@ -324,6 +353,10 @@ class DesktopApplication(QObject):
         )
         if result.snapshot.detail:
             self.logger.warning("Runtime detail: %s", result.snapshot.detail)
+        if result.action == "bypass" and notify_shortcut:
+            self._shortcut_bypass_pending = False
+        if notify_shortcut:
+            self._notify_shortcut_result(result.snapshot)
         if result.action == "close":
             if result.snapshot.status == RuntimeStatus.OFF:
                 self.tray.hide()
@@ -333,6 +366,96 @@ class DesktopApplication(QObject):
                 # Stay available to the user if shutdown could not be confirmed.
                 self._exit_requested = False
                 self.tray.exit_action.setEnabled(True)
+
+    def _start_global_shortcuts(self, factory) -> None:
+        try:
+            source = factory(self.globalShortcutRequested.emit)
+            if source is None:
+                return
+            self.shortcut_source = source
+            source.start()
+        except Exception as exc:
+            self._shortcut_error = f"{type(exc).__name__}: {exc}"
+            cleanup_error = None
+            if self.shortcut_source is not None:
+                try:
+                    self.shortcut_source.stop()
+                except Exception as error:
+                    cleanup_error = error
+                else:
+                    self.shortcut_source = None
+            if cleanup_error is not None:
+                self._shortcut_error += f"; hook cleanup failed: {type(cleanup_error).__name__}: {cleanup_error}"
+            self.logger.error("Global keyboard shortcuts unavailable: %s", self._shortcut_error)
+            self.tray.tray_icon.showMessage(
+                "Global shortcuts unavailable",
+                (
+                    "Ctrl+Alt+S and Ctrl+Alt+X could not be registered. Hook cleanup also failed; "
+                    "see the application log."
+                    if cleanup_error is not None
+                    else "Ctrl+Alt+S and Ctrl+Alt+X could not be registered. See the application log."
+                ),
+                QSystemTrayIcon.MessageIcon.Warning,
+                5000,
+            )
+
+    def _stop_global_shortcuts(self) -> bool:
+        source = self.shortcut_source
+        if source is None:
+            return True
+        try:
+            source.stop()
+        except Exception as exc:
+            self._shortcut_error = f"{type(exc).__name__}: {exc}"
+            self.logger.error("Global keyboard shortcut hook could not be removed: %s", self._shortcut_error)
+            self.tray.tray_icon.showMessage(
+                "Shortcut hook still active",
+                "TREMORSHIELD could not confirm shortcut hook removal. Application exit was canceled.",
+                QSystemTrayIcon.MessageIcon.Critical,
+                5000,
+            )
+            return False
+        self.shortcut_source = None
+        return True
+
+    def _stop_global_shortcuts_after_quit(self) -> None:
+        self._stop_global_shortcuts()
+
+    def _on_global_shortcut(self, action: str) -> None:
+        if self._exit_requested:
+            return
+        if action == "toggle":
+            if self._snapshot.status == RuntimeStatus.STARTING:
+                return
+            if self._snapshot.status == RuntimeStatus.ON:
+                self._start_worker("deactivate", shortcut_notification=True)
+            else:
+                self.activate(from_shortcut=True)
+        elif action == "bypass":
+            if self._shortcut_bypass_pending:
+                return
+            self._shortcut_bypass_pending = True
+            self.emergency_bypass(from_shortcut=True)
+
+    def _notify_shortcut_result(self, snapshot: RuntimeSnapshot) -> None:
+        if snapshot.recovery_required:
+            title = "Recovery required"
+            message = "Check mouse and button state before acknowledging and retrying."
+        elif snapshot.status == RuntimeStatus.ON:
+            title, message = "Stabilization ON", "Context-aware cursor stabilization is active."
+        elif snapshot.status == RuntimeStatus.OFF:
+            title, message = "Stabilization OFF", "Raw cursor input is passing through."
+        elif snapshot.status == RuntimeStatus.BYPASS:
+            title, message = "Emergency bypass active", "Raw cursor input is passing through."
+        else:
+            title = "Stabilization error"
+            message = snapshot.detail or "The runtime could not confirm the requested state."
+        self.tray.tray_icon.showMessage(
+            title,
+            message,
+            QSystemTrayIcon.MessageIcon.Information,
+            3000,
+        )
 
     def _release_worker(self, worker: RuntimeActionWorker) -> None:
         self._workers.discard(worker)
@@ -467,13 +590,21 @@ def create_application(
     *,
     runtime_factory=None,
     settings_store: SettingsStore | None = None,
+    shortcut_source_factory=None,
 ) -> tuple[QApplication, DesktopApplication]:
     application = QApplication.instance() or QApplication(argv if argv is not None else sys.argv)
     application.setWindowIcon(QIcon(str(resource_path("assets/tremorshield.svg"))))
+    if shortcut_source_factory is None and sys.platform == "win32":
+        def shortcut_source_factory(callback):
+            from tremorshield_filter.windows_io.win32 import Win32GlobalKeyboardShortcutSource
+
+            return Win32GlobalKeyboardShortcutSource(callback)
+
     desktop = DesktopApplication(
         application,
         runtime_factory=runtime_factory,
         settings_store=settings_store,
+        shortcut_source_factory=shortcut_source_factory,
     )
     return application, desktop
 
@@ -483,7 +614,10 @@ def main(argv: list[str] | None = None) -> int:
     smoke_test = len(application_argv) > 1 and application_argv[1] == "--packaging-smoke-test"
     if smoke_test:
         application_argv = [application_argv[0]]
-    application, desktop = create_application(application_argv)
+    application, desktop = create_application(
+        application_argv,
+        shortcut_source_factory=(lambda _callback: None) if smoke_test else None,
+    )
     if smoke_test:
         def verify_packaged_startup() -> None:
             safe_start = (

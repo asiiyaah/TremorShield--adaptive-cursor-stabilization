@@ -25,6 +25,8 @@ Packaging source is present at packaging/TREMORSHIELD.spec, packaging/TREMORSHIE
 
 Portable tests and mocked Windows APIs do not verify real system-wide hook or cursor behavior. Before treating desktop-wide stabilization as verified, run this controlled check on the target Windows account with stabilization initially OFF and emergency bypass available:
 
+Global keyboard controls are available while the dashboard is minimized or another ordinary desktop application is focused: **Ctrl+Alt+S** toggles stabilization, and **Ctrl+Alt+X** requests the emergency bypass. Both actions remain OFF by default until explicitly requested. The keyboard hook passes key events through to the focused application; if hook registration fails, the tray reports the failure and the application log records its details.
+
 1. Turn stabilization ON from the dashboard, confirm Overview reports the global input hook and worker healthy, and inspect Diagnostics for filtering enabled and the current context fallback.
 2. Move, click, select, and drag in Calculator, a browser, Microsoft Word, and File Explorer. Switch focus repeatedly while moving; confirm the same state remains active and keyboard input is unchanged.
 3. Test ordinary movement, deliberate fast movement, and a short held drag. Then test cursor positions at each reachable desktop corner and edges. On multi-monitor systems, repeat on left/above monitors with negative virtual origins and across monitors with different scaling.

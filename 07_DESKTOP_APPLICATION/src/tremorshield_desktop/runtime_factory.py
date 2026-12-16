@@ -117,4 +117,10 @@ def create_default_runtime(settings: AppSettings | None = None):
 
     settings = settings or AppSettings()
     pipeline = DesktopFilterPipeline("context_aware")
-    return create_win32_runtime(pipeline, parameters_for_settings(settings))
+    # The application owns a separate always-on keyboard-only hook for global
+    # shortcuts, so the runtime must not install a second keyboard hook.
+    return create_win32_runtime(
+        pipeline,
+        parameters_for_settings(settings),
+        hotkey_enabled=False,
+    )

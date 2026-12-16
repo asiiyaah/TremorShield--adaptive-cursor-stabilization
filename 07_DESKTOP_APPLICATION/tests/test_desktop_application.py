@@ -23,8 +23,9 @@ from tremorshield_desktop.tray import make_status_icon  # noqa: E402
 
 
 class FakeRuntime:
-    def __init__(self, *, fail_enable=False, block_start=False):
+    def __init__(self, *, fail_enable=False, fail_stop=False, block_start=False):
         self.fail_enable = fail_enable
+        self.fail_stop = fail_stop
         self.block_start = block_start
         self.started = Event()
         self.release = Event()
@@ -53,8 +54,37 @@ class FakeRuntime:
 
     def stop(self, timeout_s=2.0):
         self.calls.append("stop")
+        if self.fail_stop:
+            raise RuntimeError("mock shutdown failure")
         self.enabled = False
         return True
+
+
+class FakeGlobalShortcutSource:
+    def __init__(self, callback, *, fail_start=False, fail_stop=False):
+        self.callback = callback
+        self.fail_start = fail_start
+        self.fail_stop = fail_stop
+        self.started = False
+        self.stopped = False
+        self.stop_calls = 0
+
+    def start(self):
+        if self.fail_start:
+            raise OSError("mock global keyboard hook registration failed")
+        self.started = True
+
+    def stop(self):
+        self.stop_calls += 1
+        if self.fail_stop:
+            self.fail_stop = False
+            raise OSError("mock global keyboard hook cleanup failed")
+        self.stopped = True
+
+    def emit(self, action, *, foreground_app="another application"):
+        # Low-level keyboard hooks do not scope shortcuts to a foreground app.
+        self.last_foreground_app = foreground_app
+        self.callback(action)
 
 
 class DesktopApplicationTests(unittest.TestCase):
@@ -68,6 +98,12 @@ class DesktopApplicationTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.runtime = FakeRuntime()
         self.factory_calls = 0
+        self.shortcut_sources = []
+
+        def shortcut_source_factory(callback):
+            source = FakeGlobalShortcutSource(callback)
+            self.shortcut_sources.append(source)
+            return source
 
         def factory():
             self.factory_calls += 1
@@ -77,11 +113,13 @@ class DesktopApplicationTests(unittest.TestCase):
             self.qt_app,
             runtime_factory=factory,
             settings_store=SettingsStore(Path(self.temp.name) / "settings.json"),
+            shortcut_source_factory=shortcut_source_factory,
         )
         self.addCleanup(self._dispose_desktop)
 
     def _dispose_desktop(self):
         self.desktop._runtime_health_timer.stop()
+        self.desktop._stop_global_shortcuts()
         self.desktop.tray.hide()
         self.desktop.dashboard.hide()
         for worker in tuple(self.desktop._workers):
@@ -105,6 +143,118 @@ class DesktopApplicationTests(unittest.TestCase):
         self.assertTrue(self.desktop.tray.tray_icon.isVisible())
         self.assertIn("OFF", self.desktop.tray.tray_icon.toolTip())
         self.assertTrue(all(not make_status_icon(state).isNull() for state in RuntimeStatus))
+        self.assertTrue(self.shortcut_sources[0].started)
+
+    def test_global_toggle_shortcut_works_with_other_app_focused_and_syncs_state(self):
+        source = self.shortcut_sources[0]
+        with patch.object(self.desktop.tray.tray_icon, "showMessage") as notify:
+            source.emit("toggle", foreground_app="Calculator")
+            self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.ON))
+            self.assertEqual(self.factory_calls, 1)
+            self.assertEqual(self.desktop.dashboard.status_value.text(), "ON")
+            self.assertIn("ON", self.desktop.tray.tray_icon.toolTip())
+            self.assertIn("Stabilization ON", notify.call_args.args[0])
+
+            source.emit("toggle", foreground_app="Microsoft Word")
+            self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.OFF))
+            self.assertEqual(self.desktop.dashboard.status_value.text(), "OFF")
+            self.assertIn("OFF", self.desktop.tray.tray_icon.toolTip())
+            self.assertIn("Stabilization OFF", notify.call_args.args[0])
+
+    def test_global_emergency_bypass_is_distinct_and_notifies(self):
+        source = self.shortcut_sources[0]
+        source.emit("toggle")
+        self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.ON))
+
+        with patch.object(self.desktop.tray.tray_icon, "showMessage") as notify:
+            source.emit("bypass", foreground_app="File Explorer")
+            self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.BYPASS))
+            self.assertFalse(self.runtime.enabled)
+            self.assertEqual(self.desktop.dashboard.status_value.text(), "BYPASS")
+            self.assertIn("BYPASS", self.desktop.tray.tray_icon.toolTip())
+            self.assertIn("Emergency bypass active", notify.call_args.args[0])
+
+    def test_repeated_toggle_requests_do_not_create_duplicate_runtimes_and_bypass_wins(self):
+        self.runtime.block_start = True
+        source = self.shortcut_sources[0]
+        source.emit("toggle")
+        self.assertTrue(self.runtime.started.wait(0.5))
+        source.emit("toggle")  # A second action during STARTING is ignored.
+        source.emit("bypass")  # Emergency bypass remains available during startup.
+        self.assertTrue(self._wait_for(lambda: any(call == ("bypass", "emergency_bypass") for call in self.runtime.calls)))
+        self.assertEqual(self.factory_calls, 1)
+        self.runtime.release.set()
+        self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.BYPASS))
+
+    def test_shortcut_hook_registration_failure_is_reported_without_starting_runtime(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        source = FakeGlobalShortcutSource(lambda _action: None, fail_start=True)
+        with patch.object(self.qt_app, "quit"):
+            desktop = DesktopApplication(
+                self.qt_app,
+                runtime_factory=lambda: self.fail("runtime should stay uninitialized"),
+                settings_store=SettingsStore(Path(temp.name) / "settings.json"),
+                shortcut_source_factory=lambda _callback: source,
+            )
+        self.addCleanup(lambda: (desktop.tray.hide(), desktop.close_logging()))
+        self.assertIsNone(desktop.shortcut_source)
+        self.assertIn("hook registration failed", desktop._shortcut_error)
+        self.assertEqual(desktop.runtime_controller.snapshot.status, RuntimeStatus.OFF)
+
+    def test_shortcut_registration_and_cleanup_failures_remain_visible_and_retryable(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        source = FakeGlobalShortcutSource(
+            lambda _action: None,
+            fail_start=True,
+            fail_stop=True,
+        )
+        desktop = DesktopApplication(
+            self.qt_app,
+            runtime_factory=lambda: self.fail("runtime should stay uninitialized"),
+            settings_store=SettingsStore(Path(temp.name) / "settings.json"),
+            shortcut_source_factory=lambda _callback: source,
+        )
+        self.addCleanup(lambda: (desktop.tray.hide(), desktop.close_logging()))
+
+        self.assertIs(desktop.shortcut_source, source)
+        self.assertIn("hook cleanup failed", desktop._shortcut_error)
+        self.assertEqual(desktop.runtime_controller.snapshot.status, RuntimeStatus.OFF)
+        self.assertTrue(desktop._stop_global_shortcuts())
+        self.assertIsNone(desktop.shortcut_source)
+
+    def test_shortcut_hook_is_unregistered_before_application_exit(self):
+        source = self.shortcut_sources[0]
+        self.desktop.request_exit()
+        self.assertTrue(source.stopped)
+        self.assertIsNone(self.desktop.shortcut_source)
+
+    def test_shortcut_shutdown_failure_reports_error_and_keeps_dashboard_available(self):
+        source = self.shortcut_sources[0]
+        source.emit("toggle")
+        self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.ON))
+        self.runtime.fail_stop = True
+
+        with patch.object(self.desktop.tray.tray_icon, "showMessage") as notify:
+            source.emit("toggle")
+            self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.ERROR))
+
+        self.assertFalse(self.desktop._exit_requested)
+        self.assertEqual(self.desktop.dashboard.status_value.text(), "ERROR")
+        self.assertIn("Stabilization error", notify.call_args.args[0])
+
+    def test_failed_shortcut_hook_cleanup_cancels_application_exit(self):
+        source = self.shortcut_sources[0]
+        source.fail_stop = True
+
+        with patch.object(self.desktop.tray.tray_icon, "showMessage") as notify:
+            self.desktop.request_exit()
+
+        self.assertTrue(self.desktop._exit_requested is False)
+        self.assertIs(self.desktop.shortcut_source, source)
+        self.assertTrue(self.desktop.tray.exit_action.isEnabled())
+        self.assertIn("Shortcut hook still active", notify.call_args.args[0])
 
     def test_overview_shows_compact_actual_health_indicators(self):
         self.runtime.enabled = True
@@ -295,6 +445,7 @@ class DesktopApplicationTests(unittest.TestCase):
             ["tremorshield-test"],
             runtime_factory=lambda: calls.append("constructed"),
             settings_store=SettingsStore(Path(self.temp.name) / "entry-settings.json"),
+            shortcut_source_factory=lambda _callback: None,
         )
         try:
             self.assertIs(app, self.qt_app)
@@ -447,6 +598,7 @@ class DesktopApplicationTests(unittest.TestCase):
             self.qt_app,
             runtime_factory=lambda: calls.append("create") or runtime,
             settings_store=SettingsStore(Path(self.temp.name) / "pending-profile-settings.json"),
+            shortcut_source_factory=lambda _callback: None,
         )
         self.addCleanup(lambda: (desktop.tray.hide(), desktop.close_logging()))
         loaded = ProfileLoadResult(SimpleNamespace(profile_id="pending"), "loaded")
