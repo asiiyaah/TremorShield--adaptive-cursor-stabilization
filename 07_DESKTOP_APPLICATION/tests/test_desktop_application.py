@@ -6,6 +6,7 @@ import sys
 import tempfile
 from threading import Event
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -80,6 +81,7 @@ class DesktopApplicationTests(unittest.TestCase):
         self.addCleanup(self._dispose_desktop)
 
     def _dispose_desktop(self):
+        self.desktop._runtime_health_timer.stop()
         self.desktop.tray.hide()
         self.desktop.dashboard.hide()
         for worker in tuple(self.desktop._workers):
@@ -103,6 +105,24 @@ class DesktopApplicationTests(unittest.TestCase):
         self.assertTrue(self.desktop.tray.tray_icon.isVisible())
         self.assertIn("OFF", self.desktop.tray.tray_icon.toolTip())
         self.assertTrue(all(not make_status_icon(state).isNull() for state in RuntimeStatus))
+
+    def test_internal_runtime_bypass_updates_dashboard_and_tray(self):
+        self.desktop.activate()
+        self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.ON))
+        self.runtime.diagnostics = lambda: SimpleNamespace(
+            bypass_reason="processing_delay_bypass",
+            output_faulted=False,
+            uncertain_button_state=False,
+            last_output_error=None,
+        )
+        self.runtime.enabled = False
+
+        self.desktop._refresh_runtime_health()
+
+        self.assertEqual(self.desktop._snapshot.status, RuntimeStatus.BYPASS)
+        self.assertEqual(self.desktop.dashboard.status_value.text(), "BYPASS")
+        self.assertIn("processing_delay_bypass", self.desktop.dashboard.status_detail.text())
+        self.assertIn("BYPASS", self.desktop.tray.tray_icon.toolTip())
 
     def test_application_entrypoint_starts_off_without_runtime_creation(self):
         calls = []

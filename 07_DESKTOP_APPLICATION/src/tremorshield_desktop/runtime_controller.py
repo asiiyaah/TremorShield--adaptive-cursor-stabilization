@@ -54,6 +54,45 @@ class RuntimeController:
         with self._lock:
             return self._snapshot
 
+    def refresh_health(self) -> RuntimeSnapshot:
+        """Reconcile an ON snapshot with the runtime's actual enabled state."""
+        with self._lock:
+            runtime = self._runtime
+            snapshot = self._snapshot
+        if snapshot.status != RuntimeStatus.ON or runtime is None:
+            return snapshot
+        try:
+            if runtime.enabled:
+                return snapshot
+            reader = getattr(runtime, "diagnostics", None)
+            diagnostics = reader() if callable(reader) else None
+            output_faulted = bool(getattr(diagnostics, "output_faulted", False))
+            uncertain_buttons = bool(getattr(diagnostics, "uncertain_button_state", False))
+            reason = getattr(diagnostics, "bypass_reason", None)
+            output_error = getattr(diagnostics, "last_output_error", None)
+            if output_faulted or uncertain_buttons:
+                status = RuntimeStatus.ERROR
+                detail = output_error or reason or "Output state is uncertain. Explicit recovery is required."
+            else:
+                status = RuntimeStatus.BYPASS
+                detail = (
+                    f"Filtering stopped safely ({reason}); raw cursor input is passing through."
+                    if reason else "Filtering stopped safely; raw cursor input is passing through."
+                )
+        except Exception as exc:
+            status = RuntimeStatus.ERROR
+            detail = f"Filtering stopped, but runtime health could not be read: {type(exc).__name__}: {exc}"
+
+        with self._lock:
+            if self._runtime is runtime and self._snapshot.status == RuntimeStatus.ON:
+                try:
+                    still_disabled = not runtime.enabled
+                except Exception:
+                    still_disabled = True
+                if still_disabled:
+                    self._snapshot = RuntimeSnapshot(status, detail)
+            return self._snapshot
+
     @property
     def runtime(self) -> RuntimeLike | None:
         """Expose the runtime for diagnostics and controlled integration tests."""

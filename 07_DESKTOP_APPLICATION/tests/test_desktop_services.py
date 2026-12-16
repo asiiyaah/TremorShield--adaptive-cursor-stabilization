@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 from threading import Event, Thread
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
@@ -110,6 +111,41 @@ class RuntimeControllerTests(unittest.TestCase):
         controller = RuntimeController(lambda: runtime)
         self.assertEqual(controller.activate().status, RuntimeStatus.ON)
         self.assertEqual(runtime.calls[:2], ["start", ("enable", False)])
+
+    def test_internal_runtime_bypass_replaces_stale_on_snapshot(self):
+        runtime = FakeRuntime()
+        runtime.diagnostics = lambda: SimpleNamespace(
+            bypass_reason="processing_delay_bypass",
+            output_faulted=False,
+            uncertain_button_state=False,
+            last_output_error=None,
+        )
+        controller = RuntimeController(lambda: runtime)
+        controller.activate()
+
+        runtime.enabled = False
+        snapshot = controller.refresh_health()
+
+        self.assertEqual(snapshot.status, RuntimeStatus.BYPASS)
+        self.assertIn("processing_delay_bypass", snapshot.detail)
+        self.assertIn("passing through", snapshot.detail)
+
+    def test_output_fault_is_not_reported_as_active(self):
+        runtime = FakeRuntime()
+        runtime.diagnostics = lambda: SimpleNamespace(
+            bypass_reason="output_failure",
+            output_faulted=True,
+            uncertain_button_state=False,
+            last_output_error="mock output failure",
+        )
+        controller = RuntimeController(lambda: runtime)
+        controller.activate()
+
+        runtime.enabled = False
+        snapshot = controller.refresh_health()
+
+        self.assertEqual(snapshot.status, RuntimeStatus.ERROR)
+        self.assertEqual(snapshot.detail, "mock output failure")
 
     def test_failed_activation_reports_error_and_cleans_partial_runtime(self):
         runtime = FakeRuntime(fail_enable=True)

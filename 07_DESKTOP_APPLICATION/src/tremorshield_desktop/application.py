@@ -86,6 +86,9 @@ class DesktopApplication(QObject):
         self._action_worker: RuntimeActionWorker | None = None
         self._settings_worker: DesktopTaskWorker | None = None
         self._exit_requested = False
+        self._runtime_health_timer = QTimer(self)
+        self._runtime_health_timer.setInterval(200)
+        self._runtime_health_timer.timeout.connect(self._refresh_runtime_health)
 
         self.dashboard = DashboardWindow()
         self.dashboard.minimize_to_tray = self.settings.minimize_to_tray
@@ -311,9 +314,18 @@ class DesktopApplication(QObject):
     def _set_snapshot(self, snapshot: RuntimeSnapshot) -> None:
         self.snapshotChanged.emit(snapshot)
 
+    def _refresh_runtime_health(self) -> None:
+        snapshot = self.runtime_controller.refresh_health()
+        if snapshot != self._snapshot:
+            self._set_snapshot(snapshot)
+
     def _apply_snapshot(self, snapshot: RuntimeSnapshot) -> None:
         previous = self._snapshot
         self._snapshot = snapshot
+        if snapshot.status == RuntimeStatus.ON:
+            self._runtime_health_timer.start()
+        else:
+            self._runtime_health_timer.stop()
         self.tray.set_runtime_snapshot(snapshot)
         self.dashboard.set_runtime_snapshot(snapshot)
         if (
