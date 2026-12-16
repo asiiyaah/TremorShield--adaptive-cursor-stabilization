@@ -6,6 +6,8 @@ TremorShield is an assistive technology project designed to improve computer acc
 
 **Current status:** the repository contains code through the machine-learning classification phase. The Adaptive Kalman Filter is in progress; desktop real-time processing is not completed. The website is a static preview. No cursor stabilization runtime is currently available.
 
+**Primary project handoff:** [TREMORSHIELD_MASTER_PROJECT_DOCUMENTATION.md](TREMORSHIELD_MASTER_PROJECT_DOCUMENTATION.md) consolidates the current architecture, evidence, limitations, ML integration status and next-step guidance. Phase READMEs and audit reports remain supporting records.
+
 The system aims to provide smoother, more controlled and stable cursor movement by combining machine learning-based interaction recognition with an adaptive Kalman filtering approach.
 
 Unlike conventional cursor stabilization techniques that apply the same filtering behaviour continuously, TremorShield aims to adapt cursor stabilization according to the user's movement patterns and interaction context.
@@ -164,9 +166,9 @@ We acknowledge the creators of the **RobustPDx dataset** for making their resear
 
 This phase contains window feature processing, task-classification training, diagnostics, experiments, and saved results.
 
-Local four-label train/test window-feature files contain 103,778 and 28,404 rows and have disjoint participant IDs, but their generation lineage is unverified. Separate processed tables with a fifth `target_selection` label are historical. The local cleaned dataset is present but its raw source, provenance, consent, and canonical approval are unknown.
+The current experimental dataset is `05_ML_MODELS/data/windows/window_generation_corrected_20261215T161742Z/` (manifest SHA-256 `8ec4c2c62d7602e8f240d83b94025deb3ebbb39bd4c0b7cb988f8a9564aba14e`). It contains 103,991 training windows and 52,754 test windows, with clean and tremor test files kept separate and a combined test file. The current local experimental evaluation is `05_ML_MODELS/data/training_runs/local_corrected_20261215T175528Z/`. Both are experimental references; dataset integrity is verified, while upstream provenance, model provenance, and approval remain **UNVERIFIED**. The old 103,778/28,404 mixed-condition pair, five-class tables, screenshots, and their metrics are historical only and must not be used as the current baseline.
 
-The ML flow is synthetic generation → windowing → classification. The current four-label mapping (`navigation`, `clicking`, `dragging`, `idle`) is provisional pending owner approval. The trainer requires explicit train/test feature paths, checks participant separation and feature/label contracts, and writes metrics, plots, fitted pipelines, and a manifest to a new run directory. No result should be described as final scientific validation until the label mapping and dataset provenance are approved.
+The active notebook is `05_ML_MODELS/experiments/canonical_four_model_training.ipynb`; the shared validator/trainer/evaluator scripts resolve to the corrected generation by default. The approved classes are `Navigation`, `Clicking`, `Dragging`, and `Idle`, and the contract is `05_ML_MODELS/models/ml_schema.json`. The inference gate remains unchanged and rejects unverified artifacts. Raw-to-clean lineage and trusted approval still block production ML integration.
 ### 06. Adaptive Kalman Filter Integration
 
 **Status: In progress; not completed.** This phase currently contains placeholder folders and documentation, but no adaptive filter implementation source. The intended work is to reduce tremor-related cursor fluctuations while preserving intentional movement, then integrate context from the ML phase.
@@ -242,38 +244,23 @@ Install dependencies:
 python -B -m pip install -r 05_ML_MODELS/requirements-lock.txt
 ```
 
-### Run the data-to-ML flow (PowerShell)
-
-Run these from the repository root. Each run uses fresh output folders so previously generated results are not overwritten. `-B` prevents Python bytecode writes.
+For a local inference-only environment, install the minimal pinned dependencies with:
 
 ```powershell
-$runId = Get-Date -Format 'yyyyMMdd_HHmmss'
-$generated = "03_SYNTHETIC_TREMOR_GENERATION/data/runs/$runId"
-$windows = "05_ML_MODELS/runs/windowing_$runId"
-$results = "05_ML_MODELS/runs/models_$runId"
-
-python -B "03_SYNTHETIC_TREMOR_GENERATION/scripts/run_pipeline.py" `
-  --input "03_SYNTHETIC_TREMOR_GENERATION/data/all_participants_cleaned.csv" `
-  --timestamp-unit seconds `
-  --outdir $generated
-if ($LASTEXITCODE -ne 0) { throw 'Synthetic data pipeline failed' }
-
-python -B "05_ML_MODELS/common/windowing.py" `
-  --train "$generated/train_combined.csv" `
-  --test "$generated/test_combined.csv" `
-  --train-timestamp-unit seconds `
-  --test-timestamp-unit seconds `
-  --outdir $windows
-if ($LASTEXITCODE -ne 0) { throw 'Windowing failed' }
-
-python -B "05_ML_MODELS/scripts/train_all_4_models_task_classification.py" `
-  --train "$windows/train_ml_features.csv" `
-  --test "$windows/test_ml_features.csv" `
-  --outdir $results
-if ($LASTEXITCODE -ne 0) { throw 'ML training failed' }
+python -B -m pip install -r 05_ML_MODELS/requirements-runtime.txt
 ```
 
-The pipeline and windowing steps can take several minutes on the full dataset. Output paths must be new or empty.
+Inference accepts only model artifacts with an approved provenance manifest and matching checksum/schema. The currently supplied model files have no such manifests and are not yet approved for use through the new service.
+
+### Validate the current ML dataset (PowerShell)
+
+Run from the repository root. This verifies the corrected generation without changing it. `-B` prevents Python bytecode writes.
+
+```powershell
+05_ML_MODELS/.venv/Scripts/python.exe -B 05_ML_MODELS/scripts/validate_dataset.py
+```
+
+The completed local experimental results are already recorded under `05_ML_MODELS/data/training_runs/local_corrected_20261215T175528Z/`; running validation does not train or overwrite anything. For a deliberately new experiment only, `05_ML_MODELS/scripts/train_models.py` uses the corrected generation by default and creates a new run directory. Do not use the older `train_all_4_models_task_classification.py` workflow or the 28,404-row historical test data as the current baseline. The earlier synthetic-generation/windowing commands are preserved in historical documentation, not the active ML reference workflow.
 
 ---
 

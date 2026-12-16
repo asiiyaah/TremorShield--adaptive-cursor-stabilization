@@ -1,7 +1,9 @@
 import asyncio
+import hashlib
 import importlib.util
 import json
 import os
+import secrets
 import sys
 import tempfile
 import unittest
@@ -80,14 +82,21 @@ class CollectorLifecycleTests(unittest.TestCase):
 
     def make_session(self):
         session_id = uuid.uuid4().hex
+        token = secrets.token_urlsafe(32)
         session = self.module.ServerSession(
             session_uuid=session_id,
             user_id="participant/with/path-text",
             session_id=1,
             out_dir=Path(self.temp.name) / f"session_{session_id}",
+            session_token_sha256=hashlib.sha256(token.encode("utf-8")).hexdigest(),
         )
         self.module.SESSIONS[session_id] = session
+        session.test_token = token
         return session
+
+    @staticmethod
+    def auth_message(session, token=None):
+        return json.dumps({"type": "authenticate", "token": token or session.test_token})
 
     def test_server_storage_path_uses_opaque_uuid_not_user_id(self):
         response = self.module.start_session(
@@ -96,6 +105,11 @@ class CollectorLifecycleTests(unittest.TestCase):
         session = self.module.SESSIONS[response["session_uuid"]]
         self.assertEqual(session.out_dir.parent, self.module.DATA_DIR)
         self.assertNotIn("unsafe", str(session.out_dir))
+        self.assertNotEqual(response["session_token"], session.session_token_sha256)
+        self.assertEqual(
+            hashlib.sha256(response["session_token"].encode("utf-8")).hexdigest(),
+            session.session_token_sha256,
+        )
 
     def test_finish_saves_and_zips_once_then_rejects_reconnect(self):
         session = self.make_session()
@@ -106,7 +120,7 @@ class CollectorLifecycleTests(unittest.TestCase):
                 "button": "none",
             }],
         }
-        socket = MessageSocket(self.module, [json.dumps(events), json.dumps({"type": "finish"})])
+        socket = MessageSocket(self.module, [self.auth_message(session), json.dumps(events), json.dumps({"type": "finish"})])
         asyncio.run(self.module.ws_endpoint(socket, session.session_uuid))
         self.assertTrue(session.finished)
         zip_path = session.out_dir.with_suffix(".zip")
@@ -114,19 +128,29 @@ class CollectorLifecycleTests(unittest.TestCase):
         with zipfile.ZipFile(zip_path) as archive:
             csv_names = archive.namelist()
         self.assertTrue(csv_names)
-        reconnect = MessageSocket(self.module)
+        reconnect = MessageSocket(self.module, [self.auth_message(session)])
         asyncio.run(self.module.ws_endpoint(reconnect, session.session_uuid))
         self.assertEqual(reconnect.sent[0]["message"], "session is already finished")
         self.assertEqual(reconnect.close_code, 1008)
 
     def test_only_one_websocket_can_write_to_a_session_at_once(self):
         session = self.make_session()
-        first = BlockingSocket(self.module)
+        first = MessageSocket(self.module, [self.auth_message(session)])
+        first.waiting = asyncio.Event()
+        first.release = asyncio.Event()
+        async def receive_after_auth():
+            if first.messages:
+                return first.messages.pop(0)
+            first.waiting.set()
+            await first.release.wait()
+            raise self.module.WebSocketDisconnect(code=1000)
+
+        first.receive_text = receive_after_auth
 
         async def exercise():
             task = asyncio.create_task(self.module.ws_endpoint(first, session.session_uuid))
             await first.waiting.wait()
-            second = MessageSocket(self.module)
+            second = MessageSocket(self.module, [self.auth_message(session)])
             await self.module.ws_endpoint(second, session.session_uuid)
             self.assertEqual(second.sent[0]["message"], "session already has an active connection")
             self.assertEqual(second.close_code, 1008)
@@ -135,6 +159,14 @@ class CollectorLifecycleTests(unittest.TestCase):
             self.assertFalse(session.active_websocket)
 
         asyncio.run(exercise())
+
+    def test_websocket_requires_separate_session_secret(self):
+        session = self.make_session()
+        socket = MessageSocket(self.module, [self.auth_message(session, "x" * 64)])
+        asyncio.run(self.module.ws_endpoint(socket, session.session_uuid))
+        self.assertEqual(socket.sent[0]["message"], "invalid session credentials")
+        self.assertEqual(socket.close_code, 1008)
+        self.assertFalse(session.active_websocket)
 
     def test_admin_auth_and_download_reject_path_traversal(self):
         with self.assertRaises(self.module.HTTPException) as bad_auth:

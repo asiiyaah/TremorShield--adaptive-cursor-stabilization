@@ -1,6 +1,8 @@
 # Windowing and ML Training Guide
 
-This guide describes the current code in `common/windowing.py` and `scripts/train_all_4_models_task_classification.py` in simple terms. The windowing command prepares examples for the models; the training command is a separate step.
+> **Current reference:** Use `../data/windows/window_generation_corrected_20261215T161742Z/` and the experimental results under `../data/training_runs/local_corrected_20261215T175528Z/`. The 103,778/28,404 files and command sequence in the historical notes below describe earlier generations only; do not use them as the current baseline. The active notebook is `experiments/canonical_four_model_training.ipynb`.
+
+The feature and window descriptions below explain the shared window contract. The old trainer-specific details and command sequence are retained as historical workflow notes; current training is documented in `scripts/README.md` and uses the corrected generation via `scripts/train_models.py` or `experiments/canonical_four_model_training.ipynb`.
 
 ## What a window means
 
@@ -11,7 +13,7 @@ The data is grouped by participant, session, and trial. Within each trial, rows 
 - **Minimum events:** 5 rows in a window.
 - **Minimum observed time span:** 200 milliseconds. Trials shorter than that can still form one window if they have at least 5 rows.
 
-The window starts are based on elapsed time within each trial. Timestamps that look like milliseconds are converted to seconds. A window is skipped if it has too few rows or too short an observed span.
+The window starts are based on elapsed time within each trial. The caller must explicitly declare whether timestamps are seconds or milliseconds; windowing does not guess from sample intervals. A window is skipped if it has too few rows or too short an observed span. These settings are loaded from `models/ml_schema.json`.
 
 ## What information is extracted
 
@@ -31,14 +33,14 @@ Button state is rebuilt from press and release events separately for each trial.
 
 ## Labels and output files
 
-The task names are combined into four model labels:
+The task names are combined into the four approved model labels:
 
 | Source task names | ML label |
 | --- | --- |
-| `normal`, `fast`, `slow` | `navigation` |
-| `click`, `double_click`, `precision`, `target_selection` | `clicking` |
-| `drag` | `dragging` |
-| `idle` | `idle` |
+| `normal`, `fast`, `slow` | `Navigation` |
+| `click`, `double_click`, `precision`, `target_selection` | `Clicking` |
+| `drag` | `Dragging` |
+| `idle` | `Idle` |
 
 Unknown task names stop windowing with an error. For each input split, windowing writes:
 
@@ -47,7 +49,7 @@ Unknown task names stop windowing with an error. For each input split, windowing
 - `<split>_window_index.csv` — window IDs, labels, participant/trial IDs, time bounds, and tremor status.
 - `<split>_tremor_ml_features.csv` and `<split>_clean_ml_features.csv` — feature rows separated by tremor status.
 
-With the commands in the project workflow, these files go in `05_ML_MODELS/data/final/windows/`. The model trainer reads `train_ml_features.csv` and `test_ml_features.csv` from that folder.
+The historical workflow wrote files to `05_ML_MODELS/data/final/windows/`. The current corrected files live in the timestamped generation directory above. The model trainer/validator defaults now target that corrected generation, which has separate clean, tremor, and combined test feature files.
 
 ## Training and reported measures
 
@@ -55,15 +57,17 @@ The trainer fits four classifiers: Logistic Regression (the output label current
 
 Before fitting, missing feature values are filled with the training-set median. The SVM also standardizes feature scales. Logistic Regression and SVM use class weighting to reduce the effect of uneven class counts; Random Forest uses balanced subsampling. KNN uses 5 neighbors. These choices can help the models learn when classes are uneven or features have different scales, but they do not guarantee higher accuracy. The code does not currently run a hyperparameter search.
 
-The trainer prints accuracy, balanced accuracy, precision, recall, F1, Matthews correlation coefficient, Cohen's kappa, a per-class report, and a confusion matrix. Accuracy alone can hide weak performance on a smaller class, so compare it with balanced accuracy, per-class recall/F1, and the confusion matrix. It checks that train/test participants do not overlap, that numeric feature columns match, and that both splits contain the four provisional labels. Result files and fitted model pipelines are saved in a new timestamped folder under `05_ML_MODELS/runs/`, with a run manifest. A non-empty output folder is never overwritten.
+The trainer prints accuracy, balanced accuracy, precision, recall, F1, Matthews correlation coefficient, Cohen's kappa, a per-class report, and a confusion matrix. Accuracy alone can hide weak performance on a smaller class, so compare it with balanced accuracy, per-class recall/F1, and the confusion matrix. It checks that train/test participants do not overlap, uses the exact ordered features in the central schema, and requires the four approved labels in both splits. Result files and fitted model pipelines are saved in a new timestamped folder under `05_ML_MODELS/runs/`, with a run manifest marked unverified until reviewed. A non-empty output folder is never overwritten.
 
 ## Why the pipeline may help model quality
 
 The data pipeline separates participants into train and test groups before creating the train and test datasets. This means a participant should not appear in both groups, making the test a better check of performance on people the model did not train on. It also uses a fixed seed for repeatable splits and distributes synthetic tremor trials across tasks rather than assigning tremor to just one task. Window summaries capture patterns across multiple events instead of asking the model to classify each raw row on its own.
 
-These are sound steps for a more useful evaluation; they are not proof that accuracy increased. Actual improvement must be established by comparing metrics on the same held-out test participants against a defined baseline. Overlapping windows are related examples, so they must remain within their original participant split; the current pipeline's participant-level split is designed to preserve that boundary.
+These are sound steps for a more useful evaluation; they are not proof that accuracy increased. Actual improvement must be established by comparing metrics on the same held-out test participants against a defined baseline. Overlapping windows are related examples, so they must remain within their original participant split; the current pipeline's participant-level split is designed to preserve that boundary. Feature definitions and order, labels/mapping, and window settings are versioned in `models/ml_schema.json`.
 
-## Run order
+## Historical run order — not the current baseline
+
+The following run order documents the earlier end-to-end generation workflow. It is retained as historical operational guidance; its output folders and data paths must not be mistaken for the canonical corrected-generation dataset.
 
 From the repository root, use fresh output folders so prior generated data and results are preserved:
 
@@ -94,6 +98,6 @@ python -B "05_ML_MODELS/scripts/train_all_4_models_task_classification.py" `
 if ($LASTEXITCODE -ne 0) { throw 'ML training failed' }
 ```
 
-The pipeline and windowing stages can take several minutes on the full dataset. Windowing creates CSV features and does not train models. The final command trains the classifiers and prints metrics. The task mapping remains provisional pending final project-owner approval; interpret any metrics with that limitation in mind.
+The pipeline and windowing stages can take several minutes on the full dataset. Windowing creates CSV features and does not train models. The final command trains the classifiers and prints metrics. The mapping is approved; dataset lineage and supplied-model training provenance remain unresolved, so existing metrics apply only to their recorded evaluation dataset and are not canonical results for another test file.
 
 Windowing requires a timestamp unit for each input. The pipeline currently emits seconds, so pass `seconds` for both generated train and test files. If using files with millisecond timestamps, declare `milliseconds`; windowing will not guess the unit from sample spacing.

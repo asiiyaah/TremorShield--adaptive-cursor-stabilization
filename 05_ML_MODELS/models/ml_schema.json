@@ -1,0 +1,30 @@
+{
+  "schema_manifest_version": "1.0.0",
+  "feature_schema_version": "1.0.0",
+  "feature_columns_file": "feature_columns.json",
+  "feature_columns_sha256": "e32473b077d5da4967593098503e23c211ee485e61369b09bf9c0ccb825eee94",
+  "label_schema_version": "1.0.0",
+  "class_labels": [
+    "Navigation",
+    "Clicking",
+    "Dragging",
+    "Idle"
+  ],
+  "task_mapping": {
+    "fast": "Navigation",
+    "normal": "Navigation",
+    "slow": "Navigation",
+    "click": "Clicking",
+    "double_click": "Clicking",
+    "precision": "Clicking",
+    "target_selection": "Clicking",
+    "drag": "Dragging",
+    "idle": "Idle"
+  },
+  "windowing": {
+    "window_ms": 500,
+    "stride_ms": 100,
+    "min_events": 5,
+    "min_duration_ms": 200
+  }
+}

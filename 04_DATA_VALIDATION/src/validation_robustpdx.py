@@ -4,6 +4,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+import re
 
 import numpy as np
 import pandas as pd
@@ -187,7 +188,20 @@ def _parse_single_point(
     # We first split the point into fields.
     # --------------------------------------------------------
 
-    fields = raw_point.split("s")
+    # The delimiter is the literal character ``s``, but the Boolean token
+    # ``false`` contains that same character. Protect that token before
+    # splitting so False flags are not fragmented into "fal" and "e".
+    false_sentinel = "\x00FLAXE\x00"
+    protected_point = re.sub(
+        r"false",
+        false_sentinel,
+        raw_point,
+        flags=re.IGNORECASE,
+    )
+    fields = [
+        field.replace(false_sentinel, "false")
+        for field in protected_point.split("s")
+    ]
 
     if len(fields) < 2:
         return None

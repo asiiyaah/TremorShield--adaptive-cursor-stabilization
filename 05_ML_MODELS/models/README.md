@@ -1,12 +1,14 @@
 # 05_ML_MODELS/models
 
+> **Supplied artifacts here are HISTORICAL / UNVERIFIED, not the current experimental model set.** Current experimental pipelines are in `../data/training_runs/local_corrected_20261215T175528Z/models/` and are tied to the corrected generation, but their `approval_status` and `provenance_status` remain `UNVERIFIED`. The inference trust gate continues to reject unverified artifacts.
+
 ## Purpose
 Per-model artifacts and result directories for KNN, logistic regression, random forest, and SVM.
 
 ## Contents
 - `feature_columns.json` — shared 46-feature input order from the supplied training bundle.
 - `training_metadata.json` — labels, target, selected model, feature order, and training package versions from the supplied bundle.
-- `knn/knn.joblib`, `logistic_regression/linear_regression_(logistic).joblib`, `random_forest/random_forest.joblib`, and `svm/svm.joblib` — supplied artifacts present locally.
+- `knn/knn.joblib`, `logistic_regression/linear_regression_(logistic).joblib`, `random_forest/random_forest.joblib`, and `svm/svm.joblib` — older supplied artifacts retained locally; not the current experimental run artifacts.
 - `random_forest/random_forest.joblib` — owner-provided local artifact, present but ignored by the root `.gitignore` and not tracked in Git. See the second audit for its measured hash and compatibility findings.
 - Folder: knn/
 - Folder: logistic_regression/

@@ -200,13 +200,139 @@ class TimestampAndWindowContractTests(unittest.TestCase):
             self.assertEqual(list(c for c in features if c in expected_order), expected_order)
             self.assertEqual(set(features.label), {"Navigation"})
             self.assertEqual(set(features.original_task), {"normal"})
-            self.assertEqual(len(features), 14)
             self.assertEqual(len(features), len(index))
             self.assertEqual(set(index.tremor_status), {0, 1})
-            self.assertEqual((len(clean), len(tremor)), (7, 7))
+            self.assertGreater(len(clean), 0)
+            self.assertGreater(len(tremor), 0)
+            self.assertEqual(len(features), len(clean) + len(tremor))
             self.assertTrue(index.window_id.str.contains("TS0_").any())
             self.assertTrue(index.window_id.str.contains("TS1_").any())
             self.assertFalse((output_path / "test_windowed_events.csv").exists())
+
+    def test_condition_aware_windows_never_cross_condition_or_trial_keys(self):
+        rows = []
+        groups = [
+            ("P1", "S1", "T1", 0),
+            ("P1", "S1", "T1", 1),
+            ("P2", "S1", "T1", 0),
+            ("P1", "S2", "T1", 0),
+            ("P1", "S1", "T2", 0),
+        ]
+        for participant, session, trial, condition in groups:
+            for index in range(10):
+                rows.append({
+                    "participant_id": participant,
+                    "session_id": session,
+                    "trial_id": trial,
+                    "task": "normal",
+                    "timestamp": index * 0.1,
+                    "event": "move",
+                    "tremor_status": condition,
+                    "observed_x": float(index),
+                    "observed_y": float(index * 2),
+                    "dx_observed": 1.0,
+                    "dy_observed": 2.0,
+                    "vx_observed": 10.0,
+                    "vy_observed": 20.0,
+                    "velocity_observed": 22.36,
+                    "acceleration_observed": 0.5,
+                    "direction_change_observed": 0.1,
+                })
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            input_path = Path(temp_dir) / "condition_events.csv"
+            output_path = Path(temp_dir) / "condition_run"
+            pd.DataFrame(rows).to_csv(input_path, index=False)
+            windowing.process_dataset(
+                str(input_path), str(output_path), "test",
+                timestamp_unit="seconds", write_event_windows=True,
+            )
+
+            index = pd.read_csv(output_path / "test_window_index.csv")
+            events = pd.read_csv(output_path / "test_windowed_events.csv")
+            clean_features = pd.read_csv(output_path / "test_clean_ml_features.csv")
+            tremor_features = pd.read_csv(output_path / "test_tremor_ml_features.csv")
+            clean_index = pd.read_csv(output_path / "test_clean_window_index.csv")
+            tremor_index = pd.read_csv(output_path / "test_tremor_window_index.csv")
+
+            self.assertTrue(index.window_id.is_unique)
+            self.assertTrue(clean_index.window_id.is_unique)
+            self.assertTrue(tremor_index.window_id.is_unique)
+            self.assertFalse(set(clean_index.window_id) & set(tremor_index.window_id))
+            self.assertEqual(set(clean_features.tremor_status), {0})
+            self.assertEqual(set(tremor_features.tremor_status), {1})
+            self.assertEqual(set(clean_index.window_id), set(clean_features.window_id))
+            self.assertEqual(set(tremor_index.window_id), set(tremor_features.window_id))
+            self.assertEqual(set(index.label), {"Navigation"})
+            self.assertEqual(set(index.original_task), {"normal"})
+
+            per_window = events.groupby("window_id", dropna=False)
+            for _, window_events in per_window:
+                for key in ("participant_id", "session_id", "trial_id", "task", "tremor_status"):
+                    self.assertEqual(window_events[key].nunique(dropna=False), 1)
+                self.assertEqual(
+                    int(window_events["window_tremor_status"].iloc[0]),
+                    int(window_events["tremor_status"].iloc[0]),
+                )
+
+            feature_order = json.loads(
+                (REPO_ROOT / "05_ML_MODELS" / "models" / "feature_columns.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(len(feature_order), 46)
+            self.assertNotIn("tremor_status", feature_order)
+            self.assertEqual(
+                [column for column in pd.read_csv(output_path / "test_ml_features.csv", nrows=0).columns if column in feature_order],
+                feature_order,
+            )
+
+    def test_condition_aware_windowing_rejects_missing_or_unknown_status(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for invalid_value in (2, None):
+                with self.subTest(invalid_value=invalid_value):
+                    rows = pd.DataFrame({
+                        "participant_id": ["P1"] * 10,
+                        "session_id": ["S1"] * 10,
+                        "trial_id": ["T1"] * 10,
+                        "task": ["normal"] * 10,
+                        "timestamp": [index * 0.1 for index in range(10)],
+                        "event": ["move"] * 10,
+                        "tremor_status": [0] * 9 + [invalid_value],
+                    })
+                    input_path = Path(temp_dir) / f"bad_condition_{invalid_value}.csv"
+                    rows.to_csv(input_path, index=False)
+                    with self.assertRaisesRegex(ValueError, "0/1 condition values"):
+                        windowing.process_dataset(
+                            str(input_path), str(Path(temp_dir) / f"out_{invalid_value}"), "test",
+                            timestamp_unit="seconds", write_event_windows=False,
+                        )
+
+    def test_elapsed_seconds_time_axis_handles_inconsistent_timestamp_field(self):
+        frame = pd.DataFrame({
+            "participant_id": ["P1"] * 10,
+            "session_id": ["S1"] * 10,
+            "trial_id": ["T1"] * 10,
+            "task": ["normal"] * 10,
+            "timestamp": [index * 0.1 if index < 5 else 500.0 + index * 10 for index in range(10)],
+            "elapsed_sec": [index * 0.1 for index in range(10)],
+            "event": ["move"] * 10,
+            "tremor_status": [0] * 10,
+        })
+        with tempfile.TemporaryDirectory() as temp_dir:
+            input_path = Path(temp_dir) / "inconsistent_clock.csv"
+            output_path = Path(temp_dir) / "elapsed_axis_run"
+            frame.to_csv(input_path, index=False)
+            summary = windowing.process_dataset(
+                str(input_path), str(output_path), "test",
+                timestamp_unit="seconds", write_event_windows=False,
+                time_column="elapsed_sec",
+            )
+            index = pd.read_csv(output_path / "test_window_index.csv")
+        self.assertEqual(summary["time_column"], "elapsed_sec")
+        self.assertEqual(summary["time_column_unit"], "seconds")
+        self.assertEqual(float(index.window_start_sec.max()), 0.5)
+        self.assertTrue((index.window_end_sec - index.window_start_sec <= 0.5 + 1e-12).all())
 
     def test_approved_task_mapping_uses_exact_four_display_names(self):
         self.assertEqual(

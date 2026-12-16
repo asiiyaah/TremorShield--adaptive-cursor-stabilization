@@ -7,5 +7,5 @@ Diagnostic scripts for inspecting windowed data and feature behavior.
 - analyze_window.py
 - diagnose.py
 
-## Review notes
-Both scripts use data/final/windows paths. The reviewed event/feature CSVs are in data/windows, so these defaults do not resolve to the current files.
+## Status
+These are legacy exploratory scripts, not part of the canonical training/evaluation workflow. Their `data/final/windows` defaults are stale and their output code writes CSV files. Do not run them against the current baseline unless their inputs and output location are deliberately reviewed first. The active dataset validation and training workflow is documented in `../README.md` and `../scripts/README.md`.

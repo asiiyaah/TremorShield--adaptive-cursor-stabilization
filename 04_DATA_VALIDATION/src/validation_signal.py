@@ -8,7 +8,8 @@ import pandas as pd
 
 from src.config import TRIAL_KEYS
 from src.validation_common import (transverse_residual, resample_uniform, welch_psd,
-                                    dominant_frequency, native_sampling_rate)
+                                    dominant_frequency, native_sampling_rate,
+                                    select_trial_rows)
 
 # A trial's RAW (native) mouse-event rate must be at least this multiple of
 # the injected frequency for a frequency-domain check to be meaningful.
@@ -410,9 +411,7 @@ def run_signal_validation(rows_df: pd.DataFrame, meta_df: pd.DataFrame,
 
     for _, meta_row in tremor_meta.iterrows():
         key = tuple(meta_row[k] for k in TRIAL_KEYS)
-        trial_df = rows_df[(rows_df.participant_id == key[0]) &
-                            (rows_df.session_id == key[1]) &
-                            (rows_df.trial_id == key[2])]
+        trial_df = select_trial_rows(rows_df, meta_row)
         if trial_df.empty:
             continue
 
@@ -502,6 +501,8 @@ def run_signal_validation(rows_df: pd.DataFrame, meta_df: pd.DataFrame,
         "clean_preservation_max_error_px": clean_check["max_error_px"],
         "event_preservation_violations": event_check["n_violations"],
         "event_preservation_max_error_px": event_check["max_error_px"],
+        "n_injection_target_event_rows": event_check["n_expected_tremor_event_rows"],
+        "n_non_target_event_rows_checked": event_check["n_other_event_rows"],
         "phase_min_rad": phase_check["phase_min"],
         "phase_max_rad": phase_check["phase_max"],
         "envelope_mean_lag1_autocorr": float(trial_df_out["envelope_lag1_autocorr"].mean(skipna=True)),

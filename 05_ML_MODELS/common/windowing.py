@@ -4,19 +4,29 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 from datetime import datetime, timezone
 from time import perf_counter
+import hashlib
+import json
+import subprocess
 
 import numpy as np
 import pandas as pd
+
+try:
+    from .schema import load_ml_schema
+except ImportError:  # Script execution: python 05_ML_MODELS/common/windowing.py
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from schema import load_ml_schema
 
 
 # CONFIGURATION
 
 
-WINDOW_SIZE_SEC = 0.500
-STRIDE_SEC = 0.100
-
-MIN_EVENTS = 5
-MIN_WINDOW_DURATION_SEC = 0.200
+_ML_SCHEMA = load_ml_schema()
+WINDOW_SIZE_SEC = _ML_SCHEMA.windowing["window_ms"] / 1000
+STRIDE_SEC = _ML_SCHEMA.windowing["stride_ms"] / 1000
+MIN_EVENTS = _ML_SCHEMA.windowing["min_events"]
+MIN_WINDOW_DURATION_SEC = _ML_SCHEMA.windowing["min_duration_ms"] / 1000
 
 TRIAL_KEYS = [
     "participant_id",
@@ -25,27 +35,8 @@ TRIAL_KEYS = [
 ]
 
 
-# FINAL LABEL MAPPING
-
-TASK_TO_FINAL_LABEL = {
-    # Navigation
-    "normal": "Navigation",
-    "fast": "Navigation",
-    "slow": "Navigation",
-
-    # Clicking + target selection merged
-    "click": "Clicking",
-    "double_click": "Clicking",
-    "precision": "Clicking",
-    "target_selection": "Clicking",
-
-    "drag": "Dragging",
-
-    "idle": "Idle",
-}
-
-
-FINAL_LABELS = ["Navigation", "Clicking", "Dragging", "Idle"]
+TASK_TO_FINAL_LABEL = _ML_SCHEMA.task_mapping
+FINAL_LABELS = list(_ML_SCHEMA.class_labels)
 
 # REQUIRED SOURCE COLUMNS
 
@@ -241,10 +232,22 @@ def add_button_state_features(df: pd.DataFrame) -> pd.DataFrame:
 def _prepare_trial_for_windowing(
     trial_df: pd.DataFrame,
     timestamp_unit: str,
+    time_column: str = "timestamp",
 ) -> pd.DataFrame:
     """Sort once, compute elapsed time, and derive causal button state."""
     if trial_df.empty:
         return trial_df.copy()
+    if time_column == "elapsed_sec":
+        df = trial_df.copy()
+        elapsed = pd.to_numeric(df["elapsed_sec"], errors="coerce")
+        if elapsed.isna().any() or not np.isfinite(elapsed.to_numpy(dtype=float)).all():
+            raise ValueError("elapsed_sec must contain only finite numeric values.")
+        df["elapsed_sec"] = elapsed
+        df = df.sort_values("elapsed_sec", kind="mergesort")
+        df = df.reset_index(drop=False).rename(columns={"index": "_original_row_index"})
+        return add_button_state_features(df)
+    if time_column != "timestamp":
+        raise ValueError("time_column must be 'timestamp' or 'elapsed_sec'.")
     df = add_elapsed_seconds(trial_df, timestamp_unit=timestamp_unit)
     df = df.reset_index(drop=False).rename(
         columns={"index": "_original_row_index"}
@@ -975,6 +978,39 @@ def _flush_event_window_batch(
     return True
 
 
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _file_record(path: Path) -> Dict:
+    record = {"path": path.name, "bytes": path.stat().st_size, "sha256": sha256_file(path)}
+    if path.suffix.casefold() == ".csv":
+        with path.open("r", encoding="utf-8-sig", newline="") as stream:
+            record["rows"] = max(sum(1 for _ in stream) - 1, 0)
+    return record
+
+
+def _git_provenance(repo_root: Path) -> Dict:
+    try:
+        revision = subprocess.check_output(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        dirty = bool(subprocess.check_output(
+            ["git", "-C", str(repo_root), "status", "--porcelain"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip())
+        return {"git_revision": revision, "working_tree_dirty": dirty}
+    except (OSError, subprocess.CalledProcessError):
+        return {"git_revision": None, "working_tree_dirty": None}
+
+
 # PROCESS ONE DATASET
 
 def process_dataset(
@@ -983,7 +1019,8 @@ def process_dataset(
     split_name: str,
     timestamp_unit: str,
     write_event_windows: bool = True,
-) -> None:
+    time_column: str = "timestamp",
+) -> Dict:
 
     processing_started = perf_counter()
     input_path = Path(input_csv)
@@ -1004,6 +1041,7 @@ def process_dataset(
     df = pd.read_csv(
         input_path,
         dtype={"drag": "boolean"},
+        low_memory=False,
     )
 
     print(
@@ -1022,6 +1060,20 @@ def process_dataset(
         raise ValueError(
             "Missing required columns: "
             f"{missing}"
+        )
+    if time_column not in {"timestamp", "elapsed_sec"}:
+        raise ValueError("time_column must be 'timestamp' or 'elapsed_sec'.")
+    if time_column not in df.columns:
+        raise ValueError(f"Requested time column is missing: {time_column}")
+
+    missing_identity = [
+        column for column in TRIAL_KEYS + ["task"]
+        if df[column].isna().any()
+    ]
+    if missing_identity:
+        raise ValueError(
+            "Participant/session/trial/task identifiers cannot be missing: "
+            f"{missing_identity}"
         )
 
     # Check tasks
@@ -1058,13 +1110,20 @@ def process_dataset(
         (name for name in ("tremor_status", "tremor_applied") if name in df.columns),
         None,
     )
+    if condition_column is not None:
+        condition_values = pd.to_numeric(df[condition_column], errors="coerce")
+        if condition_values.isna().any() or not condition_values.isin([0, 1]).all():
+            raise ValueError(
+                f"{condition_column} must contain only non-missing 0/1 condition values."
+            )
+        df[condition_column] = condition_values.astype("int8")
     window_group_keys = list(TRIAL_KEYS)
     if condition_column is not None:
         window_group_keys.append(condition_column)
 
     # Deterministic ordering
     df = df.sort_values(
-        window_group_keys + ["timestamp"],
+        window_group_keys + [time_column],
         kind="mergesort",
     ).reset_index(
         drop=True
@@ -1098,6 +1157,11 @@ def process_dataset(
         total_trials += 1
 
         original_task = trial_df["task"].iloc[0]
+        if trial_df["task"].nunique(dropna=False) != 1:
+            raise ValueError(
+                "A participant/session/trial/condition group contains multiple "
+                f"original task labels: {trial_key!r}"
+            )
         task = str(original_task).lower().strip()
 
         final_label = (
@@ -1111,6 +1175,7 @@ def process_dataset(
         prepared_trial = _prepare_trial_for_windowing(
             trial_df,
             timestamp_unit=timestamp_unit,
+            time_column=time_column,
         )
         window_bounds = list(_iter_trial_window_bounds(prepared_trial))
 
@@ -1174,6 +1239,14 @@ def process_dataset(
             )
 
             total_windows += 1
+
+            if condition_column is not None:
+                source_conditions = trial_df[condition_column].iloc[start_pos:stop_pos]
+                if source_conditions.nunique(dropna=False) != 1:
+                    raise RuntimeError(
+                        "Internal condition-boundary violation while constructing "
+                        f"window {window_id}."
+                    )
 
             # Event-level window data
 
@@ -1323,6 +1396,19 @@ def process_dataset(
         window_index_rows
     )
 
+    if index_df["window_id"].duplicated().any():
+        duplicates = index_df.loc[index_df["window_id"].duplicated(), "window_id"].head(5).tolist()
+        raise RuntimeError(f"Window IDs are not unique; examples: {duplicates}")
+
+    feature_order = list(_ML_SCHEMA.feature_columns)
+    observed_feature_order = [column for column in ml_df.columns if column in feature_order]
+    if observed_feature_order != feature_order:
+        raise RuntimeError("Generated feature order does not match the approved ML schema.")
+    if condition_column is not None and not set(
+        ml_df["tremor_status"].dropna().astype(int).unique()
+    ).issubset({0, 1}):
+        raise RuntimeError("Generated window has a non-binary tremor condition.")
+
     # SAVE COMPLETE EVENT-LEVEL WINDOWS
 
     # SAVE ML DATASET
@@ -1382,6 +1468,12 @@ def process_dataset(
         clean_path,
         index=False,
     )
+
+    if condition_column is not None:
+        for condition_name, condition_value in (("clean", 0), ("tremor", 1)):
+            condition_index_path = output_path / f"{split_name}_{condition_name}_window_index.csv"
+            condition_index = index_df[index_df["tremor_status"] == condition_value]
+            condition_index.to_csv(condition_index_path, index=False)
 
     # PRINT SUMMARY
 
@@ -1460,6 +1552,58 @@ def process_dataset(
 
     print("=" * 75)
 
+    feature_values = ml_df[feature_order].to_numpy(dtype=float)
+    return {
+        "input_path": str(input_path.resolve()),
+        "time_column": time_column,
+        "time_column_unit": "seconds" if time_column == "elapsed_sec" else timestamp_unit,
+        "input_sha256": sha256_file(input_path),
+        "input_rows": int(len(df)),
+        "input_columns": list(df.columns),
+        "input_participant_count": int(df["participant_id"].nunique()),
+        "input_participants": sorted(df["participant_id"].astype(str).unique().tolist()),
+        "input_task_counts": {
+            str(key): int(value)
+            for key, value in df["task"].value_counts(dropna=False).items()
+        },
+        "input_condition_counts": (
+            {str(key): int(value) for key, value in df[condition_column].value_counts(dropna=False).items()}
+            if condition_column is not None else None
+        ),
+        "windows": int(len(ml_df)),
+        "participants": sorted(ml_df["participant_id"].astype(str).unique().tolist()),
+        "participant_count": int(ml_df["participant_id"].nunique()),
+        "class_counts": {
+            str(key): int(value)
+            for key, value in ml_df["label"].value_counts(dropna=False).items()
+        },
+        "condition_window_counts": (
+            {str(int(key)): int(value) for key, value in ml_df["tremor_status"].value_counts(dropna=False).items()}
+            if condition_column is not None else None
+        ),
+        "condition_class_counts": (
+            {
+                str(int(condition)): {
+                    str(label): int(count)
+                    for label, count in group["label"].value_counts(dropna=False).items()
+                }
+                for condition, group in ml_df.groupby("tremor_status", dropna=False)
+            }
+            if condition_column is not None else None
+        ),
+        "feature_count": len(feature_order),
+        "feature_order": feature_order,
+        "missing_feature_values": int(ml_df[feature_order].isna().sum().sum()),
+        "infinite_feature_values": int(np.isinf(feature_values).sum()),
+        "window_ids_unique": bool(index_df["window_id"].is_unique),
+        "window_start_min_sec": float(index_df["window_start_sec"].min()),
+        "window_start_max_sec": float(index_df["window_start_sec"].max()),
+        "window_end_min_sec": float(index_df["window_end_sec"].min()),
+        "window_end_max_sec": float(index_df["window_end_sec"].max()),
+        "window_duration_min_sec": float(index_df["window_duration_sec"].min()),
+        "window_duration_max_sec": float(index_df["window_duration_sec"].max()),
+    }
+
 
 # MAIN
 
@@ -1504,6 +1648,16 @@ def main():
         required=True,
         choices=("seconds", "milliseconds"),
         help="Declared unit for timestamps in the test combined CSV.",
+    )
+
+    parser.add_argument(
+        "--time-column",
+        default="timestamp",
+        choices=("timestamp", "elapsed_sec"),
+        help=(
+            "Column used for window bounds. elapsed_sec is already trial-relative seconds; "
+            "timestamp uses the separately declared timestamp unit."
+        ),
     )
 
     parser.add_argument(
@@ -1588,23 +1742,146 @@ def main():
 
    
 
-    process_dataset(
+    train_summary = process_dataset(
         input_csv=args.train,
         output_dir=args.outdir,
         split_name="train",
         timestamp_unit=args.train_timestamp_unit,
         write_event_windows=not args.skip_event_windows,
+        time_column=args.time_column,
     )
 
  
 
-    process_dataset(
+    test_summary = process_dataset(
         input_csv=args.test,
         output_dir=args.outdir,
         split_name="test",
         timestamp_unit=args.test_timestamp_unit,
         write_event_windows=not args.skip_event_windows,
+        time_column=args.time_column,
     )
+
+    train_participants = set(train_summary["input_participants"])
+    test_participants = set(test_summary["input_participants"])
+    participant_overlap = sorted(train_participants & test_participants)
+    if participant_overlap:
+        raise RuntimeError(
+            "Participant leakage across training/testing inputs: "
+            f"{participant_overlap[:10]}"
+        )
+
+    clean_index_path = output_dir / "test_clean_window_index.csv"
+    tremor_index_path = output_dir / "test_tremor_window_index.csv"
+    clean_test = pd.read_csv(output_dir / "test_clean_ml_features.csv")
+    tremor_test = pd.read_csv(output_dir / "test_tremor_ml_features.csv")
+    combined_test = pd.read_csv(output_dir / "test_ml_features.csv")
+    clean_index = pd.read_csv(clean_index_path)
+    tremor_index = pd.read_csv(tremor_index_path)
+    if set(clean_test["tremor_status"].dropna().astype(int).unique()) != {0}:
+        raise RuntimeError("Clean test output contains a non-clean window.")
+    if set(tremor_test["tremor_status"].dropna().astype(int).unique()) != {1}:
+        raise RuntimeError("Tremor test output contains a non-tremor window.")
+    if set(clean_index["window_id"]) & set(tremor_index["window_id"]):
+        raise RuntimeError("Clean and tremor test window IDs collide.")
+    if len(clean_test) + len(tremor_test) != len(combined_test):
+        raise RuntimeError("Condition-specific test outputs do not partition combined test rows.")
+    if len(clean_index) + len(tremor_index) != len(combined_test):
+        raise RuntimeError("Condition-specific test indexes do not partition combined test rows.")
+
+    feature_order = list(_ML_SCHEMA.feature_columns)
+    output_records = {
+        path.name: _file_record(path)
+        for path in sorted(output_dir.glob("*.csv"))
+    }
+    feature_schema_path = Path(__file__).resolve().parents[1] / "models" / "feature_columns.json"
+    ml_schema_path = Path(__file__).resolve().parents[1] / "models" / "ml_schema.json"
+    condition_column = next(
+        (name for name in ("tremor_status", "tremor_applied") if name in train_summary["input_columns"]),
+        None,
+    )
+    manifest_group_keys = list(TRIAL_KEYS) + ([condition_column] if condition_column else [])
+    generation_manifest = {
+        "manifest_version": "1.0.0",
+        "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "status": "generated; pending owner review; upstream raw-data provenance not asserted",
+        "inputs": {
+            "train": train_summary,
+            "test": test_summary,
+        },
+        "window_configuration": {
+            "window_size_ms": args.window_ms,
+            "stride_ms": args.stride_ms,
+            "minimum_events": args.min_events,
+            "minimum_duration_ms": args.min_duration_ms,
+            "train_timestamp_unit": args.train_timestamp_unit,
+            "test_timestamp_unit": args.test_timestamp_unit,
+            "time_column": args.time_column,
+            "time_column_unit": "seconds" if args.time_column == "elapsed_sec" else "declared per split",
+            "timestamp_diagnostic": (
+                "Window bounds use the supplied trial-relative elapsed_sec column because timestamp and elapsed_sec "
+                "scales are inconsistent for some generated Idle records."
+                if args.time_column == "elapsed_sec"
+                else "Window bounds use timestamp with the declared unit."
+            ),
+            "grouping_keys": manifest_group_keys,
+            "condition_column": condition_column,
+        },
+        "feature_schema": {
+            "feature_schema_version": _ML_SCHEMA.feature_schema_version,
+            "label_schema_version": _ML_SCHEMA.label_schema_version,
+            "feature_columns_path": str(feature_schema_path.resolve()),
+            "feature_columns_sha256": sha256_file(feature_schema_path),
+            "ml_schema_path": str(ml_schema_path.resolve()),
+            "ml_schema_sha256": sha256_file(ml_schema_path),
+            "feature_count": len(feature_order),
+            "ordered_features": feature_order,
+        },
+        "class_mapping": TASK_TO_FINAL_LABEL,
+        "class_labels": FINAL_LABELS,
+        "split_validation": {
+            "train_participant_count": len(train_participants),
+            "test_participant_count": len(test_participants),
+            "participant_overlap": participant_overlap,
+            "participant_separation_verified": not participant_overlap,
+        },
+        "condition_validation": {
+            "training_condition_window_counts": train_summary["condition_window_counts"],
+            "test_condition_window_counts": test_summary["condition_window_counts"],
+            "clean_test_windows": int(len(clean_test)),
+            "tremor_test_windows": int(len(tremor_test)),
+            "combined_test_windows": int(len(combined_test)),
+            "clean_test_status_values": sorted(clean_test["tremor_status"].dropna().astype(int).unique().tolist()),
+            "tremor_test_status_values": sorted(tremor_test["tremor_status"].dropna().astype(int).unique().tolist()),
+            "mixed_condition_windows": 0,
+            "condition_test_ids_disjoint": True,
+        },
+        "validation": {
+            "feature_order_matches_schema": train_summary["feature_order"] == feature_order and test_summary["feature_order"] == feature_order,
+            "tremor_status_is_metadata": "tremor_status" not in feature_order,
+            "window_ids_unique": train_summary["window_ids_unique"] and test_summary["window_ids_unique"],
+            "class_names_valid": set(train_summary["class_counts"]).issubset(FINAL_LABELS) and set(test_summary["class_counts"]).issubset(FINAL_LABELS),
+            "input_task_groups_have_single_label": True,
+            "timestamp_bounds_and_durations_recorded": True,
+            "infinite_feature_values": train_summary["infinite_feature_values"] + test_summary["infinite_feature_values"],
+            "missing_feature_values": train_summary["missing_feature_values"] + test_summary["missing_feature_values"],
+        },
+        "code": {
+            **_git_provenance(repo_root),
+            "windowing_py_path": str(Path(__file__).resolve()),
+            "windowing_py_sha256": sha256_file(Path(__file__)),
+        },
+        "outputs": output_records,
+        "provenance_note": "Input hashes establish the exact files used for this run, not their upstream raw-data lineage.",
+    }
+    if generation_manifest["validation"]["infinite_feature_values"] != 0:
+        raise RuntimeError("Infinite values found in generated feature outputs.")
+    manifest_path = output_dir / "generation_manifest.json"
+    manifest_path.write_text(
+        json.dumps(generation_manifest, indent=2, allow_nan=False),
+        encoding="utf-8",
+    )
+    print(f"Generation manifest written: {manifest_path}")
 
     print()
     print("=" * 75)
