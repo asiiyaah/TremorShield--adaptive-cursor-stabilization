@@ -6,6 +6,7 @@ import logging
 from dataclasses import replace
 from pathlib import Path
 import sys
+from time import monotonic
 
 from PySide6.QtCore import QObject, Signal, QTimer
 from PySide6.QtGui import QIcon
@@ -16,6 +17,7 @@ from . import __version__
 from .runtime_controller import RuntimeController, RuntimeSnapshot, RuntimeStatus
 from .runtime_factory import DEFAULT_FILTER_PARAMETERS, create_default_runtime
 from .settings import AppSettings, SettingsStore, default_config_directory
+from .theme import apply_application_theme
 from .calibration_widget import CalibrationWidget
 from .profiles_widget import ProfilesWidget
 from .settings_widget import SettingsWidget
@@ -45,6 +47,7 @@ class DesktopApplication(QObject):
     ):
         super().__init__(application)
         self.application = application
+        apply_application_theme(application)
         self.application.setApplicationName("TREMORSHIELD")
         self.application.setApplicationVersion(__version__)
         self.application.setQuitOnLastWindowClosed(False)
@@ -86,10 +89,14 @@ class DesktopApplication(QObject):
         self._action_worker: RuntimeActionWorker | None = None
         self._settings_worker: DesktopTaskWorker | None = None
         self._exit_requested = False
+        self._last_runtime_diagnostic_at = 0.0
+        self._last_runtime_diagnostic_signature = None
+        self._runtime_health_timer = QTimer(self)
+        self._runtime_health_timer.setInterval(200)
+        self._runtime_health_timer.timeout.connect(self._refresh_runtime_health)
 
         self.dashboard = DashboardWindow()
         self.dashboard.minimize_to_tray = self.settings.minimize_to_tray
-        self.dashboard.set_filter_summary(self.settings.filter_mode, self.settings.filter_strength)
         self.dashboard.activateRequested.connect(self.activate)
         self.dashboard.deactivateRequested.connect(self.deactivate)
         self.dashboard.bypassRequested.connect(self.emergency_bypass)
@@ -151,7 +158,19 @@ class DesktopApplication(QObject):
         self._log_handler = None
 
     def activate(self) -> None:
-        self._start_worker("activate")
+        acknowledge_output_recovery = False
+        if self.runtime_controller.snapshot.recovery_required:
+            answer = QMessageBox.question(
+                self.dashboard,
+                "Acknowledge mouse output recovery?",
+                "TREMORSHIELD stopped filtering after an output fault. Check that the mouse responds normally and no button is stuck, then explicitly acknowledge and retry. The runtime will refuse if button state is still uncertain.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            acknowledge_output_recovery = True
+        self._start_worker("activate", acknowledge_output_recovery=acknowledge_output_recovery)
 
     def deactivate(self) -> None:
         self._start_worker("deactivate")
@@ -234,7 +253,6 @@ class DesktopApplication(QObject):
         self.settings = result.value
         self.settings_widget.save_completed(self.settings)
         self.dashboard.minimize_to_tray = self.settings.minimize_to_tray
-        self.dashboard.set_filter_summary(self.settings.filter_mode, self.settings.filter_strength)
         self.logger.setLevel(getattr(logging, self.settings.log_level))
         config_directory = self.settings_store.path.parent
         profile_directory = self.settings.profile_directory or str(config_directory / "profiles")
@@ -265,13 +283,25 @@ class DesktopApplication(QObject):
         self._set_snapshot(RuntimeSnapshot(RuntimeStatus.STARTING, "Shutting down and releasing mouse hooks…"))
         self._start_worker("close", independent=True)
 
-    def _start_worker(self, action: str, *, independent: bool = False) -> None:
+    def _start_worker(
+        self,
+        action: str,
+        *,
+        independent: bool = False,
+        acknowledge_output_recovery: bool = False,
+    ) -> None:
         if not independent and self._action_worker is not None and self._action_worker.isRunning():
             return
         before_close = None
         if action == "close" and self.calibration_profiles is not None:
             before_close = self.calibration_profiles.cancel_calibration
-        worker = RuntimeActionWorker(self.runtime_controller, action, self, before_close=before_close)
+        worker = RuntimeActionWorker(
+            self.runtime_controller,
+            action,
+            self,
+            before_close=before_close,
+            acknowledge_output_recovery=acknowledge_output_recovery,
+        )
         worker.completed.connect(self._on_worker_completed)
         worker.finished.connect(lambda worker=worker: self._release_worker(worker))
         self._workers.add(worker)
@@ -311,11 +341,99 @@ class DesktopApplication(QObject):
     def _set_snapshot(self, snapshot: RuntimeSnapshot) -> None:
         self.snapshotChanged.emit(snapshot)
 
+    def _refresh_runtime_health(self) -> None:
+        snapshot = self.runtime_controller.refresh_health()
+        if snapshot != self._snapshot:
+            self._set_snapshot(snapshot)
+        self._log_runtime_diagnostics(snapshot)
+
+    def _log_runtime_diagnostics(self, snapshot: RuntimeSnapshot, *, force: bool = False) -> None:
+        """Log coarse runtime health without recording mouse coordinates/events."""
+        runtime = self.runtime_controller.runtime
+        if runtime is None:
+            return
+        reader = getattr(runtime, "diagnostics", None)
+        if not callable(reader):
+            return
+        try:
+            diagnostics = reader()
+        except Exception as exc:
+            signature = (snapshot.status.value, "diagnostics_error", type(exc).__name__)
+            if force or signature != self._last_runtime_diagnostic_signature:
+                self.logger.error("Runtime diagnostics read failed (%s).", type(exc).__name__)
+                self._last_runtime_diagnostic_signature = signature
+            return
+
+        pipeline = getattr(runtime, "pipeline", None)
+        adaptation = None
+        context_status = None
+        try:
+            adaptation = getattr(pipeline, "adaptation_snapshot", None)
+            if callable(adaptation):
+                adaptation = adaptation()
+            context_status = getattr(pipeline, "last_context_status", None)
+        except Exception as exc:
+            self.logger.warning("Filter diagnostics unavailable (%s).", type(exc).__name__)
+
+        signature = (
+            snapshot.status.value,
+            getattr(diagnostics, "bypass_reason", None),
+            getattr(diagnostics, "output_failure_count", 0),
+            getattr(diagnostics, "worker_alive", None),
+            getattr(diagnostics, "input_alive", None),
+            getattr(diagnostics, "enabled", None),
+        )
+        now = monotonic()
+        changed = signature != self._last_runtime_diagnostic_signature
+        periodic = snapshot.status == RuntimeStatus.ON and now - self._last_runtime_diagnostic_at >= 5.0
+        if not (force or changed or periodic):
+            return
+
+        values = {
+            "status": snapshot.status.value.upper(),
+            "started": getattr(diagnostics, "started", None),
+            "enabled": getattr(diagnostics, "enabled", None),
+            "worker_alive": getattr(diagnostics, "worker_alive", None),
+            "input_alive": getattr(diagnostics, "input_alive", None),
+            "bypass_reason": getattr(diagnostics, "bypass_reason", None),
+            "queue_depth": getattr(diagnostics, "queue_depth", None),
+            "queue_capacity": getattr(diagnostics, "queue_capacity", None),
+            "overflows": getattr(diagnostics, "overflow_count", None),
+            "dropped_moves": getattr(diagnostics, "dropped_movement_count", None),
+            "stale_samples": getattr(diagnostics, "stale_sample_count", None),
+            "processing_delays": getattr(diagnostics, "processing_delay_count", None),
+            "output_failures": getattr(diagnostics, "output_failure_count", None),
+            "output_faulted": getattr(diagnostics, "output_faulted", None),
+            "last_output_error": getattr(diagnostics, "last_output_error", None),
+            "context_status": context_status,
+            "adaptive_factor": getattr(adaptation, "adaptive_factor", None),
+            "innovation_norm_px": getattr(adaptation, "innovation_norm_px", None),
+            "measurement_sigma_px": getattr(adaptation, "measurement_sigma_px", None),
+            "q_scale": getattr(adaptation, "q_scale", None),
+        }
+        message = "Runtime health: %s" % " ".join(f"{key}={value}" for key, value in values.items())
+        if getattr(diagnostics, "output_faulted", False):
+            self.logger.error("%s", message)
+        elif snapshot.status in (RuntimeStatus.BYPASS, RuntimeStatus.ERROR):
+            self.logger.warning("%s detail=%s", message, snapshot.detail or "unavailable")
+        elif changed:
+            self.logger.info("Runtime health transition: %s", message)
+        else:
+            self.logger.info("%s", message)
+        self._last_runtime_diagnostic_at = now
+        self._last_runtime_diagnostic_signature = signature
+
     def _apply_snapshot(self, snapshot: RuntimeSnapshot) -> None:
         previous = self._snapshot
         self._snapshot = snapshot
+        if snapshot.status == RuntimeStatus.ON:
+            self._runtime_health_timer.start()
+        else:
+            self._runtime_health_timer.stop()
         self.tray.set_runtime_snapshot(snapshot)
         self.dashboard.set_runtime_snapshot(snapshot)
+        if snapshot != previous:
+            self._log_runtime_diagnostics(snapshot, force=True)
         if (
             snapshot.status == RuntimeStatus.ERROR
             and previous.status != RuntimeStatus.ERROR

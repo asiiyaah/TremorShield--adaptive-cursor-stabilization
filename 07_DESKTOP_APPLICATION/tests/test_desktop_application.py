@@ -6,6 +6,7 @@ import sys
 import tempfile
 from threading import Event
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -16,7 +17,7 @@ sys.path.insert(0, str(DESKTOP_SRC))
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
 from tremorshield_desktop.application import DesktopApplication, create_application  # noqa: E402
-from tremorshield_desktop.runtime_controller import RuntimeStatus  # noqa: E402
+from tremorshield_desktop.runtime_controller import RuntimeSnapshot, RuntimeStatus  # noqa: E402
 from tremorshield_desktop.settings import SettingsStore  # noqa: E402
 from tremorshield_desktop.tray import make_status_icon  # noqa: E402
 
@@ -80,6 +81,7 @@ class DesktopApplicationTests(unittest.TestCase):
         self.addCleanup(self._dispose_desktop)
 
     def _dispose_desktop(self):
+        self.desktop._runtime_health_timer.stop()
         self.desktop.tray.hide()
         self.desktop.dashboard.hide()
         for worker in tuple(self.desktop._workers):
@@ -103,6 +105,109 @@ class DesktopApplicationTests(unittest.TestCase):
         self.assertTrue(self.desktop.tray.tray_icon.isVisible())
         self.assertIn("OFF", self.desktop.tray.tray_icon.toolTip())
         self.assertTrue(all(not make_status_icon(state).isNull() for state in RuntimeStatus))
+
+    def test_runtime_log_records_health_without_mouse_coordinates(self):
+        self.runtime.diagnostics = lambda: SimpleNamespace(
+            started=True,
+            input_alive=True,
+            enabled=True,
+            worker_alive=True,
+            bypass_reason=None,
+            queue_depth=2,
+            queue_capacity=512,
+            overflow_count=0,
+            dropped_movement_count=0,
+            stale_sample_count=0,
+            processing_delay_count=0,
+            output_failure_count=0,
+            output_faulted=False,
+            last_output_error=None,
+        )
+        self.runtime.pipeline = SimpleNamespace(
+            adaptation_snapshot=SimpleNamespace(
+                adaptive_factor=1.1,
+                innovation_norm_px=0.5,
+                measurement_sigma_px=1.0,
+                q_scale=1.25,
+            ),
+            last_context_status="missing",
+        )
+        self.desktop.runtime_controller._runtime = self.runtime
+
+        self.desktop._log_runtime_diagnostics(RuntimeSnapshot(RuntimeStatus.ON), force=True)
+        self.desktop._log_handler.flush()
+        log_text = (Path(self.temp.name) / "logs" / "tremorshield.log").read_text(encoding="utf-8")
+
+        self.assertIn("worker_alive=True", log_text)
+        self.assertIn("queue_depth=2", log_text)
+        self.assertIn("q_scale=1.25", log_text)
+        self.assertNotIn("x_px", log_text)
+        self.assertNotIn("y_px", log_text)
+
+    def test_internal_runtime_bypass_updates_dashboard_and_tray(self):
+        self.desktop.activate()
+        self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.ON))
+        self.runtime.diagnostics = lambda: SimpleNamespace(
+            bypass_reason="processing_delay_bypass",
+            output_faulted=False,
+            uncertain_button_state=False,
+            last_output_error=None,
+        )
+        self.runtime.enabled = False
+
+        self.desktop._refresh_runtime_health()
+
+        self.assertEqual(self.desktop._snapshot.status, RuntimeStatus.BYPASS)
+        self.assertEqual(self.desktop.dashboard.status_value.text(), "BYPASS")
+        self.assertIn("processing_delay_bypass", self.desktop.dashboard.status_detail.text())
+        self.assertIn("BYPASS", self.desktop.tray.tray_icon.toolTip())
+
+    def test_output_recovery_requires_user_confirmation_before_acknowledgement(self):
+        from PySide6.QtWidgets import QMessageBox
+
+        self.runtime.output_faulted = False
+        self.runtime.uncertain_button_state = False
+        self.runtime.diagnostics = lambda: SimpleNamespace(
+            output_faulted=self.runtime.output_faulted,
+            uncertain_button_state=self.runtime.uncertain_button_state,
+            bypass_reason="output_failure" if self.runtime.output_faulted else None,
+            last_output_error="mock output failure" if self.runtime.output_faulted else None,
+        )
+
+        def enable(*, acknowledge_output_recovery=False):
+            self.runtime.calls.append(("enable", acknowledge_output_recovery))
+            if self.runtime.output_faulted and not acknowledge_output_recovery:
+                raise RuntimeError("output recovery acknowledgement required")
+            if self.runtime.uncertain_button_state:
+                raise RuntimeError("button state remains uncertain")
+            if acknowledge_output_recovery:
+                self.runtime.output_faulted = False
+            self.runtime.enabled = True
+
+        self.runtime.enable = enable
+        self.desktop.activate()
+        self.assertTrue(self._wait_for(lambda: self.desktop.dashboard.status_value.text() == "ON"))
+        self.runtime.enabled = False
+        self.runtime.output_faulted = True
+        self.desktop._refresh_runtime_health()
+        self.assertEqual(self.desktop._snapshot.status, RuntimeStatus.ERROR)
+        self.assertTrue(self.desktop._snapshot.recovery_required)
+        self.assertIn("Acknowledge", self.desktop.dashboard.toggle_button.text())
+
+        with patch(
+            "tremorshield_desktop.application.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.No,
+        ):
+            self.desktop.activate()
+        self.assertEqual(self.runtime.calls.count(("enable", True)), 0)
+
+        with patch(
+            "tremorshield_desktop.application.QMessageBox.question",
+            return_value=QMessageBox.StandardButton.Yes,
+        ):
+            self.desktop.activate()
+        self.assertTrue(self._wait_for(lambda: self.desktop._snapshot.status == RuntimeStatus.ON))
+        self.assertEqual(self.runtime.calls[-1], ("enable", True))
 
     def test_application_entrypoint_starts_off_without_runtime_creation(self):
         calls = []

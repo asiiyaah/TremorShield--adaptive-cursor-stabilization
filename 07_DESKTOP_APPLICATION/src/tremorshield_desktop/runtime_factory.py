@@ -44,7 +44,7 @@ DEFAULT_FILTER_PARAMETERS = FilterParameters(
 
 
 def parameters_for_settings(settings: AppSettings) -> FilterParameters:
-    """Map bounded strength to existing Q/R/EMA inputs; 50 preserves defaults."""
+    """Map bounded smoothing preference to Q/R; 50 preserves the defaults."""
     if not isinstance(settings, AppSettings):
         raise TypeError("settings must be AppSettings.")
     scale = 0.5 + settings.filter_strength / 100.0
@@ -52,7 +52,6 @@ def parameters_for_settings(settings: AppSettings) -> FilterParameters:
         DEFAULT_FILTER_PARAMETERS,
         process_noise=DEFAULT_FILTER_PARAMETERS.process_noise / scale,
         measurement_noise_px2=DEFAULT_FILTER_PARAMETERS.measurement_noise_px2 * scale,
-        ema_alpha=min(1.0, DEFAULT_FILTER_PARAMETERS.ema_alpha / scale),
     )
 
 
@@ -117,5 +116,5 @@ def create_default_runtime(settings: AppSettings | None = None):
     from tremorshield_filter.windows_io.win32 import create_win32_runtime
 
     settings = settings or AppSettings()
-    pipeline = DesktopFilterPipeline(settings.filter_mode)
+    pipeline = DesktopFilterPipeline("context_aware")
     return create_win32_runtime(pipeline, parameters_for_settings(settings))

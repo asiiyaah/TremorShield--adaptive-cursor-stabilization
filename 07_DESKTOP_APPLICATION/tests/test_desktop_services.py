@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 from threading import Event, Thread
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
@@ -74,7 +75,6 @@ class AppSettingsTests(unittest.TestCase):
             {"filter_strength": -1},
             {"filter_strength": 101},
             {"filter_strength": True},
-            {"filter_mode": "unknown"},
             {"start_with_windows": 1},
             {"log_level": "TRACE"},
         ):
@@ -90,15 +90,98 @@ class AppSettingsTests(unittest.TestCase):
             self.assertEqual(store.load(), AppSettings())
             path.write_text(json.dumps({"schema_version": 1, "settings": {"filter_strength": 500}}))
             self.assertEqual(store.load(), AppSettings())
+            path.write_text(json.dumps({
+                "schema_version": 1,
+                "settings": {
+                    "filter_mode": "ema",
+                    "filter_strength": 75,
+                    "minimize_to_tray": False,
+                    "log_level": "DEBUG",
+                },
+            }))
+            migrated = store.load()
+            self.assertEqual(migrated, AppSettings(
+                filter_strength=75, minimize_to_tray=False, log_level="DEBUG"
+            ))
+            store.save(migrated)
+            self.assertNotIn("filter_mode", json.loads(path.read_text(encoding="utf-8"))["settings"])
 
     def test_config_path_uses_windows_per_user_appdata(self):
         self.assertEqual(
-            default_config_directory({"APPDATA": r"C:\Users\testuser\AppData\Roaming"}),
-            Path(r"C:\Users\testuser\AppData\Roaming") / "TREMORSHIELD",
+            default_config_directory({"APPDATA": r"C:\Users\user\AppData\Roaming"}),
+            Path(r"C:\Users\user\AppData\Roaming") / "TREMORSHIELD",
         )
 
 
 class RuntimeControllerTests(unittest.TestCase):
+    def test_output_fault_latch_is_retained_until_explicit_recovery_acknowledgement(self):
+        runtime = FakeRuntime()
+        runtime.output_faulted = False
+        runtime.uncertain_button_state = False
+
+        def diagnostics():
+            return SimpleNamespace(
+                output_faulted=runtime.output_faulted,
+                uncertain_button_state=runtime.uncertain_button_state,
+                bypass_reason="output_failure" if runtime.output_faulted else None,
+                last_output_error="mock output failure" if runtime.output_faulted else None,
+            )
+
+        def enable(*, acknowledge_output_recovery=False):
+            runtime.calls.append(("enable", acknowledge_output_recovery))
+            if runtime.output_faulted and not acknowledge_output_recovery:
+                raise RuntimeError("output recovery acknowledgement required")
+            if runtime.uncertain_button_state:
+                raise RuntimeError("button state remains uncertain")
+            if acknowledge_output_recovery:
+                runtime.output_faulted = False
+            runtime.enabled = True
+
+        runtime.enable = enable
+        runtime.diagnostics = diagnostics
+        controller = RuntimeController(lambda: runtime)
+        self.assertEqual(controller.activate().status, RuntimeStatus.ON)
+
+        runtime.enabled = False
+        runtime.output_faulted = True
+        snapshot = controller.refresh_health()
+        self.assertEqual(snapshot.status, RuntimeStatus.ERROR)
+        self.assertTrue(snapshot.recovery_required)
+
+        failed_retry = controller.activate()
+        self.assertEqual(failed_retry.status, RuntimeStatus.ERROR)
+        self.assertTrue(failed_retry.recovery_required)
+        self.assertIs(controller.runtime, runtime)
+        self.assertNotIn("stop", runtime.calls)
+
+        recovered = controller.activate(acknowledge_output_recovery=True)
+        self.assertEqual(recovered.status, RuntimeStatus.ON)
+        self.assertFalse(recovered.recovery_required)
+        self.assertEqual(runtime.calls[-1], ("enable", True))
+
+    def test_uncertain_button_state_blocks_explicit_recovery_and_keeps_fault_latched(self):
+        runtime = FakeRuntime()
+        runtime.output_faulted = True
+        runtime.uncertain_button_state = True
+        runtime.diagnostics = lambda: SimpleNamespace(
+            output_faulted=runtime.output_faulted,
+            uncertain_button_state=runtime.uncertain_button_state,
+            bypass_reason="output_failure",
+            last_output_error="mock output failure",
+        )
+
+        def enable(*, acknowledge_output_recovery=False):
+            runtime.calls.append(("enable", acknowledge_output_recovery))
+            raise RuntimeError("button state remains uncertain")
+
+        runtime.enable = enable
+        controller = RuntimeController(lambda: runtime)
+        snapshot = controller.activate(acknowledge_output_recovery=True)
+        self.assertEqual(snapshot.status, RuntimeStatus.ERROR)
+        self.assertTrue(snapshot.recovery_required)
+        self.assertIs(controller.runtime, runtime)
+        self.assertNotIn("stop", runtime.calls)
+
     def test_controller_starts_off_without_constructing_runtime(self):
         factory = Mock()
         controller = RuntimeController(factory)
@@ -110,6 +193,125 @@ class RuntimeControllerTests(unittest.TestCase):
         controller = RuntimeController(lambda: runtime)
         self.assertEqual(controller.activate().status, RuntimeStatus.ON)
         self.assertEqual(runtime.calls[:2], ["start", ("enable", False)])
+
+    def test_internal_runtime_bypass_replaces_stale_on_snapshot(self):
+        runtime = FakeRuntime()
+        runtime.diagnostics = lambda: SimpleNamespace(
+            bypass_reason="processing_delay_bypass",
+            output_faulted=False,
+            uncertain_button_state=False,
+            last_output_error=None,
+        )
+        controller = RuntimeController(lambda: runtime)
+        controller.activate()
+
+        runtime.enabled = False
+        snapshot = controller.refresh_health()
+
+        self.assertEqual(snapshot.status, RuntimeStatus.BYPASS)
+        self.assertIn("processing_delay_bypass", snapshot.detail)
+        self.assertIn("passing through", snapshot.detail)
+
+    def test_output_fault_is_not_reported_as_active(self):
+        runtime = FakeRuntime()
+        runtime.diagnostics = lambda: SimpleNamespace(
+            bypass_reason="output_failure",
+            output_faulted=True,
+            uncertain_button_state=False,
+            last_output_error="mock output failure",
+        )
+        controller = RuntimeController(lambda: runtime)
+        controller.activate()
+
+        runtime.enabled = False
+        snapshot = controller.refresh_health()
+
+        self.assertEqual(snapshot.status, RuntimeStatus.ERROR)
+        self.assertIn("mock output failure", snapshot.detail)
+        self.assertIn("raw cursor input is passing through", snapshot.detail)
+
+    def test_dead_worker_is_reported_as_safety_bypass_even_if_enabled_flag_is_stale(self):
+        runtime = FakeRuntime()
+        runtime.diagnostics = lambda: SimpleNamespace(
+            started=True,
+            enabled=True,
+            worker_alive=False,
+            bypass_reason="worker_stopped",
+            output_faulted=False,
+            uncertain_button_state=False,
+            last_output_error=None,
+        )
+        controller = RuntimeController(lambda: runtime)
+        controller.activate()
+
+        snapshot = controller.refresh_health()
+
+        self.assertEqual(snapshot.status, RuntimeStatus.BYPASS)
+        self.assertIn("worker is no longer running", snapshot.detail)
+        self.assertIn("raw cursor input is passing through", snapshot.detail)
+
+    def test_dead_input_hook_is_reported_as_safety_bypass(self):
+        runtime = FakeRuntime()
+        runtime.diagnostics = lambda: SimpleNamespace(
+            started=True,
+            input_alive=False,
+            enabled=True,
+            worker_alive=True,
+            bypass_reason=None,
+            output_faulted=False,
+            uncertain_button_state=False,
+            last_output_error=None,
+        )
+        controller = RuntimeController(lambda: runtime)
+        controller.activate()
+
+        snapshot = controller.refresh_health()
+
+        self.assertEqual(snapshot.status, RuntimeStatus.BYPASS)
+        self.assertIn("native input hook is no longer running", snapshot.detail)
+
+    def test_health_read_failure_does_not_leave_runtime_marked_on(self):
+        runtime = FakeRuntime()
+        def fail_read():
+            raise OSError("diagnostics unavailable")
+
+        runtime.diagnostics = fail_read
+        controller = RuntimeController(lambda: runtime)
+        controller.activate()
+
+        snapshot = controller.refresh_health()
+
+        self.assertEqual(snapshot.status, RuntimeStatus.ERROR)
+        self.assertIn("health could not be read", snapshot.detail)
+
+    def test_explicit_activation_reinitializes_a_dead_worker_after_clean_release(self):
+        failed_runtime = FakeRuntime()
+        failed_runtime.diagnostics = lambda: SimpleNamespace(
+            started=True,
+            input_alive=True,
+            enabled=True,
+            worker_alive=False,
+            output_faulted=False,
+            uncertain_button_state=False,
+        )
+        replacement = FakeRuntime()
+        created = []
+
+        def factory():
+            runtime = failed_runtime if not created else replacement
+            created.append(runtime)
+            return runtime
+
+        controller = RuntimeController(factory)
+        self.assertEqual(controller.activate().status, RuntimeStatus.ON)
+        self.assertEqual(controller.refresh_health().status, RuntimeStatus.BYPASS)
+
+        snapshot = controller.activate()
+
+        self.assertEqual(snapshot.status, RuntimeStatus.ON)
+        self.assertIs(controller.runtime, replacement)
+        self.assertEqual(len(created), 2)
+        self.assertIn("stop", failed_runtime.calls)
 
     def test_failed_activation_reports_error_and_cleans_partial_runtime(self):
         runtime = FakeRuntime(fail_enable=True)

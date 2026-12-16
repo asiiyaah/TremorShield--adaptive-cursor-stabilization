@@ -62,6 +62,8 @@ class ProfilesWidget(QWidget):
         self.reset_button.clicked.connect(self.reset_personalization)
         for button in (self.refresh_button, self.load_button, self.apply_button, self.recalibrate_button, self.reset_button):
             actions.addWidget(button)
+        self.load_button.setEnabled(False)
+        self.recalibrate_button.setEnabled(False)
 
         layout.addWidget(title)
         layout.addWidget(description)
@@ -180,9 +182,12 @@ class ProfilesWidget(QWidget):
         if profile is None:
             self.detail.setText(f"Status: {loaded.status}. {loaded.message or ''}")
             return
+        pending = self.service.pending_profile
+        applied = pending is not None and pending.profile is not None and pending.profile.profile_id == profile.profile_id
         quality = ", ".join(profile.quality_indicators) if profile.quality_indicators else "No quality warnings recorded."
         self.detail.setText(
             f"Profile: {profile.profile_id}\n"
+            f"Pipeline selection: {'loaded for the next runtime start' if applied else 'not applied'}\n"
             f"Last calibrated: {profile.last_calibrated_at_utc}\n"
             f"Status: {profile.status.replace('_', ' ')} (load: {loaded.status})\n"
             f"Quality: {quality}\n"

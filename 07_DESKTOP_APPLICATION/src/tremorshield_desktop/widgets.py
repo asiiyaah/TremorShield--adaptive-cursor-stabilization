@@ -123,7 +123,9 @@ class CompactControlPanel(QWidget, _StatusView):
             self.toggle_button.setText("Turn stabilization ON")
             self.toggle_button.setEnabled(snapshot.status != RuntimeStatus.ERROR)
             if snapshot.status == RuntimeStatus.ERROR:
-                self.toggle_button.setText("Restart stabilization")
+                self.toggle_button.setText(
+                    "Acknowledge recovery & retry" if snapshot.recovery_required else "Restart stabilization"
+                )
                 self.toggle_button.setEnabled(True)
 
 
@@ -136,7 +138,7 @@ class DashboardWindow(QMainWindow, _StatusView):
         super().__init__(parent)
         self.setWindowTitle("TREMORSHIELD Dashboard")
         self.setObjectName("dashboardWindow")
-        self.setMinimumSize(620, 440)
+        self.setMinimumSize(900, 620)
         self._snapshot = RuntimeSnapshot(RuntimeStatus.OFF)
 
         body = QWidget(self)
@@ -147,35 +149,52 @@ class DashboardWindow(QMainWindow, _StatusView):
         layout = QVBoxLayout(overview)
         layout.setContentsMargins(32, 28, 32, 28)
         layout.setSpacing(14)
-        title = QLabel("TREMORSHIELD", body)
+        title = QLabel("TREMORSHIELD", overview)
         title.setObjectName("brandTitle")
-        subtitle = QLabel("Cursor stabilization overview", body)
-        self.status_value = QLabel("OFF", body)
+        subtitle = QLabel("Cursor stabilization overview", overview)
+        subtitle.setObjectName("brandSubtitle")
+        status_card = QFrame(overview)
+        status_card.setObjectName("surfaceCard")
+        status_layout = QVBoxLayout(status_card)
+        status_layout.setContentsMargins(22, 18, 22, 18)
+        status_layout.setSpacing(8)
+        self.status_value = QLabel("OFF", status_card)
         self.status_value.setObjectName("runtimeStatus")
         self.status_value.setAccessibleName("Runtime status")
-        self.status_detail = QLabel(_StatusView._status_description(RuntimeStatus.OFF), body)
+        self.status_detail = QLabel(_StatusView._status_description(RuntimeStatus.OFF), status_card)
         self.status_detail.setWordWrap(True)
-        self.profile_value = QLabel("Profile: not loaded", body)
-        self.mode_value = QLabel("Filter: context-aware adaptive Kalman", body)
-        self.mode_value.setObjectName("filterMode")
+        self.profile_value = QLabel("Profile: not loaded", status_card)
+        self.profile_value.setObjectName("statusDetail")
+        status_layout.addWidget(self.status_value)
+        status_layout.addWidget(self.status_detail)
+        status_layout.addWidget(self.profile_value)
+        filtering_card = QFrame(overview)
+        filtering_card.setObjectName("surfaceCard")
+        filtering_layout = QVBoxLayout(filtering_card)
+        filtering_layout.setContentsMargins(22, 16, 22, 16)
+        filtering_layout.addWidget(QLabel("Automatic stabilization", filtering_card))
+        self.filtering_info = QLabel("Filtering adjusts automatically to movement and available context.", filtering_card)
+        self.filtering_info.setObjectName("automaticFilteringInfo")
+        self.filtering_info.setWordWrap(True)
 
-        self.toggle_button = QPushButton("Turn stabilization ON", body)
+        filtering_layout.addWidget(self.filtering_info)
+        actions = QHBoxLayout()
+        self.toggle_button = QPushButton("Turn stabilization ON", overview)
         self.toggle_button.setObjectName("stabilizationToggle")
         self.toggle_button.setMinimumHeight(44)
         self.toggle_button.clicked.connect(self._toggle)
-        self.bypass_button = QPushButton("Emergency bypass", body)
+        self.bypass_button = QPushButton("Emergency bypass", overview)
         self.bypass_button.setObjectName("emergencyBypass")
         self.bypass_button.clicked.connect(self.bypassRequested.emit)
+        actions.addWidget(self.toggle_button)
+        actions.addWidget(self.bypass_button)
 
         layout.addWidget(title)
         layout.addWidget(subtitle)
         layout.addSpacing(10)
-        layout.addWidget(self.status_value)
-        layout.addWidget(self.status_detail)
-        layout.addWidget(self.profile_value)
-        layout.addWidget(self.mode_value)
-        layout.addWidget(self.toggle_button)
-        layout.addWidget(self.bypass_button)
+        layout.addWidget(status_card)
+        layout.addWidget(filtering_card)
+        layout.addLayout(actions)
         layout.addStretch(1)
         self.tabs.addTab(overview, "Overview")
         body_layout.addWidget(self.tabs)
@@ -235,15 +254,6 @@ class DashboardWindow(QMainWindow, _StatusView):
         elif profile_id:
             self.profile_value.setText(f"Profile: {profile_id} ({status})")
 
-    def set_filter_summary(self, mode: str, strength: int) -> None:
-        labels = {
-            "context_aware": "Context-aware adaptive Kalman",
-            "adaptive_kalman": "Adaptive Kalman",
-            "kalman": "Standard Kalman",
-            "ema": "EMA smoothing",
-        }
-        self.mode_value.setText(f"Filter: {labels.get(mode, mode)} · strength {strength}")
-
     def _toggle(self) -> None:
         if self._snapshot.status == RuntimeStatus.ON:
             self.deactivateRequested.emit()
@@ -259,7 +269,11 @@ class DashboardWindow(QMainWindow, _StatusView):
             self.toggle_button.setText("Starting…")
             self.toggle_button.setEnabled(False)
         else:
-            self.toggle_button.setText("Turn stabilization ON")
+            self.toggle_button.setText(
+                "Acknowledge recovery & retry"
+                if snapshot.status == RuntimeStatus.ERROR and snapshot.recovery_required
+                else "Turn stabilization ON"
+            )
             self.toggle_button.setEnabled(True)
 
     def closeEvent(self, event) -> None:

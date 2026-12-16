@@ -11,7 +11,6 @@ from typing import Any
 
 
 SETTINGS_SCHEMA_VERSION = 1
-FILTER_MODES = frozenset({"context_aware", "adaptive_kalman", "kalman", "ema"})
 
 
 @dataclass(frozen=True)
@@ -21,7 +20,6 @@ class AppSettings:
     start_with_windows: bool = False
     minimize_to_tray: bool = True
     notifications_enabled: bool = True
-    filter_mode: str = "context_aware"
     filter_strength: int = 50
     profile_directory: str | None = None
     log_level: str = "INFO"
@@ -30,8 +28,6 @@ class AppSettings:
         for name in ("start_with_windows", "minimize_to_tray", "notifications_enabled"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"{name} must be bool.")
-        if self.filter_mode not in FILTER_MODES:
-            raise ValueError(f"filter_mode must be one of {sorted(FILTER_MODES)}.")
         if isinstance(self.filter_strength, bool) or not isinstance(self.filter_strength, int):
             raise ValueError("filter_strength must be an integer from 0 through 100.")
         if not 0 <= self.filter_strength <= 100:

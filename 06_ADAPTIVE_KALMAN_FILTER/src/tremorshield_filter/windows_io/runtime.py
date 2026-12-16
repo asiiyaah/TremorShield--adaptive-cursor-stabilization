@@ -34,6 +34,7 @@ class SamplePipeline(Protocol):
 @dataclass(frozen=True)
 class MouseIoDiagnostics:
     started: bool
+    input_alive: Optional[bool]
     enabled: bool
     bypass_reason: Optional[str]
     native_event_count: int
@@ -281,9 +282,11 @@ class MouseIoRuntime:
             if native_callback is not None:
                 callback = tuple(native_callback)
             worker_alive = bool(self._worker and self._worker.is_alive())
+            input_alive = getattr(self.input_source, "input_alive", None)
             queue = self.queue.snapshot()
             return MouseIoDiagnostics(
                 started=self._started,
+                input_alive=input_alive,
                 enabled=self._enabled,
                 bypass_reason=self._bypass_reason,
                 native_event_count=self._native,

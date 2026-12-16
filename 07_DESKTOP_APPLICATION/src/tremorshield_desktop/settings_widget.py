@@ -15,20 +15,13 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QGroupBox,
     QSlider,
     QVBoxLayout,
     QWidget,
 )
 
-from .settings import AppSettings, FILTER_MODES
-
-
-_MODE_LABELS = {
-    "context_aware": "Context-aware adaptive Kalman",
-    "adaptive_kalman": "Adaptive Kalman",
-    "kalman": "Standard Kalman",
-    "ema": "EMA smoothing",
-}
+from .settings import AppSettings
 
 
 class SettingsWidget(QWidget):
@@ -47,32 +40,39 @@ class SettingsWidget(QWidget):
         root.setSpacing(12)
         title = QLabel("Settings", self)
         title.setObjectName("brandTitle")
-        intro = QLabel("Changes are validated and saved per user. Runtime filter choices take effect on its next activation.", self)
+        intro = QLabel(
+            "Filtering adjusts automatically to movement and available context. "
+            "Changes are validated and saved per user.", self
+        )
         intro.setWordWrap(True)
 
-        form = QFormLayout()
+        behavior_group = QGroupBox("Application behavior", self)
+        behavior_form = QFormLayout(behavior_group)
         self.start_with_windows = QCheckBox("Run TREMORSHIELD when I sign in", self)
         self.start_with_windows.setEnabled(self.windows_startup_available)
         self.start_with_windows.setAccessibleName("Start TREMORSHIELD with Windows")
-        form.addRow("Windows sign-in", self.start_with_windows)
+        behavior_form.addRow("Windows sign-in", self.start_with_windows)
         self.startup_note = QLabel(
             "Uses this user's Windows Run key; no administrator rights are requested."
             if self.windows_startup_available
             else "Available only in the Windows desktop build.", self,
         )
         self.startup_note.setWordWrap(True)
-        form.addRow("", self.startup_note)
+        behavior_form.addRow("", self.startup_note)
 
         self.minimize_to_tray = QCheckBox("Hide the dashboard to the tray when closed", self)
-        form.addRow("Window behavior", self.minimize_to_tray)
+        behavior_form.addRow("Window behavior", self.minimize_to_tray)
         self.notifications_enabled = QCheckBox("Show runtime error notifications", self)
-        form.addRow("Notifications", self.notifications_enabled)
+        behavior_form.addRow("Notifications", self.notifications_enabled)
 
-        self.filter_mode = QComboBox(self)
-        self.filter_mode.setAccessibleName("Filtering mode")
-        for mode in sorted(FILTER_MODES, key=lambda key: list(_MODE_LABELS).index(key)):
-            self.filter_mode.addItem(_MODE_LABELS[mode], mode)
-        form.addRow("Filter mode", self.filter_mode)
+        stabilization_group = QGroupBox("Stabilization preferences", self)
+        stabilization_form = QFormLayout(stabilization_group)
+
+        filtering_info = QLabel(
+            "Automatic context-aware adaptive filtering is used whenever stabilization is on.", self
+        )
+        filtering_info.setWordWrap(True)
+        stabilization_form.addRow("Filtering mode", filtering_info)
 
         strength_container = QWidget(self)
         strength_layout = QHBoxLayout(strength_container)
@@ -80,13 +80,25 @@ class SettingsWidget(QWidget):
         self.filter_strength = QSlider(self)
         self.filter_strength.setOrientation(Qt.Orientation.Horizontal)
         self.filter_strength.setRange(0, 100)
-        self.filter_strength.setAccessibleName("Filtering strength")
-        self.strength_value = QLabel("50", strength_container)
-        self.filter_strength.valueChanged.connect(lambda value: self.strength_value.setText(str(value)))
+        self.filter_strength.setAccessibleName("Smoothing preference")
+        self.filter_strength.setToolTip(
+            "Lower values favor responsiveness; higher values favor smoothing. "
+            "This preference is not a percentage of tremor reduction."
+        )
+        self.strength_value = QLabel("Balanced", strength_container)
+        self.filter_strength.valueChanged.connect(self._update_strength_label)
         strength_layout.addWidget(self.filter_strength, 1)
         strength_layout.addWidget(self.strength_value)
-        form.addRow("Filtering strength", strength_container)
+        stabilization_form.addRow("Smoothing preference", strength_container)
+        strength_note = QLabel(
+            "Adjusts the filter's bounded process and measurement noise. "
+            "It is a preference, not a measured reduction percentage.", self
+        )
+        strength_note.setWordWrap(True)
+        stabilization_form.addRow("About this control", strength_note)
 
+        storage_group = QGroupBox("Storage", self)
+        storage_form = QFormLayout(storage_group)
         self.profile_directory = QLineEdit(self)
         self.profile_directory.setAccessibleName("Calibration profile directory")
         browse = QPushButton("Browse…", self)
@@ -96,11 +108,13 @@ class SettingsWidget(QWidget):
         path_layout.setContentsMargins(0, 0, 0, 0)
         path_layout.addWidget(self.profile_directory, 1)
         path_layout.addWidget(browse)
-        form.addRow("Profile storage folder", path_row)
+        storage_form.addRow("Profile storage folder", path_row)
 
+        advanced_group = QGroupBox("Advanced", self)
+        advanced_form = QFormLayout(advanced_group)
         self.log_level = QComboBox(self)
         self.log_level.addItems(["DEBUG", "INFO", "WARNING", "ERROR"])
-        form.addRow("Log level", self.log_level)
+        advanced_form.addRow("Log level", self.log_level)
 
         actions = QHBoxLayout()
         self.save_button = QPushButton("Save settings", self)
@@ -116,7 +130,10 @@ class SettingsWidget(QWidget):
 
         root.addWidget(title)
         root.addWidget(intro)
-        root.addLayout(form)
+        root.addWidget(behavior_group)
+        root.addWidget(stabilization_group)
+        root.addWidget(storage_group)
+        root.addWidget(advanced_group)
         root.addLayout(actions)
         root.addWidget(self.status)
         root.addStretch(1)
@@ -129,8 +146,6 @@ class SettingsWidget(QWidget):
         self.start_with_windows.setChecked(settings.start_with_windows)
         self.minimize_to_tray.setChecked(settings.minimize_to_tray)
         self.notifications_enabled.setChecked(settings.notifications_enabled)
-        index = self.filter_mode.findData(settings.filter_mode)
-        self.filter_mode.setCurrentIndex(index if index >= 0 else 0)
         self.filter_strength.setValue(settings.filter_strength)
         self.profile_directory.setText(settings.profile_directory or "")
         self.log_level.setCurrentText(settings.log_level)
@@ -141,7 +156,6 @@ class SettingsWidget(QWidget):
             start_with_windows=self.start_with_windows.isChecked() if self.windows_startup_available else self._settings.start_with_windows,
             minimize_to_tray=self.minimize_to_tray.isChecked(),
             notifications_enabled=self.notifications_enabled.isChecked(),
-            filter_mode=self.filter_mode.currentData(),
             filter_strength=self.filter_strength.value(),
             profile_directory=profile_directory,
             log_level=self.log_level.currentText(),
@@ -163,7 +177,12 @@ class SettingsWidget(QWidget):
             self.status.setText(f"Settings were not saved: {error}")
             return
         self.set_settings(settings)
-        self.status.setText("Settings saved. Filter mode and strength apply the next time stabilization starts.")
+        self.status.setText("Settings saved. Smoothing preference applies the next time stabilization starts.")
+
+    def _update_strength_label(self, value: int) -> None:
+        self.strength_value.setText(
+            "More responsive" if value < 34 else "Smoother" if value > 66 else "Balanced"
+        )
 
     def restore_defaults(self) -> None:
         answer = QMessageBox.question(

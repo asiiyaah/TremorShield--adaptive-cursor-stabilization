@@ -50,18 +50,21 @@ class RuntimeActionWorker(QThread):
 
     completed = Signal(object)
 
-    def __init__(self, controller: RuntimeController, action: str, parent=None, *, before_close: Callable[[], object] | None = None):
+    def __init__(self, controller: RuntimeController, action: str, parent=None, *, before_close: Callable[[], object] | None = None, acknowledge_output_recovery: bool = False):
         super().__init__(parent)
         if action not in {"activate", "deactivate", "bypass", "close"}:
             raise ValueError(f"Unsupported runtime action: {action!r}.")
         self.controller = controller
         self.action = action
         self.before_close = before_close
+        self.acknowledge_output_recovery = acknowledge_output_recovery
 
     def run(self) -> None:
         try:
             if self.action == "activate":
-                snapshot = self.controller.activate()
+                snapshot = self.controller.activate(
+                    acknowledge_output_recovery=self.acknowledge_output_recovery
+                )
             elif self.action == "deactivate":
                 snapshot = self.controller.deactivate()
             elif self.action == "bypass":
