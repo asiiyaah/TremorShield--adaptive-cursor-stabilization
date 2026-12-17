@@ -22,9 +22,7 @@ The original source CSV is never modified.
 
 Usage:
 
-    python -B 03_SYNTHETIC_TREMOR_GENERATION/scripts/run_pipeline.py \
-        --input 03_SYNTHETIC_TREMOR_GENERATION/data/all_participants_cleaned.csv \
-        --outdir 03_SYNTHETIC_TREMOR_GENERATION/data/runs/<new-run-folder>
+   python -B 03_SYNTHETIC_TREMOR_GENERATION/scripts/run_pipeline.py --input 03_SYNTHETIC_TREMOR_GENERATION/data/all_participants_cleaned.csv --timestamp-unit seconds --outdir 03_SYNTHETIC_TREMOR_GENERATION/data/runs/<new-run-folder>
 """
 
 import argparse
@@ -78,30 +76,45 @@ def manifest_path(path):
 
 def write_pipeline_manifest(input_path, output_dir, cfg, original_df, train_users,
                             test_users, train_combined, test_combined,
-                            timestamp_unit):
-    """Record data/config provenance without storing participant identity lists."""
+                            timestamp_unit, validation_results):
+    """Record data, source, configuration, output, and validation evidence."""
     output_dir = Path(output_dir)
-    train_path = output_dir / "train_combined.csv"
-    test_path = output_dir / "test_combined.csv"
+    source_paths = [Path(__file__).resolve(), IDLE_SCRIPT.resolve()]
+    source_paths.extend(sorted((Path(PROJECT_DIR) / "src").glob("*.py")))
+    source_files = {
+        manifest_path(path): {"sha256": sha256_file(path), "size_bytes": path.stat().st_size}
+        for path in source_paths if path.is_file()
+    }
+    output_files = {
+        path.name: {"sha256": sha256_file(path), "size_bytes": path.stat().st_size}
+        for path in sorted(output_dir.iterdir()) if path.is_file() and path.name != "pipeline_manifest.json"
+    }
+    config = dict(cfg.__dict__)
+    config_payload = json.dumps(config, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     try:
         source_revision = subprocess.check_output(
             ["git", "-c", f"safe.directory={REPO_ROOT.as_posix()}", "rev-parse", "HEAD"],
             cwd=REPO_ROOT, text=True, stderr=subprocess.DEVNULL
         ).strip()
-        working_tree_dirty = bool(subprocess.check_output(
-            ["git", "-c", f"safe.directory={REPO_ROOT.as_posix()}", "status", "--porcelain"],
+        status_output = subprocess.check_output(
+            ["git", "-c", f"safe.directory={REPO_ROOT.as_posix()}", "status", "--porcelain=v1", "--untracked-files=all"],
             cwd=REPO_ROOT, text=True, stderr=subprocess.DEVNULL
-        ).strip())
+        )
+        working_tree_entries = [line for line in status_output.splitlines() if line.strip()]
+        working_tree_dirty = bool(working_tree_entries)
     except (OSError, subprocess.CalledProcessError):
         source_revision = None
         working_tree_dirty = None
+        working_tree_entries = None
     manifest = {
-        "manifest_version": "1.0.0",
+        "manifest_version": "2.0.0",
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "python_version": platform.python_version(),
         "pandas_version": pd.__version__,
         "source_revision": source_revision,
         "working_tree_dirty": working_tree_dirty,
+        "working_tree_status_entries": working_tree_entries,
+        "source_files": source_files,
         "input_path": manifest_path(input_path),
         "input_sha256": sha256_file(input_path),
         "input_size_bytes": Path(input_path).stat().st_size,
@@ -118,9 +131,10 @@ def write_pipeline_manifest(input_path, output_dir, cfg, original_df, train_user
         ).hexdigest(),
         "train_output_rows": int(len(train_combined)),
         "test_output_rows": int(len(test_combined)),
-        "train_output_sha256": sha256_file(train_path),
-        "test_output_sha256": sha256_file(test_path),
-        "configuration": cfg.__dict__,
+        "outputs": output_files,
+        "configuration": config,
+        "configuration_sha256": hashlib.sha256(config_payload.encode("utf-8")).hexdigest(),
+        "validation": validation_results,
     }
     manifest_file_path = output_dir / "pipeline_manifest.json"
     with manifest_file_path.open("w", encoding="utf-8") as manifest_file:
@@ -546,7 +560,7 @@ def main():
     print("STEP 9 — VALIDATION")
     print("=" * 70)
 
-    validate_dataset(
+    validation_results = validate_dataset(
         train_users,
         test_users,
         train_combined,
@@ -596,6 +610,7 @@ def main():
         train_combined,
         test_combined,
         args.timestamp_unit,
+        validation_results,
     )
 
     # ========================================================

@@ -16,7 +16,7 @@ from .config import TRIAL_KEYS, TremorConfig
 def validate_dataset(train_users: set, test_users: set,
                       train_combined: pd.DataFrame, test_combined: pd.DataFrame,
                       train_meta: pd.DataFrame, test_meta: pd.DataFrame,
-                      cfg: TremorConfig, outdir: str) -> None:
+                      cfg: TremorConfig, outdir: str) -> dict:
     print("\n" + "=" * 70)
     print("VALIDATION / QUALITY CHECKS")
     print("=" * 70)
@@ -31,6 +31,39 @@ def validate_dataset(train_users: set, test_users: set,
     assert not overlap, f"Trial leakage detected: {overlap}"
     print(f"[OK] no trial appears in both train and test "
           f"({len(train_trials)} train trials, {len(test_trials)} distinct test trials)")
+
+    coordinate_columns = (
+        "x_normalized", "y_normalized", "ground_truth_x", "ground_truth_y",
+        "observed_x", "observed_y",
+    )
+    boundary_summary = {}
+    for name, frame in (("train", train_combined), ("test", test_combined)):
+        missing_coordinates = [column for column in coordinate_columns if column not in frame]
+        assert not missing_coordinates, f"{name} is missing normalized coordinate columns: {missing_coordinates}"
+        coordinate_values = frame.loc[:, coordinate_columns].to_numpy(dtype=float)
+        assert np.isfinite(coordinate_values).all(), f"{name} has non-finite normalized coordinates."
+        ground_truth = frame[["ground_truth_x", "ground_truth_y"]].to_numpy(dtype=float)
+        observed = frame[["observed_x", "observed_y"]].to_numpy(dtype=float)
+        out_of_bounds = (observed < 0.0) | (observed > 1.0)
+        ground_truth_out_of_bounds = (ground_truth < 0.0) | (ground_truth > 1.0)
+        assert not ground_truth_out_of_bounds.any(), f"{name} ground-truth coordinates exceed [0, 1]."
+        assert not out_of_bounds.any(), f"{name} observed coordinates exceed [0, 1]."
+        clean = frame["tremor_status"].eq(0).to_numpy()
+        clean_preserved = np.array_equal(observed[clean], ground_truth[clean])
+        assert clean_preserved, f"{name} clean observations differ from ground truth."
+        boundary_summary[name] = {
+            "rows": int(len(frame)),
+            "clean_rows": int(clean.sum()),
+            "tremor_rows": int((~clean).sum()),
+            "observed_out_of_bounds_coordinate_values": int(out_of_bounds.sum()),
+            "observed_out_of_bounds_rows": int(out_of_bounds.any(axis=1).sum()),
+            "ground_truth_out_of_bounds_coordinate_values": int(ground_truth_out_of_bounds.sum()),
+            "clean_observations_equal_ground_truth": clean_preserved,
+            "observed_coordinate_min": float(observed.min()) if observed.size else None,
+            "observed_coordinate_max": float(observed.max()) if observed.size else None,
+        }
+    print("[OK] normalized ground-truth and observed coordinates are finite and within [0, 1]")
+    print("[OK] clean observations exactly equal their ground-truth coordinates")
 
     print(f"\nParticipants: {len(train_users)+len(test_users)} total "
           f"({len(train_users)} train / {len(test_users)} test)")
@@ -67,6 +100,47 @@ def validate_dataset(train_users: set, test_users: set,
     print(test_meta.drop_duplicates(TRIAL_KEYS)["task"].value_counts().to_string())
 
     #_make_validation_plots(train_combined, cfg, outdir)
+
+    tremor_metadata = pd.concat([train_meta, test_meta], ignore_index=True)
+    tremor_trials = tremor_metadata[tremor_metadata["tremor_status"].eq(1)]
+    retention = pd.to_numeric(
+        tremor_trials["rms_amplitude_retention"] if "rms_amplitude_retention" in tremor_trials
+        else pd.Series(dtype=float), errors="coerce"
+    )
+    requested_peak = pd.to_numeric(
+        tremor_trials["requested_peak_frequency_hz"] if "requested_peak_frequency_hz" in tremor_trials
+        else pd.Series(dtype=float), errors="coerce"
+    )
+    realized_peak = pd.to_numeric(
+        tremor_trials["realized_peak_frequency_hz"] if "realized_peak_frequency_hz" in tremor_trials
+        else pd.Series(dtype=float), errors="coerce"
+    )
+    valid_peaks = requested_peak.notna() & realized_peak.notna()
+    return {
+        "coordinate_bounds": boundary_summary,
+        "participant_train_test_overlap": 0,
+        "trial_train_test_overlap": 0,
+        "tremor_boundary_handling": {
+            "method": cfg.boundary_handling_method,
+            "tremor_trials": int(len(tremor_trials)),
+            "adjusted_rows": int(pd.to_numeric(
+                tremor_trials.get("boundary_adjusted_rows", pd.Series(dtype=float)),
+                errors="coerce",
+            ).fillna(0).sum()),
+            "rows_checked": int(pd.to_numeric(
+                tremor_trials.get("boundary_rows_checked", pd.Series(dtype=float)),
+                errors="coerce",
+            ).fillna(0).sum()),
+            "median_rms_amplitude_retention": (
+                float(retention.dropna().median()) if retention.notna().any() else None
+            ),
+            "trials_with_frequency_estimate": int(valid_peaks.sum()),
+            "trials_with_unchanged_peak_frequency": int(
+                (requested_peak[valid_peaks] == realized_peak[valid_peaks]).sum()
+            ),
+            "peak_frequency_resolution_hz": "approximately 1 / uniformly resampled trial duration",
+        },
+    }
 
 
 def _make_validation_plots(train_combined: pd.DataFrame, cfg: TremorConfig, outdir: str) -> None:

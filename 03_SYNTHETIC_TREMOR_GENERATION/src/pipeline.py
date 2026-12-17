@@ -39,6 +39,7 @@ def build_condition(df_split: pd.DataFrame, trial_assignment: pd.DataFrame,
         trial_df = inject_tremor_into_trial(
             trial_df, freq, amplitude, phase, rng, tremor_status
         )
+        boundary_metrics = dict(trial_df.attrs.get("boundary_handling_metrics", {}))
         trial_df = recalculate_features(trial_df)
         out_rows.append(trial_df)
 
@@ -51,6 +52,7 @@ def build_condition(df_split: pd.DataFrame, trial_assignment: pd.DataFrame,
             "tremor_phase_rad": phase if phase is not None else np.nan,
             "n_rows": len(trial_df),
             "random_seed": trial_seed,
+            **boundary_metrics,
         })
 
     rows_df = pd.concat(out_rows, ignore_index=True) if out_rows else df_split.iloc[0:0].copy()

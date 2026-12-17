@@ -80,6 +80,7 @@ OU_LEVEL = 0.55       # center/target around which the envelope fluctuates.
 OU_MIN, OU_MAX = 0.05, 1.00  # clip range for r(t)
 COORDINATE_COLUMNS = ("x_normalized", "y_normalized")
 COORDINATE_SYSTEM = "normalized"
+BOUNDARY_HANDLING_METHOD = "radial_scale_to_normalized_bounds"
 
 @dataclass
 class TremorConfig:
@@ -90,3 +91,4 @@ class TremorConfig:
                                       
     frequencies_hz: Tuple[float, ...] = (4.0, 6.0, 8.0, 10.0)
     amplitudes_px: Tuple[float, ...] = (2.0, 4.0, 6.0, 8.0)
+    boundary_handling_method: str = BOUNDARY_HANDLING_METHOD
