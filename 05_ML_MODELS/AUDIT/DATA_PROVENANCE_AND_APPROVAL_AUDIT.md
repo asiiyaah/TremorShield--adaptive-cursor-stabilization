@@ -1,5 +1,7 @@
 # TREMORSHIELD Data Provenance and Model Approval Audit
 
+> **Phase 2 update (2026-12-17):** This audit reflects evidence inspected through 2026-12-16. Since then, the current workspace contains the 66 participant CSVs from `01_DATA_COLLECTION/data/raw/raw data.zip` under `02_DATA_CLEANING/data/raw/`, with member-to-file SHA-256 matches, plus current cleaner outputs. The older statements below that the cleaner input folder had no CSVs and no outputs were present are historical snapshot findings. The current raw-to-clean evidence is in [`PHASE_2_CLEANING_AUDIT.md`](../../docs/PHASE_2_CLEANING_AUDIT.md). Model training provenance and model approval remain separate and UNVERIFIED.
+
 Audit date: 2026-12-16
 Scope: repository and local evidence inspection; no dataset regeneration, no TREMORSHIELD model retraining/evaluation, and no source changes. Local participant-data files were inspected by hashes, schemas, counts, manifests, and prior row-accounted checks. The focused inference-service tests use temporary synthetic fixtures only (including a tiny fixture classifier); they do not load, train, or evaluate the TREMORSHIELD model artifacts. No participant names, emails, raw identifiers, or row contents are reproduced here.
 
