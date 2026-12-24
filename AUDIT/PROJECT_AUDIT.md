@@ -177,3 +177,38 @@ and inspect dropped counts, DPI, bounds, timestamps and candidate clicks
 before approving a mapping. Phase 3 model loading may be developed behind
 the existing trust gates. Production inference remains blocked until mapping,
 event policy, data provenance and real desktop evaluation are approved.
+
+## Phase 2.1 experimental validation
+
+VERIFIED — The branch was integration/ml-adaptive-kalman at d564b67 with a
+clean working tree. No changes followed that commit at the start of this work.
+
+SIMULATED — The exact Phase 2 client-versus-virtual fixture reproduces 28
+changed features out of 46. The mapping applies x' = 0.25x + 0.43125 and
+y' = (5/9)y + 5/54 to client fractions in that fixture. The unequal axis
+scales explain the magnitude and angle changes. Counts and times remain
+unchanged. No implementation error was found in this controlled comparison.
+
+SIMULATED — Four layouts and four interaction sequences compare browser
+client, primary screen, virtual desktop and per-monitor fractions. Virtual
+mapping covers the simulated secondary displays continuously. Primary-only
+mapping cannot cover the two secondary-display sequences. Per-monitor
+mapping requires resets at monitor boundaries. Feature changes alone do not
+measure classification accuracy.
+
+UNVERIFIED — Native Windows geometry, DPI, timing, clicks, idle and feature
+output require the user's passive diagnostic run. Multi-monitor validation is
+pending if a second display is unavailable.
+
+BLOCKED — Production mapping and inference remain disabled. Available local
+logistic regression, KNN and SVM artifacts match their run-manifest hashes,
+which mark approval and provenance UNVERIFIED. The random forest artifact
+is missing. No model was deserialized. A manifest hash match does not confer
+approval. See the integration plan for the pilot results and manual gate.
+
+The experimental virtual mapping is suitable for further controlled
+evaluation. It is mathematically defined for a known physical topology,
+with gaps rejected and history reset when topology changes. It has not been
+validated as a substitute for the training viewport. Native idle produces
+no training-style 100 Hz stationary rows, and global click detection cannot
+reproduce task-dependent browser double-click events.

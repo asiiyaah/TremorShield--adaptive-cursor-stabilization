@@ -60,6 +60,7 @@ def main():
     buffer, frame_key = None, None
     generation = 0
     count = doubles = vectors = 0
+    last_event_s, last_buttons = None, []
     start = last_report = last_geometry = perf_counter()
     try:
         source.start(observe)
@@ -92,10 +93,21 @@ def main():
                 double = detector.observe(event)
                 count += 1
                 doubles += int(double)
+                last_event_s = event.timestamp_s
+                last_buttons = sorted(event.buttons)
                 if args.events:
-                    print(json.dumps({"event": event.kind, "x": event.x_px, "y": event.y_px,
+                    record = {"event": event.kind, "x": event.x_px, "y": event.y_px,
                         "timestamp_s": event.timestamp_s, "sequence": event.sequence,
-                        "buttons": sorted(event.buttons), "candidate_double": double}), flush=True)
+                        "buttons": last_buttons, "candidate_double": double}
+                    if args.mapping:
+                        try:
+                            xy, key = experimental_coordinates(args.mapping, geometry.topology,
+                                                               event.x_px, event.y_px)
+                            record["experimental_fraction"] = xy
+                            record["frame"] = key
+                        except ValueError:
+                            record["experimental_fraction"] = None
+                    print(json.dumps(record), flush=True)
                 if args.vectors:
                     try:
                         _, key = experimental_coordinates(args.mapping, geometry.topology,
@@ -116,7 +128,9 @@ def main():
             if now - last_report >= 1:
                 print(json.dumps({"elapsed_s": round(now-start, 2), "events": count,
                     "candidate_double_clicks": doubles, "vectors": vectors,
-                    "dropped": dropped, "quiet": current is None}), flush=True)
+                    "dropped": dropped, "quiet": current is None,
+                    "seconds_since_last_event": None if last_event_s is None else round(now-last_event_s, 3),
+                    "buttons_last_seen": last_buttons}), flush=True)
                 last_report = now
             if not source.input_alive:
                 raise RuntimeError("Native hook stopped unexpectedly.")

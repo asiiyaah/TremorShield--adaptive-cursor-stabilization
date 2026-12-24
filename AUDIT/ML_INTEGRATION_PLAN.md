@@ -186,3 +186,152 @@ Additional sensitivity under anisotropic scaling (5) — direction_change_mean, 
 Invariant in both scaling experiments (18) — window_duration_sec, n_events, n_move_events, n_press_events, n_release_events, n_double_click_events, vx_std, dx_std, acceleration_median, direction_change_median, pause_ratio, held_fraction, held_at_start, held_at_end, n_button_changes, hold_duration_end, time_since_press_end, time_since_release_end.
 
 All 46 are translation invariant in the fixture within floating-point tolerance. This assumes identical event selection and no clipping. Resolution changes with correct per-axis normalization are invariant in the simulated matching trajectories.
+
+## Phase 2.1 experimental pilot
+
+Status — Feature-level comparison VERIFIED by deterministic simulation.
+Native validation and model-level comparison remain pending. The pilot uses
+the existing shared kinematic and feature code. No training, model loading,
+production inference or filter changes occurred.
+
+### Reproduction
+
+    .\.venv\Scripts\python.exe scripts\coordinate_pilot.py --details
+
+The script prints all feature pairs and the layout/interaction comparisons.
+The Phase 2 fixture has 25 events at 25 ms intervals. Each row below selects
+the corresponding closed window with the largest absolute difference for
+that feature. Relative difference is absolute difference divided by the
+absolute original value. The fixture uses a client rectangle at (100,100)
+of size 800 by 600 and a virtual rectangle at (-1280,0) of size 3200 by 1080.
+These mappings give x' = 0.25x + 0.43125 and y' = (5/9)y + 5/54.
+
+The RF column gives rank and impurity importance from
+05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/random_forest_feature_importance.csv.
+It describes the recorded training model, whose artifact is absent locally.
+Impurity importance can favor high-cardinality features and distribute
+importance among correlated features. The relevance column is a hypothesis
+about interaction information. Neither importance nor feature shift proves
+a change in classification accuracy.
+
+### The 28 changed features
+
+| Feature | Window start s | Original | Virtual | Absolute | Relative % | RF rank / importance | Mathematical reason | Potential relevance |
+|---|---:|---:|---:|---:|---:|---:|---|---|---|
+| velocity_mean | 0.1 | 1.716111 | 0.8088945 | 0.9072165 | 52.86 | 17 / 0.020711 | Axis scaling changes speed magnitude | Speed distribution may separate navigation and clicking |
+| velocity_std | 0.1 | 1.110889 | 0.660427 | 0.4504619 | 40.55 | 19 / 0.019246 | Axis scaling changes speed magnitude | Speed distribution may separate navigation and clicking |
+| velocity_median | 0.1 | 1.249444 | 0.5314597 | 0.7179846 | 57.46 | 8 / 0.037354 | Axis scaling changes speed magnitude | Speed distribution may separate navigation and clicking |
+| velocity_p10 | 0.0 | 1.249444 | 0.5314597 | 0.7179846 | 57.46 | 16 / 0.021026 | Axis scaling changes speed magnitude | Speed distribution may separate navigation and clicking |
+| velocity_p90 | 0.1 | 4.360556 | 2.381025 | 1.97953 | 45.4 | 11 / 0.033219 | Axis scaling changes speed magnitude | Speed distribution may separate navigation and clicking |
+| velocity_max | 0.0 | 4.360556 | 2.381025 | 1.97953 | 45.4 | 23 / 0.016099 | Axis scaling changes speed magnitude | Speed distribution may separate navigation and clicking |
+| vx_mean | 0.0 | 0.9 | 0.225 | 0.675 | 75 | 38 / 0.0051792 | X displacement scales by 0.25 | Horizontal motion or spread |
+| vy_mean | 0.0 | 0.3263158 | 0.1812865 | 0.1450292 | 44.44 | 43 / 0.0041478 | Y displacement scales by 5/9 | Vertical motion or spread |
+| vy_std | 0.1 | 1.832967 | 1.018315 | 0.8146518 | 44.44 | 45 / 0.0038921 | Y displacement scales by 5/9 | Vertical motion or spread |
+| dx_mean | 0.0 | 0.0225 | 0.005625 | 0.016875 | 75 | 40 / 0.0047349 | X displacement scales by 0.25 | Horizontal motion or spread |
+| dy_mean | 0.0 | 0.008157895 | 0.004532164 | 0.003625731 | 44.44 | 42 / 0.0043327 | Y displacement scales by 5/9 | Vertical motion or spread |
+| dy_std | 0.1 | 0.04582417 | 0.02545787 | 0.0203663 | 44.44 | 39 / 0.0048721 | Y displacement scales by 5/9 | Vertical motion or spread |
+| acceleration_mean | 0.0 | 2.630409 | 1.118863 | 1.511547 | 57.46 | 36 / 0.0064686 | Differently scaled speeds change their time derivatives | Motion changes and abrupt transitions |
+| acceleration_std | 0.1 | 68.16103 | 40.52195 | 27.63908 | 40.55 | 21 / 0.018124 | Differently scaled speeds change their time derivatives | Motion changes and abrupt transitions |
+| acceleration_p90 | 0.1 | 124.4444 | 73.98262 | 50.46183 | 40.55 | 9 / 0.034864 | Differently scaled speeds change their time derivatives | Motion changes and abrupt transitions |
+| acceleration_max | 0.0 | 124.4444 | 73.98262 | 50.46183 | 40.55 | 30 / 0.0094685 | Differently scaled speeds change their time derivatives | Motion changes and abrupt transitions |
+| direction_change_mean | 0.1 | 0.6388317 | 0.7829403 | 0.1441086 | 22.56 | 26 / 0.013834 | Unequal axis scales change angles | Turning and directional variability |
+| direction_change_std | 0.1 | 0.9758315 | 1.195961 | 0.2201295 | 22.56 | 35 / 0.0066319 | Unequal axis scales change angles | Turning and directional variability |
+| direction_change_p90 | 0.0 | 2.129439 | 2.609801 | 0.480362 | 22.56 | 13 / 0.024877 | Unequal axis scales change angles | Turning and directional variability |
+| path_length | 0.1 | 0.8580555 | 0.4044473 | 0.4536082 | 52.86 | 20 / 0.019179 | Euclidean distance changes with axis scaling | Extent of motion |
+| net_displacement | 0.1 | 0.4525882 | 0.1156602 | 0.3369281 | 74.44 | 15 / 0.021225 | Euclidean distance changes with axis scaling | Extent of motion |
+| path_straightness | 0.1 | 0.527458 | 0.2859709 | 0.2414871 | 45.78 | 31 / 0.0072293 | Net and traveled distances scale differently | Path shape |
+| x_std | 0.0 | 0.1297413 | 0.03243533 | 0.097306 | 75 | 29 / 0.0094939 | X displacement scales by 0.25 | Horizontal motion or spread |
+| y_std | 0.0 | 0.04408097 | 0.02448943 | 0.01959154 | 44.44 | 37 / 0.0062102 | Y displacement scales by 5/9 | Vertical motion or spread |
+| x_range | 0.0 | 0.4275 | 0.106875 | 0.320625 | 75 | 33 / 0.0068382 | X displacement scales by 0.25 | Horizontal motion or spread |
+| y_range | 0.0 | 0.155 | 0.08611111 | 0.06888889 | 44.44 | 41 / 0.0046563 | Y displacement scales by 5/9 | Vertical motion or spread |
+| path_while_held | 0.0 | 0.421375 | 0.1923906 | 0.2289844 | 54.34 | 5 / 0.046109 | Held path uses anisotropically scaled steps | Motion while dragging |
+| held_move_ratio | 0.1 | 0.471855 | 0.4578784 | 0.01397661 | 2.962 | 6 / 0.044354 | Held and total path lengths scale differently | Share of movement while held |
+
+### Controlled mapping comparison
+
+Each cell is the number of features differing by more than 1e-9 or changing
+NaN status in any corresponding closed window, out of 46. Six windows were
+compared per sequence. Client is the reference. All coordinates and timings
+are simulated. The idle sequence contains training-style stationary rows
+with missing event type; native idle does not supply them. Click sequences
+contain consecutive single presses and releases. Browser task-specific
+double-click events are assessed separately by the compatibility tests.
+Mixed DPI layouts use assumed physical rectangles and reported DPI values
+in the simulation. They provide no evidence of actual Windows behavior.
+
+| Layout | Interaction | Client | Primary | Virtual | Per-monitor |
+|---|---|---:|---:|---:|---:|
+| single_1920 | navigation | 0 | 30 | 30 | 30 |
+| single_1920 | clicking | 0 | 32 | 32 | 32 |
+| single_1920 | dragging | 0 | 21 | 21 | 21 |
+| single_1920 | idle | 0 | 0 | 0 | 0 |
+| single_2560 | navigation | 0 | 30 | 30 | 30 |
+| single_2560 | clicking | 0 | 32 | 32 | 32 |
+| single_2560 | dragging | 0 | 29 | 29 | 29 |
+| single_2560 | idle | 0 | 0 | 0 | 0 |
+| portrait_left_mixed | navigation | 0 | outside frame | 30 | 30 |
+| portrait_left_mixed | clicking | 0 | outside frame | 32 | 32 |
+| portrait_left_mixed | dragging | 0 | outside frame | 21 | 21 |
+| portrait_left_mixed | idle | 0 | outside frame | 0 | 0 |
+| landscape_right_mixed | navigation | 0 | outside frame | 30 | 30 |
+| landscape_right_mixed | clicking | 0 | outside frame | 32 | 32 |
+| landscape_right_mixed | dragging | 0 | outside frame | 31 | 31 |
+| landscape_right_mixed | idle | 0 | outside frame | 0 | 0 |
+
+
+Single-monitor and virtual fractions coincide on one display. Each differs
+from an inset browser viewport. On secondary displays primary-only mapping
+rejects the sequence. Per-monitor fractions reset at boundaries in the
+diagnostic. Virtual fractions preserve continuity for a fixed topology, with
+gaps rejected. Physical-to-logical scaling cancels within a consistently
+scaled monitor when both numerator and denominator use the same units.
+Mixed-DPI desktop-wide logical mapping needs an explicit coordinate model.
+
+### Decision and remaining gates
+
+The virtual mapping is mathematically correct for the specified physical
+bounding rectangle. It is the preferred system-wide experimental candidate
+because it has a stable frame across displays. It is not established as
+compatible with the model's training distribution. Primary-only normalization
+cannot cover a system-wide desktop. Per-monitor normalization is a useful
+comparison with boundary resets. Client normalization is the closest reference
+when the true content viewport is available.
+
+Native idle and double-click semantics remain incompatible or unverified.
+Do not synthesize idle samples or add task-dependent double-click rows in
+production. Fall back when there are insufficient real events. The diagnostic
+click classifier uses Windows thresholds as an approximation and does not
+reproduce target-window message semantics.
+
+The recorded run manifest marks all artifacts UNVERIFIED. Local logistic
+regression, KNN and SVM files match the manifest hashes. Random forest is
+missing. None is approved for loading. Phase 3 needs an independently approved
+artifact, pinned preprocessing and a held-out labeled desktop evaluation.
+Compare paired mappings on the same real traces and participants, report
+per-class precision/recall/F1, macro F1, confusion matrices, coverage and
+latency. Split by participant/session and inspect overlap. Compare only
+windows with compatible event semantics and report excluded windows.
+
+### Native validation is waiting for manual interaction
+
+Close TREMORSHIELD or leave stabilization off. From the repository root run
+these PowerShell commands separately. The observer passes all input through
+and never creates cursor output.
+
+    .\.venv\Scripts\python.exe scripts\coordinate_diagnostic.py --seconds 20
+    .\.venv\Scripts\python.exe scripts\coordinate_diagnostic.py --seconds 15 --events --mapping virtual
+    .\.venv\Scripts\python.exe scripts\coordinate_diagnostic.py --seconds 15 --vectors --mapping virtual
+
+Move, single-click, double-click, drag, rest, and hold a button without moving.
+Repeat on each monitor and cross boundaries if available. If possible test
+different display scaling and portrait orientation. Report unavailable
+configurations as pending. Return geometry, summary counts, representative
+click/idle event records and one vector record. Coordinates and vectors can
+reveal activity, so use a non-sensitive screen and review before sharing.
+The event run prints experimental fractions alongside raw coordinates.
+Check dropped counts, timestamp order, DPI and monitor origins. The vector
+run prints only accepted closed windows. Stop early with Ctrl+C if needed.
+
+Phase 2.1 remains pending until native output is reviewed. Experimental
+model inference can be planned behind approval gates. Production activation
+remains blocked.

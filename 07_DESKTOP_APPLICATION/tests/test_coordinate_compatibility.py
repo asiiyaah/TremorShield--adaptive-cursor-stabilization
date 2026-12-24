@@ -157,6 +157,25 @@ class CoordinateTests(unittest.TestCase):
         detector.reset()
         self.assertFalse(detector.observe(mouse(2, 11, 21, 20, "left_down")))
 
+    def test_pilot_reproduces_phase2_differences(self):
+        from scripts.coordinate_pilot import phase2_details
+        previous = compatibility_results()["virtual_vs_client"]
+        rows = phase2_details()
+        expected = {name for name, v in previous.items() if v["max_abs"] > 1e-9}
+        self.assertEqual({r["feature"] for r in rows}, expected)
+        self.assertEqual(len(rows), 28)
+        for row in rows:
+            self.assertAlmostEqual(row["absolute"], previous[row["feature"]]["max_abs"])
+
+    def test_pilot_layouts_and_coverage(self):
+        from scripts.coordinate_pilot import pilot_results
+        rows = pilot_results()
+        self.assertEqual(len(rows), 64)
+        self.assertTrue(all(r["changed"] == 0 for r in rows if r["policy"] == "client"))
+        self.assertEqual(sum(r["status"] == "outside_frame" for r in rows), 8)
+        self.assertTrue(all(r["changed"] == 0 for r in rows
+                            if r["mode"] == "idle" and r["status"] == "compared"))
+
     def test_training_double_click_is_an_extra_event(self):
         points = [(i*.001, .1) for i in range(25)]
         events = ["move"] * 25
