@@ -93,6 +93,7 @@ class MouseIoRuntime:
         max_sample_age_s: float = 0.10,
         max_processing_s: float = 0.025,
         hotkey_enabled: bool = True,
+        raw_event_sink=None,
     ) -> None:
         for name, value in (("max_sample_age_s", max_sample_age_s), ("max_processing_s", max_processing_s)):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
@@ -106,6 +107,8 @@ class MouseIoRuntime:
         if not isinstance(parameters, FilterParameters):
             raise ValidationError("parameters must be FilterParameters.")
         self.input_source, self.output, self.pipeline = input_source, output, pipeline
+        # Optional opt-in sink must only enqueue without blocking.
+        self.raw_event_sink = raw_event_sink
         self.parameters = parameters
         self.max_sample_age_s = float(max_sample_age_s)
         self.max_processing_s = float(max_processing_s)
@@ -205,6 +208,7 @@ class MouseIoRuntime:
                 if acknowledge_output_recovery:
                     self._output_faulted = False
                 self._bypass_reason = None
+                self._notify_raw_discontinuity()
                 self._enabled_since_s = perf_counter()
                 self._enabled = True
 
@@ -216,8 +220,17 @@ class MouseIoRuntime:
         with self._output_gate:
             with self._lock:
                 self._enabled = False
+                self._notify_raw_discontinuity()
                 if not self._output_faulted:
                     self._bypass_reason = reason
+
+    def _notify_raw_discontinuity(self) -> None:
+        if self.raw_event_sink is not None:
+            try:
+                self.raw_event_sink.discontinuity()
+            except Exception:
+                # Optional feature capture must never affect stabilization.
+                self.raw_event_sink = None
 
     def handle_native_event(self, event: MouseIoEvent) -> bool:
         """Hook callback: return True only when a record was safely queued."""
@@ -239,6 +252,7 @@ class MouseIoRuntime:
                 and event.timestamp_s <= self._last_input_timestamp_s
             ):
                 self._input_order_errors += 1
+                self._notify_raw_discontinuity()
                 order_error = True
                 if self._last_input_sequence is None or event.sequence > self._last_input_sequence:
                     self._last_input_sequence = event.sequence
@@ -257,6 +271,12 @@ class MouseIoRuntime:
             if order_error or not self._enabled or self._output_faulted:
                 self._callback_ns.append(perf_counter_ns() - started_ns)
             else:
+                if self.raw_event_sink is not None:
+                    try:
+                        self.raw_event_sink.offer(event)
+                    except Exception:
+                        # Feature capture must never interrupt mouse handling.
+                        self.raw_event_sink = None
                 accepted = self.queue.put(event)
                 if accepted:
                     self._intercepted += 1

@@ -8,7 +8,7 @@ The ancestry retains the desktop and filter work from a64133d. Subsequent ML com
 
 ## ML
 
-PARTIALLY IMPLEMENTED — Offline feature extraction and training. The common windowing and feature_extraction modules implement causal button state, explicit timestamp units, ordered features and trial windows. Schema 1.0.0 has 45 features, 500 ms windows, 100 ms stride, at least 5 events and 200 ms observed duration. Labels are Navigation, Clicking, Dragging and Idle. Training includes median imputation and scaling for SVM; model-specific preprocessing must remain inside the fitted pipeline.
+PARTIALLY IMPLEMENTED — Offline feature extraction and training. The common windowing and feature_extraction modules implement causal button state, explicit timestamp units, ordered features and trial windows. Schema 1.0.0 has 46 features, 500 ms windows, 100 ms stride, at least 5 events and 200 ms observed duration. Labels are Navigation, Clicking, Dragging and Idle. Training includes median imputation and scaling for SVM; model-specific preprocessing must remain inside the fitted pipeline.
 
 The actual_final_windows_4model_actualFinalML run manifest records these test results on 54,542 rows. Values are accuracy / macro precision / macro recall / macro F1.
 
@@ -51,3 +51,32 @@ A shared .venv and requirements/all.txt, per-component requirements and a lock f
 ## Verdict
 
 ML is not release-ready for desktop integration. Desktop infrastructure is ready for connection work, with native validation outstanding. Live inference is not connected to desktop mouse events. Predictions do not control the production Kalman policy. The complete context-aware pipeline is not operational. The next step is to agree an approved model and feature parity contract, then connect and test the runtime path described in ML_INTEGRATION_PLAN.md.
+
+## Phase 1 live feature pipeline
+
+PARTIALLY IMPLEMENTED � An opt-in raw-event tap now feeds a bounded worker in
+services/live_features.py. The desktop runtime accepts the sink through
+create_default_runtime(raw_event_sink=worker). Extraction is outside the hook
+and precedes the filter queue's movement coalescing. Injected events are
+excluded. Activation, bypass, input ordering errors and queue overflow mark
+discontinuities. The worker uses the shared ML window extractor and the
+Phase 03 kinematic derivation. No model or filter formula changed.
+
+The previous audit's 45-feature count was a counting error. The current
+feature_columns.json, training_metadata.json, run manifest feature_order
+and desktop constant all contain the same 46 names in the same order.
+The historical handoff also describes 46. No separate authoritative
+45-feature schema was found in the inspected files or feature-list history.
+
+Simulated parity passed for 99 windows across navigation, clicking, dragging,
+stationary input and rolling history. Maximum absolute difference across
+finite corresponding values was 0.0, with matching NaNs. This comparison
+uses an explicitly supplied viewport mapping and the same shared formulas.
+It does not validate arbitrary Windows coordinates or native capture.
+
+The browser training coordinates are clientX/clientY divided by viewport
+width/height. The live adapter requires an explicit physical rectangle and
+CSS dimensions. A desktop-wide mapping, mixed-DPI behavior, task-dependent
+double-click semantics and synthetic idle rows remain unresolved. The
+default application does not enable feature capture. Native Windows
+validation and model approval remain outstanding.

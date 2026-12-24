@@ -114,7 +114,7 @@ class DesktopFilterPipeline:
             self._filter = self._create_filter()
 
 
-def create_default_runtime(settings: AppSettings | None = None):
+def create_default_runtime(settings: AppSettings | None = None, *, raw_event_sink=None):
     """Create native runtime on demand; importing this module installs nothing."""
     from tremorshield_filter.windows_io.win32 import create_win32_runtime
 
@@ -126,4 +126,5 @@ def create_default_runtime(settings: AppSettings | None = None):
         pipeline,
         parameters_for_settings(settings),
         hotkey_enabled=False,
+        raw_event_sink=raw_event_sink,
     )

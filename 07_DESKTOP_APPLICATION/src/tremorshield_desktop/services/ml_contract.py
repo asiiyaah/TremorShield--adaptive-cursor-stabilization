@@ -12,7 +12,7 @@ from typing import Protocol
 ML_INTEGRATION_CONTRACT_VERSION = "1.0.0"
 
 # Exact ordering observed in 05_ML_MODELS/models/feature_columns.json.
-# Runtime extraction/windowing is not yet implemented in the desktop app.
+# Opt-in runtime extraction is provided by services/live_features.py.
 FEATURE_COLUMNS_V1: tuple[str, ...] = (
     "window_duration_sec", "n_events", "n_move_events", "n_press_events",
     "n_release_events", "n_double_click_events", "velocity_mean", "velocity_std",
@@ -50,7 +50,7 @@ class ModelUnavailableError(MLIntegrationError):
 
 @dataclass(frozen=True)
 class FeatureVector:
-    """One ordered window feature row produced by a future feature-window service."""
+    """One ordered window feature row from the live or offline feature pipeline."""
 
     feature_schema_version: str
     window_end_s: float

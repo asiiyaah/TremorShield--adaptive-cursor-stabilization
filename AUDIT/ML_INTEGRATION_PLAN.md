@@ -5,8 +5,8 @@
 | Stage | Status | Source and connection |
 |---|---|---|
 | Global mouse input | IMPLEMENTED BUT UNVERIFIED | Phase 06 windows_io/win32.py native hook and events.py; real input path |
-| Buffer and window | NOT IMPLEMENTED | queue.py supports runtime event transport, no desktop ML window producer |
-| Features and preprocessing | PARTIALLY IMPLEMENTED | Phase 05 common/windowing.py and feature_extraction.py offline; no live desktop adapter |
+| Buffer and window | PARTIALLY IMPLEMENTED | Opt-in live_features.py worker and bounded buffer; viewport policy still required |
+| Features and preprocessing | PARTIALLY IMPLEMENTED | Opt-in adapter calls shared kinematics and feature extraction; fitted preprocessing remains in the approved model pipeline |
 | Inference | PARTIALLY IMPLEMENTED | desktop services/inference_service.py bounded asynchronous worker with injected backend; no production backend wired |
 | Context prediction | PARTIALLY IMPLEMENTED | prediction_adapter.py validates version, sequence and expiry; no live publisher or confidence field in envelope |
 | Context adapter to policy | NOT IMPLEMENTED | runtime_factory.DesktopFilterPipeline creates ScriptedContextProvider with empty transitions |
@@ -34,3 +34,49 @@ Obtain from ML owners the approved model choice and artifact, repository ID, imm
 ## Acceptance
 
 The pipeline is complete only when actual mouse events produce parity-checked features, an approved model returns fresh predictions off the input thread, and observed policy Q/R changes reach filtered output. Missing or stale ML must safely fall back. Capture evidence for each stage and verify native recovery before release.
+
+## Phase 1 implementation and verification
+
+Files changed
+
+- 06_ADAPTIVE_KALMAN_FILTER/src/tremorshield_filter/windows_io/runtime.py
+  adds an optional nonblocking raw-event sink before movement coalescing.
+- 07_DESKTOP_APPLICATION/src/tremorshield_desktop/runtime_factory.py
+  exposes the optional sink.
+- 07_DESKTOP_APPLICATION/src/tremorshield_desktop/services/live_features.py
+  provides the viewport adapter, causal buffer and bounded worker.
+- 07_DESKTOP_APPLICATION/src/tremorshield_desktop/services/ml_contract.py
+  updates the feature-service documentation.
+- 07_DESKTOP_APPLICATION/tests/test_live_features.py adds simulated tests.
+- Both audit documents record the status.
+
+The schema contains 46 ordered features, version 1.0.0. The model manifest,
+training metadata, shared feature list and desktop order agree. The earlier
+45 count was incorrect. No feature was removed to reconcile the counts.
+
+The caller supplies a ViewportFrame with physical bounds and CSS dimensions,
+then constructs LiveFeatureBuffer(frame, browser_double_click=...) and
+LiveFeatureWorker(buffer). Start the worker before activating the runtime,
+pass it as raw_event_sink to create_default_runtime, drain latest() for the
+newest LiveWindow.vector, and stop the worker after stopping the runtime.
+No worker or native input is started by default. Use only a verified frame
+for a corresponding viewport. A full virtual-screen bounding box does not
+establish browser parity. Out-of-frame points, overlapping buttons, ordering
+errors and overload invalidate history. The worker emits closed 500 ms windows
+on a 100 ms grid with at least 5 events and 200 ms observed span. It does not
+fabricate idle events or emit partial trailing windows. A quiet pointer may
+therefore yield no vector. Browser double-click records were task-dependent
+and idle training included synthesized stationary rows. The optional
+browser-style heuristic is experimental and requires owner approval.
+
+Focused unittest results were 7 live-feature tests, 30 Windows I/O core
+tests, 15 Windows lifecycle tests, 17 offline feature tests and 26 desktop ML
+integration tests, all passing. Simulated comparison covered 99 windows,
+all 46 values and ordering, with maximum absolute difference 0.0 for finite
+values and matching NaNs. Native hooks and cursor output were not exercised.
+
+Next obtain an approved coordinate/event policy, validate real DPI and
+monitor transitions and idle sampling, then connect an approved model to
+the asynchronous inference service. Prediction-to-Kalman wiring and
+packaging remain separate phases. The source-tree imports need explicit
+packaging support before distribution.
