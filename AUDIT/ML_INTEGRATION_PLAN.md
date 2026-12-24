@@ -1,83 +1,36 @@
-# ML Integration Plan
+# Desktop–ML integration plan
 
-Status date: 2026-12-16
-Target: integrate approved, reproducible mouse-intent inference into the Phase 06 context pipeline and Phase 07 desktop application.
-Current status: **blocked on ML handoff evidence, coordinate compatibility, and an approved model bundle**. The integration branch contains interfaces and artifact gates, not a production live inference path.
+## Runtime trace
 
-## Objective and boundaries
+| Stage | Status | Source and connection |
+|---|---|---|
+| Global mouse input | IMPLEMENTED BUT UNVERIFIED | Phase 06 windows_io/win32.py native hook and events.py; real input path |
+| Buffer and window | NOT IMPLEMENTED | queue.py supports runtime event transport, no desktop ML window producer |
+| Features and preprocessing | PARTIALLY IMPLEMENTED | Phase 05 common/windowing.py and feature_extraction.py offline; no live desktop adapter |
+| Inference | PARTIALLY IMPLEMENTED | desktop services/inference_service.py bounded asynchronous worker with injected backend; no production backend wired |
+| Context prediction | PARTIALLY IMPLEMENTED | prediction_adapter.py validates version, sequence and expiry; no live publisher or confidence field in envelope |
+| Context adapter to policy | NOT IMPLEMENTED | runtime_factory.DesktopFilterPipeline creates ScriptedContextProvider with empty transitions |
+| Adaptive filtering | COMPLETE | Phase 06 pipeline.py and policy.py consume context and select bounded Q/R; motion fallback available |
+| Cursor output | IMPLEMENTED BUT UNVERIFIED | windows_io/runtime.py and win32.py output with bypass and fault handling |
 
-Build a bounded, asynchronous pipeline that converts ordered desktop input events into the repository's canonical 46-feature windows, runs an approved intent model, validates and expires predictions, and supplies eligible context to the existing context policy. Filtering must remain safe and usable without ML. Startup remains OFF. No model download, inference, native hook, or cursor output should occur implicitly.
+The worker is nonblocking at submit and keeps one pending window. This does not establish nonblocking end-to-end operation because there is no production producer or backend. Tests exercise injected backends and scripted contexts. PredictionAdapter rejects stale contexts at expiry, and policy handles duplicate sequences and rate limits. The default desktop provider never receives those predictions.
 
-The application must not claim a production model is available merely because joblib files exist. Three artifacts are tracked; an additional 219 MB Random Forest file exists locally but is ignored and untracked. No supplied artifact has verified provenance and independent release approval. Do not load or commit the local file. Research efficacy, user benefit, and clinical claims require separate evidence and are outside this software integration plan.
+## Distribution
 
-## What the ML teammate must provide
+PARTIALLY IMPLEMENTED — services/model_manager.py supports per-user cache, pinned revision, SHA-256 verification, progress, cancellation and offline reuse. ModelDeploymentConfig requires immutable 40-character revision and trusted digests. services/model_config.py is unconfigured. Setup UI and settings expose model management infrastructure, but first-launch installation cannot install an approved model yet. Verify cache tampering, retry and cancellation against a controlled deployment. Secure loading must use independently approved hashes before deserializing.
 
-Provide an immutable, reviewable handoff containing:
+Obtain from ML owners the approved model choice and artifact, repository ID, immutable commit, independently trusted SHA-256 for each required file, schema and class mapping, exact dependency versions, preprocessing pipeline and split/provenance evidence. No Hub coordinates or hashes have been assumed.
 
-1. **Dataset and lineage:** exact source archive/revision, permitted-use and consent status, dataset hashes, label-generation rules, exclusions, train/validation/test split identities, leakage controls, and reproducible preprocessing/windowing configuration. The corrected dataset and training-run paths cited by older documents are absent from this checkout; do not assume they can be reconstructed from derived tables.
-2. **Feature contract:** the canonical ordered feature list from `05_ML_MODELS/models/feature_columns.json` (46 columns), schema version, dtypes, units, missing-value behavior, window boundaries, stride, minimum event/span rules, and a versioned preprocessing implementation. Current source/schema settings are 500 ms window, 100 ms stride, at least 5 events, and at least 200 ms observed span. Confirm these values against the delivered artifact rather than silently changing them.
-3. **Coordinate and event contract:** define coordinate origin, units, axis direction, screen/viewport dimensions, normalization, DPI awareness, virtual-desktop behavior, and treatment of negative origins. Define event timestamps, move/click/double-click/press/release/drag semantics, button identity, injected-event handling, resets and gaps. Supply golden raw event windows and expected feature vectors from the canonical extractor. Browser client coordinates normalized by viewport dimensions are not interchangeable with signed Windows desktop pixel coordinates.
-4. **Model bundle:** immutable model files plus a signed or otherwise trusted provenance manifest containing model ID/version, framework/runtime versions, schema hash, feature ordering, label mapping, training-data lineage, preprocessing version, artifact hashes, and approval status. Include license and redistribution terms for any Hugging Face source. Identify the immutable repository revision and exact files; do not rely on a mutable branch or tag.
-5. **Prediction semantics:** exact class labels and order, probability meaning and calibration status, confidence thresholds if justified, expected inference cadence/latency, prediction identifiers, monotonic timestamps, expiry/freshness limits, and behavior for malformed, late, duplicate, or out-of-order results.
-6. **Acceptance evidence:** reproducible training/evaluation commands, metrics with split and class detail, calibration/robustness results, known limitations, artifact checksums, and test vectors. Evidence must distinguish researcher attestation from independently inspectable files.
+## Prioritized implementation order
 
-## Existing interfaces and compatibility
+1. ML readiness — Confirm participant/session split independence, data provenance, feature order and units. Select a candidate using recorded metrics and validate on held-out real desktop data. Resolve missing RF artifact and dependency mismatch. Approve and pin release metadata. Avoid retraining until evidence warrants it.
+2. Desktop completion — Verify onboarding, settings persistence, calibration, profiles, tray and global hotkeys on Windows. Record native results and investigate strong-tremor suppression and output recovery with controlled manual tests.
+3. Integration — Build a causal Windows event window producer using the 500/100 ms contract and 5-event/200 ms minimum. Map physical desktop coordinates, button transitions and monotonic seconds to training semantics. Browser coordinates may be CSS pixels with different sampling and display scaling. Establish parity with golden event fixtures, multi-monitor and DPI cases. Preserve button history across windows.
+4. Runtime reliability — Implement an approved model backend that loads the fitted preprocessing pipeline once after verification. Submit ordered vectors to the worker without blocking the hook. Publish timestamped predictions with sequence, expiry and available confidence; connect PredictionAdapter as the actual ContextAwareAdaptiveFilter provider. Use the same monotonic clock as mouse samples. On errors, missing windows or stale predictions return to bounded motion fallback. Stop the worker on shutdown and test races and output fault recovery.
+5. End-to-end testing — Assert real feature parity, label mapping, model loading, prediction expiry and Q/R changes across contexts with mocked I/O first. Measure inference latency and hook latency separately. Validate real Windows input/output, strong tremor, dragging and emergency bypass manually. Confirm no cursor output during automated tests.
+6. Packaging — Pin compatible dependencies, include the inference backend and extraction dependencies in the PyInstaller spec, then build and validate the installer on a clean Windows account. Verify first launch, offline cache, upgrade and uninstall. Existing binaries have not been rebuilt or validated against source.
+7. Website — After release approval, provide a download page with version, supported Windows requirements, checksum, release notes and a trusted installer link. Publish only after packaging validation.
 
-- Canonical feature ordering is `05_ML_MODELS/models/feature_columns.json`; schema, windowing, training, and inference checks enforce it.
-- `05_ML_MODELS/common/windowing.py` is the reference windowing implementation. The desktop builder must reuse it or prove exact feature parity; do not duplicate formulas independently.
-- Browser collection records `clientX/clientY` with viewport dimensions. The cleaning pipeline normalizes positions and derives movement features on normalized coordinates. The Windows hook emits signed desktop pixel coordinates. Position spreads, ranges, paths, displacement, axes, velocity, and acceleration are scale-sensitive; absolute coordinates also depend on origin.
-- Phase 06 context labels are `Navigation`, `Clicking`, `Dragging`, and `Idle`. The context pipeline already handles freshness, duplicates, fallback, hysteresis, bounded updates, and gradual parameter changes. The core must continue to work without importing ML dependencies.
-- Phase 07 includes a model manager, asynchronous inference abstractions, and prediction adapters, but the current runtime factory still supplies `ScriptedContextProvider(())`. There is no live feature-window builder or end-to-end mouse-sample → feature → inference → context wiring.
-- The artifact loader fails closed without approved manifest/schema/hash/runtime information. Preserve this gate. Hugging Face downloads must use an explicit immutable revision, verify the manifest and checksums before loading, and fail closed on unavailable network, revision drift, unsupported format, or validation errors. Do not load an untrusted production model.
-- The desktop `ModelManager` can download files from a pinned 40-character Hugging Face revision, verify configured SHA-256 values, validate and reuse an offline cache, and require an explicit `allow_download` choice. The desktop contracts do not verify a cryptographic signature or authenticate where the configured digests came from; no approved deployment configuration is currently wired. Treat configured digests as trusted only after the release-authentication mechanism is defined and reviewed.
-- The desktop `InferenceBackend` is a protocol with no concrete production scikit-learn/joblib adapter in the app. Phase 05's `load_approved_model` and the desktop model manager are not connected by current runtime code. The root lock pins Python 3.12, NumPy 2.4.6, scikit-learn 1.6.1 and joblib 1.6.0, but artifact compatibility has not been demonstrated by loading an approved bundle.
-- Offline metadata uses lowercase class strings in `training_metadata.json`; `ml_schema.json` and the desktop schema use title-case labels, and the Phase 06 adapter normalizes supported names. Freeze the label mapping in the delivered manifest and golden tests. `InferencePrediction` carries label and timing/version fields but has no probability or confidence field; probability calibration and task-confidence semantics are not established.
-- No feature-window builder consumes desktop samples. The UI has settings/diagnostics views, but current desktop runtime does not connect them to an approved model workflow or model status. No real model latency, CPU, or memory measurement exists.
+## Acceptance
 
-## Implementation phases
-
-### Phase 0 — Handoff and contract
-
-**Dependency:** ML teammate supplies the complete package above.
-**Work:** review provenance and approval, freeze labels/schema/window configuration, define coordinate transform and prediction timing. Record the chosen versions in the schema/ML integration contract.
-**Acceptance:** approved immutable bundle exists; its manifest and hashes verify; feature order, labels, coordinates, window behavior, probability semantics, freshness, and fallback are unambiguous. Golden vectors agree across ML and desktop implementations.
-
-### Phase 1 — Desktop feature-window builder
-
-**Dependency:** Phase 0 contract.
-**Work:** implement bounded buffering of timestamped desktop samples, ordered windows, coordinate metadata/transform, gap and reset handling, button state, invalid samples, and overload behavior. Run extraction off the hook thread and reuse the canonical windowing/extraction code.
-**Acceptance:** exact feature parity on golden vectors; tests cover boundaries, stride, minimum span/count, missing/gapped samples, resets, coordinate scaling/origin, ordering, overload, and shutdown. The input hook never blocks on feature generation or inference.
-
-### Phase 2 — Verified model acquisition and loading
-
-**Dependency:** approved Phase 0 artifact.
-**Work:** support local verified bundles first. If Hugging Face is required, fetch only the pinned repository revision and allowlisted files into a bounded cache; verify provenance, schema, hashes, runtime compatibility, and approval before deserialization. Do not perform downloads at startup. Define cache deletion/update behavior and offline errors.
-**Acceptance:** valid approved bundle loads through the concrete production adapter; missing, modified, unapproved, incompatible, or unavailable bundles fail closed with actionable diagnostics; release metadata authenticity and artifact hashes are verified before deserialization; offline cache behavior is documented. Tests use fixtures and do not activate native cursor output. Record measured load/inference latency and resource use only after an approved artifact is available.
-
-### Phase 3 — Asynchronous inference and context wiring
-
-**Dependency:** Phases 1 and 2.
-**Work:** connect the builder to the model manager/inference worker and prediction adapter. Attach sequence IDs and monotonic timestamps. Validate class, probability shape/range, schema/model version, duplicates, ordering, and expiry. Feed only eligible predictions to the existing context policy. Keep filtering independent of model availability and preserve safe fallback.
-**Acceptance:** end-to-end tests cover event/button semantics, golden feature parity, valid/stale/malformed/duplicate/late/out-of-order results, load failure, worker shutdown, model update failure, deterministic fallback, bounded queues, and no hook-thread blocking. Define probability/confidence semantics or explicitly keep them out of the context interface. Add UI for explicit setup, model status, offline state, and errors. Startup remains OFF and ML is opt-in.
-
-### Phase 4 — Passive Windows and coordinate verification
-
-**Dependency:** Phases 1–3; supported interactive Windows environment.
-**Work:** first verify passive hook lifecycle, timestamps, DPI awareness, virtual-desktop origins, and transformed features without cursor output. Review the safety boundary separately before any controlled output experiment. Test supported display topologies and document unsupported cases.
-**Acceptance:** passive native evidence matches contract and golden-vector tolerances; cleanup, bypass, and fault behavior are recorded. Cursor output remains disabled unless separately approved and controlled.
-
-### Phase 5 — Packaging, accessibility, and release gate
-
-**Dependency:** prior phases and release review.
-**Work:** build with the shared pinned Python 3.12 lock, validate model cache and offline behavior, then test install/upgrade/uninstall on a clean supported Windows machine. Review accessibility, diagnostics/privacy, data retention/deletion, signing, and failure recovery.
-**Acceptance:** reproducible build and lifecycle evidence; no implicit startup, inference, download, or cursor activation; support and security limitations documented; any user-efficacy claim backed by an approved study protocol and evidence.
-
-## Blockers and independent work
-
-**Blocked:** production inference, desktop feature parity, live ML-to-context operation, research efficacy, and any cursor-output release decision. These depend on the ML handoff, coordinate contract, approved artifact, and required platform evidence.
-
-**Can proceed independently:** portable tests and deterministic replay, contract review, diagnostics, UI accessibility requirements, and a packaging build-only exercise. A build does not establish installer lifecycle or production readiness.
-
-## Acceptance summary
-
-The integration is ready for controlled release only when the approved bundle and lineage are reviewable; canonical 46-feature vectors match on agreed coordinates; inference is bounded, asynchronous, validated, and expires stale results; fallback works without ML; startup remains OFF; and native/deployment evidence is recorded for the supported environment. No phase may weaken tests or infer approval from the mere presence of model files.
+The pipeline is complete only when actual mouse events produce parity-checked features, an approved model returns fresh predictions off the input thread, and observed policy Q/R changes reach filtered output. Missing or stale ML must safely fall back. Capture evidence for each stage and verify native recovery before release.
