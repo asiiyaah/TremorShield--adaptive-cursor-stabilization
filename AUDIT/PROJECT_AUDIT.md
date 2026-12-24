@@ -80,3 +80,100 @@ CSS dimensions. A desktop-wide mapping, mixed-DPI behavior, task-dependent
 double-click semantics and synthetic idle rows remain unresolved. The
 default application does not enable feature capture. Native Windows
 validation and model approval remain outstanding.
+
+## Phase 2 coordinate and event compatibility
+
+PARTIALLY IMPLEMENTED — Coordinate comparisons, a passive diagnostic and focused
+compatibility tests are available. Production mapping is BLOCKED pending owner
+approval and representative desktop validation. The existing filter, Q/R
+policy, EMA, schema and default runtime remain unchanged.
+
+The collector uses clientX/clientY and records window.innerWidth/innerHeight
+per event. Its resize handler updates the canvas dimensions. No devicePixelRatio
+or screenX/screenY conversion appears in the collector. Cleaning divides x by
+screen_width and y by screen_height. Synthetic generation preserves these
+fractions and converts tremor amplitude using the recorded dimensions. Feature
+extraction uses normalized observed coordinates and their derivatives.
+
+The historical processed train/test CSV headers available in this checkout
+contain 37 of the current 46 feature names and omit the nine held-button
+features. They cannot establish current raw-event parity. The original
+combined/raw files and current window CSVs named in the local dataset manifest
+were absent at the inspected paths. The current run manifest and schema provide
+the feature order, and source establishes the transformation. Historical
+provenance remains unverified.
+
+The collector records press and release with button identity. It adds a
+double_click row after a press only for the double_click task, using a
+400 ms / 15 CSS-pixel heuristic. The feature code reduces button transitions
+to one held bit. The idle reconstruction script adds stationary rows at 10 ms
+intervals with missing event/button fields through the known 30-second task.
+Those rows count toward n_events but do not count as moves. Windows emits
+mouse messages on input changes and supplies no equivalent idle heartbeat.
+The safe fallback is to emit no vector when real samples cannot satisfy the
+window requirements. No stationary or movement rows are fabricated.
+
+The diagnostic's Windows click observer uses the system double-click time
+and rectangle as a candidate classifier, with same-button and completed-click
+checks and drag interruption. It does not add training events to live vectors.
+Windows double-click messages depend on the receiving window class and target,
+which a global hook cannot reproduce. Keep the Phase 1 browser heuristic off
+for desktop experiments until the ML owner approves event semantics.
+
+## Candidate coordinate policies
+
+| Policy | Compatibility and tradeoffs |
+|---|---|
+| Primary/full-screen | Fractions change with resolution and aspect ratio. Secondary monitors can lie outside the frame. Simple calculation, poor system-wide coverage. |
+| Virtual desktop | Signed physical origin and bounding dimensions cover the desktop. Stable across monitor crossings for a fixed topology, but gaps and display changes matter. Fractions differ from viewport fractions and from each other across layouts. Low overhead. |
+| Per-monitor | Handles each display's bounds and orientation. Fractions jump at boundaries; reset windows when changing monitor. Mixed DPI and unequal aspect ratios change feature distributions. |
+| Active client area | Closest candidate to a browser viewport if the actual content rectangle and zoom are known. A Windows client rectangle may include browser chrome. Resizes, minimization, occlusion and focus changes require invalidation. More queries and no universal content rectangle. |
+| Physical pixels | Available to the PMv2 hook, but displacement and speed have different units and resolution dependence from training. Unsuitable for the current model without validation and a different training contract. |
+| DPI-aware logical | Per-monitor logical fractions equal physical fractions within a consistently scaled monitor. Global logical coordinates across mixed DPI require explicit mapping. DPI alone cannot recover browser viewport dimensions or zoom. |
+
+Recommend a controlled pilot of virtual-desktop physical fractions, subtracting
+the signed origin and dividing each axis by its extent. Reject monitor gaps,
+reset on topology or DPI changes and preserve raw filter coordinates. This is
+an engineering candidate for system-wide continuity. It requires explicit
+owner approval and representative feature-distribution and held-out desktop
+evaluation before enabling inference. Per-monitor mapping is a comparison
+candidate when boundary resets are acceptable. Active content rectangles
+remain the closest training reference where a verified viewport is available.
+No production policy is enabled by this phase.
+
+The hook uses SetThreadDpiAwarenessContext PMv2 and fails if unavailable.
+This does not establish process-wide DPI awareness. The passive diagnostic
+reports process awareness separately, enumerates signed monitor bounds and
+queries effective DPI via temporary invisible PMv2 windows. It refreshes
+geometry every two seconds and resets experimental windows when geometry
+changes. Mixed-DPI behavior, portrait displays, hot-plug and native hook
+operation require manual Windows verification. Microsoft documents the
+thread context and DPI behavior in
+[the DPI awareness overview](https://learn.microsoft.com/en-us/windows/win32/hidpi/dpi-awareness-context)
+and [GetDpiForWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getdpiforwindow).
+The [mouse input overview](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-mouse-input)
+describes double-click message restrictions.
+
+## Passive Windows validation
+
+Close TREMORSHIELD or leave stabilization off. In PowerShell from the repository
+root run the following commands separately.
+
+    .\.venv\Scripts\python.exe scripts\coordinate_diagnostic.py --seconds 30
+    .\.venv\Scripts\python.exe scripts\coordinate_diagnostic.py --seconds 30 --events
+    .\.venv\Scripts\python.exe scripts\coordinate_diagnostic.py --seconds 30 --vectors --mapping virtual
+
+During each run move across displays, click once and twice, drag, hold still,
+then hold a button while stationary. Repeat with different scaling and a
+portrait monitor if available. Connect or disconnect a display during a run
+and inspect geometry refresh and window resets. Compare virtual and monitor
+mappings using separate runs. Ctrl+C stops the observer. The script installs
+a passive mouse hook that always passes input through and creates no cursor
+output. Raw coordinates and vectors appear only when explicitly requested;
+they can reveal user activity, so avoid sharing logs without review.
+
+Native interaction has not been performed. Capture the diagnostic results
+and inspect dropped counts, DPI, bounds, timestamps and candidate clicks
+before approving a mapping. Phase 3 model loading may be developed behind
+the existing trust gates. Production inference remains blocked until mapping,
+event policy, data provenance and real desktop evaluation are approved.
