@@ -14,15 +14,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .services.calibration_profiles import CalibrationProfileService, ProfileListEntry
+from .services.profiles import ProfileService, ProfileListEntry
 from .workers import DesktopTaskResult, DesktopTaskWorker
 
 
 class ProfilesWidget(QWidget):
     profileChanged = Signal(str, str)
-    recalibrationRequested = Signal(str)
 
-    def __init__(self, service: CalibrationProfileService, parent=None, *, confirm_reset=None):
+    def __init__(self, service: ProfileService, parent=None, *, confirm_reset=None):
         super().__init__(parent)
         self.service = service
         self.confirm_reset = confirm_reset or self._confirm_reset
@@ -33,10 +32,10 @@ class ProfilesWidget(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 20, 22, 20)
         layout.setSpacing(10)
-        title = QLabel("Calibration profiles", self)
+        title = QLabel("Saved profiles", self)
         title.setObjectName("brandTitle")
         description = QLabel(
-            "Profiles contain validated calibration summaries and bounded personalized parameters. "
+            "Load an existing profile to inspect its personalized parameters. "
             "Loading only reads a profile; applying it never turns filtering on.", self,
         )
         description.setWordWrap(True)
@@ -56,14 +55,11 @@ class ProfilesWidget(QWidget):
         self.apply_button = QPushButton("Apply loaded profile", self)
         self.apply_button.setEnabled(False)
         self.apply_button.clicked.connect(self.apply_loaded)
-        self.recalibrate_button = QPushButton("Recalibrate selected", self)
-        self.recalibrate_button.clicked.connect(self.recalibrate_selected)
         self.reset_button = QPushButton("Reset personalization…", self)
         self.reset_button.clicked.connect(self.reset_personalization)
-        for button in (self.refresh_button, self.load_button, self.apply_button, self.recalibrate_button, self.reset_button):
+        for button in (self.refresh_button, self.load_button, self.apply_button, self.reset_button):
             actions.addWidget(button)
         self.load_button.setEnabled(False)
-        self.recalibrate_button.setEnabled(False)
 
         layout.addWidget(title)
         layout.addWidget(description)
@@ -101,12 +97,6 @@ class ProfilesWidget(QWidget):
             return
         self._run("reset", self.service.reset_personalization)
 
-    def recalibrate_selected(self) -> None:
-        profile_id = self._selected_id()
-        if profile_id is None:
-            self.status.setText("Select a profile first.")
-            return
-        self.recalibrationRequested.emit(profile_id)
 
     def _run(self, action: str, operation) -> None:
         if self._worker is not None and self._worker.isRunning():
@@ -167,7 +157,6 @@ class ProfilesWidget(QWidget):
         if current is None:
             self.apply_button.setEnabled(False)
             self.load_button.setEnabled(self._worker is None)
-            self.recalibrate_button.setEnabled(self._worker is None)
             return
         profile_id = current.data(Qt.ItemDataRole.UserRole)
         entry = self._entries.get(profile_id)
@@ -175,7 +164,6 @@ class ProfilesWidget(QWidget):
             self._show_loaded(entry.loaded)
         self.apply_button.setEnabled(profile_id == self._loaded_profile_id)
         self.load_button.setEnabled(self._worker is None)
-        self.recalibrate_button.setEnabled(self._worker is None)
 
     def _show_loaded(self, loaded) -> None:
         profile = loaded.profile
@@ -204,7 +192,6 @@ class ProfilesWidget(QWidget):
         self.refresh_button.setEnabled(not busy)
         self.load_button.setEnabled(not busy and self._selected_id() is not None)
         self.apply_button.setEnabled(not busy and self._loaded_profile_id is not None)
-        self.recalibrate_button.setEnabled(not busy and self._selected_id() is not None)
         self.reset_button.setEnabled(not busy)
         if busy:
             self.status.setText("Working…")
@@ -220,8 +207,8 @@ class ProfilesWidget(QWidget):
         descriptions = {
             "loaded": "Profile loaded. Apply is a separate explicit action.",
             "missing": "No profile exists for that ID.",
-            "expired": "This profile has expired and must be recalibrated before application.",
+            "expired": "This profile has expired and cannot be applied.",
             "corrupt": "This profile failed validation and cannot be applied.",
-            "recalibration_required": "This profile requires recalibration before application.",
+            "recalibration_required": "This profile requires recalibration and cannot be applied.",
         }
         return message or descriptions.get(status, f"Profile status: {status}.")

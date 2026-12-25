@@ -135,12 +135,12 @@ From the repository root in PowerShell:
 
 The script sets `PYTHONPATH` for the desktop and Phase 06 source trees and runs `python -m tremorshield_desktop` through the shared `.venv`. The package also has a module entry point, but the script is the verified source-tree launch command.
 
-The tray application starts with stabilization OFF. Closing the dashboard hides it; use the tray menu's **Exit** action to shut down and release application resources. Calibration capture begins only after explicit user action. Do not use real cursor output as a setup check.
+The tray application starts with stabilization OFF. Closing the dashboard hides it; use the tray menu's **Exit** action to shut down and release application resources. Do not use real cursor output as a setup check.
 
 On Windows, user data is stored under `%APPDATA%\TREMORSHIELD`:
 
 - `settings.json` — persisted preferences.
-- `profiles\` — calibration profiles by default; the user can select another directory.
+- `profiles\` — saved profiles by default; the user can select another directory.
 - `logs\tremorshield.log` — application log.
 - `models\` — model cache location defined by `ModelManager` when a trusted deployment is configured.
 
@@ -246,3 +246,12 @@ These optional Windows packaging commands use the same root `.venv`:
 ```
 
 The executable is written to `07_DESKTOP_APPLICATION/dist/TREMORSHIELD.exe`; the installer is `07_DESKTOP_APPLICATION/packaging/output/TREMORSHIELD-Setup.exe`. Packaging checks do not verify native hooks, cursor output, or real model inference.
+
+
+### Developer diagnostics
+
+Set `$env:TREMORSHIELD_DEV_DIAGNOSTICS = "1"` before launching the desktop
+to show the technical Diagnostics tab and overview health indicators.
+Remove the environment variable to restore the ordinary interface.
+Diagnostics do not start stabilization. Existing profile files can still
+be loaded and applied explicitly while the filter is off or bypassed.

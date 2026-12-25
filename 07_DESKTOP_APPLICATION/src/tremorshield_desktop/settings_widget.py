@@ -29,7 +29,7 @@ from .settings import AppSettings
 class SettingsWidget(QWidget):
     saveRequested = Signal(object)
 
-    def __init__(self, settings: AppSettings, parent=None, *, windows_startup_available: bool | None = None):
+    def __init__(self, settings: AppSettings, parent=None, *, windows_startup_available: bool | None = None, developer_mode: bool = False):
         super().__init__(parent)
         self.setObjectName("settingsPage")
         self.windows_startup_available = (
@@ -131,14 +131,14 @@ class SettingsWidget(QWidget):
 
         storage_group = QGroupBox("Storage and profile location", content)
         storage_layout = self._section_layout(storage_group)
-        storage_label = QLabel("Calibration profile folder", storage_group)
+        storage_label = QLabel("Saved profile folder", storage_group)
         storage_label.setObjectName("settingsFieldLabel")
         storage_layout.addWidget(storage_label)
         self.profile_directory = QLineEdit(storage_group)
-        self.profile_directory.setAccessibleName("Calibration profile directory")
-        self.profile_directory.setToolTip("Folder used for saved calibration profiles.")
+        self.profile_directory.setAccessibleName("Saved profile directory")
+        self.profile_directory.setToolTip("Folder used for saved profiles.")
         browse = QPushButton("Browse…", storage_group)
-        browse.setToolTip("Choose the folder where calibration profiles are stored.")
+        browse.setToolTip("Choose the folder where saved profiles are stored.")
         browse.clicked.connect(self._browse_profile_directory)
         path_row = QWidget(storage_group)
         path_layout = QHBoxLayout(path_row)
@@ -154,18 +154,20 @@ class SettingsWidget(QWidget):
         storage_note.setObjectName("mutedText")
         storage_layout.addWidget(storage_note)
 
-        diagnostics_group = QGroupBox("Diagnostics and logging", content)
+        diagnostics_group = QGroupBox("Notifications and logging" if developer_mode else "Notifications", content)
         diagnostics_layout = self._section_layout(diagnostics_group)
         self.notifications_enabled = QCheckBox("Show runtime error notifications", diagnostics_group)
         self.notifications_enabled.setToolTip("Shows a desktop notification when the runtime reports an error.")
         diagnostics_layout.addWidget(self.notifications_enabled)
         log_label = QLabel("Application log detail", diagnostics_group)
         log_label.setObjectName("settingsFieldLabel")
+        log_label.setVisible(developer_mode)
         diagnostics_layout.addWidget(log_label)
         self.log_level = QComboBox(diagnostics_group)
         self.log_level.addItems(["DEBUG", "INFO", "WARNING", "ERROR"])
         self.log_level.setToolTip("Controls the detail recorded in the local application log.")
         self.log_level.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.log_level.setVisible(developer_mode)
         diagnostics_layout.addWidget(self.log_level)
         logging_note = QLabel(
             "The Diagnostics page shows live input, worker, filter and queue health. "
@@ -174,6 +176,7 @@ class SettingsWidget(QWidget):
         )
         logging_note.setWordWrap(True)
         logging_note.setObjectName("mutedText")
+        logging_note.setVisible(developer_mode)
         diagnostics_layout.addWidget(logging_note)
 
         ml_group = QGroupBox("Machine learning context setup", content)
@@ -186,10 +189,6 @@ class SettingsWidget(QWidget):
         )
         self.ml_message.setWordWrap(True)
         self.ml_message.setObjectName("mutedText")
-        self.ml_installation = QLabel(
-            "Model installation will be available in a future update.", ml_group
-        )
-        self.ml_installation.setObjectName("mutedText")
         self.shortcut_info = QLabel(
             "Keyboard shortcuts\nCtrl + Alt + S: Turn stabilization ON\n"
             "Ctrl + Alt + D: Turn stabilization OFF",
@@ -198,7 +197,6 @@ class SettingsWidget(QWidget):
         self.shortcut_info.setObjectName("mutedText")
         ml_layout.addWidget(self.ml_status)
         ml_layout.addWidget(self.ml_message)
-        ml_layout.addWidget(self.ml_installation)
         ml_layout.addWidget(self.shortcut_info)
 
         for group in (behavior_group, stabilization_group, ml_group, storage_group, diagnostics_group):
@@ -319,7 +317,7 @@ class SettingsWidget(QWidget):
 
     def _browse_profile_directory(self) -> None:
         selected = QFileDialog.getExistingDirectory(
-            self, "Choose calibration profile folder", self.profile_directory.text().strip()
+            self, "Choose saved profile folder", self.profile_directory.text().strip()
         )
         if selected:
             self.profile_directory.setText(selected)

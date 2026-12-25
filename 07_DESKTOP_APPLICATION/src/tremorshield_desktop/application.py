@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import replace
 from pathlib import Path
 import sys
@@ -15,19 +16,17 @@ from PySide6 import QtSvg  # noqa: F401  # Load Qt SVG support for the brand ico
 
 from . import __version__
 from .runtime_controller import RuntimeController, RuntimeSnapshot, RuntimeStatus
-from .runtime_factory import DEFAULT_FILTER_PARAMETERS, create_default_runtime
+from .runtime_factory import create_default_runtime
 from .settings import AppSettings, SettingsStore, default_config_directory
 from .services.model_config import MODEL_DEPLOYMENT_CONFIG
 from .services.model_manager import ModelManager
 from .onboarding_widget import FirstLaunchDialog
 from .theme import apply_application_theme
-from .calibration_widget import CalibrationWidget
 from .profiles_widget import ProfilesWidget
 from .settings_widget import SettingsWidget
 from .diagnostics_widget import DiagnosticsWidget
 from .about_widget import AboutWidget
-from .services.calibration_capture import CalibrationCaptureService
-from .services.calibration_profiles import CalibrationProfileService, default_profile_store
+from .services.profiles import ProfileService, default_profile_store
 from .startup import is_startup_registered, set_startup_registration
 from .resources import resource_path
 from .tray import SystemTrayController
@@ -49,9 +48,12 @@ class DesktopApplication(QObject):
         settings_store: SettingsStore | None = None,
         startup_registration=set_startup_registration,
         shortcut_source_factory=None,
+        developer_mode: bool | None = None,
     ):
         super().__init__(application)
         self.application = application
+        self.developer_mode = (os.environ.get("TREMORSHIELD_DEV_DIAGNOSTICS") == "1"
+                               if developer_mode is None else developer_mode)
         apply_application_theme(application)
         self.application.setApplicationName("TREMORSHIELD")
         self.application.setApplicationVersion(__version__)
@@ -76,11 +78,11 @@ class DesktopApplication(QObject):
         self._log_handler = self._configure_logging(config_dir)
         self.logger.addHandler(self._log_handler)
 
-        self.calibration_profiles: CalibrationProfileService | None = None
+        self.profile_service: ProfileService | None = None
 
         def create_runtime_with_profile():
             runtime = runtime_factory()
-            service = self.calibration_profiles
+            service = self.profile_service
             pending = None if service is None else service.pending_profile
             if pending is not None:
                 pipeline = getattr(runtime, "pipeline", None)
@@ -115,37 +117,32 @@ class DesktopApplication(QObject):
         self.dashboard.deactivateRequested.connect(self.deactivate)
         self.dashboard.bypassRequested.connect(self.emergency_bypass)
 
-        self.calibration_profiles = CalibrationProfileService(
-            CalibrationCaptureService(),
+        self.profile_service = ProfileService(
             default_profile_store(self.settings.profile_directory or config_dir / "profiles"),
             self.runtime_controller,
-            DEFAULT_FILTER_PARAMETERS,
         )
-        self.calibration_widget = CalibrationWidget(self.calibration_profiles)
-        self.profiles_widget = ProfilesWidget(self.calibration_profiles)
-        self.settings_widget = SettingsWidget(self.settings)
+        self.profiles_widget = ProfilesWidget(self.profile_service)
+        self.settings_widget = SettingsWidget(self.settings, developer_mode=self.developer_mode)
         self.diagnostics_widget = DiagnosticsWidget(self.runtime_controller, self.model_manager)
         self.about_widget = AboutWidget()
-        self.dashboard.set_calibration_widget(self.calibration_widget)
         self.dashboard.set_profiles_widget(self.profiles_widget)
         self.dashboard.set_settings_widget(self.settings_widget)
-        self.dashboard.set_diagnostics_widget(self.diagnostics_widget)
+        self.dashboard.set_developer_mode(self.developer_mode)
+        if self.developer_mode:
+            self.dashboard.set_diagnostics_widget(self.diagnostics_widget)
         self.dashboard.set_about_widget(self.about_widget)
         self._update_model_status()
         self.dashboard.profilesRequested.connect(self.open_profiles)
         self.dashboard.diagnosticsRequested.connect(self.open_diagnostics)
-        self.calibration_widget.profileSaved.connect(self._on_profile_saved)
-        self.calibration_widget.openProfilesRequested.connect(self.open_profiles)
         self.profiles_widget.profileChanged.connect(self.dashboard.set_profile_summary)
-        self.profiles_widget.recalibrationRequested.connect(self.recalibrate_profile)
         self.settings_widget.saveRequested.connect(self.save_settings)
 
         self.tray = SystemTrayController(self)
+        self.tray.diagnostics_action.setVisible(self.developer_mode)
         self.tray.activateRequested.connect(self.activate)
         self.tray.deactivateRequested.connect(self.deactivate)
         self.tray.bypassRequested.connect(self.emergency_bypass)
         self.tray.dashboardRequested.connect(self.open_dashboard)
-        self.tray.calibrationRequested.connect(self.open_calibration)
         self.tray.profilesRequested.connect(self.open_profiles)
         self.tray.settingsRequested.connect(self.open_settings)
         self.tray.diagnosticsRequested.connect(self.open_diagnostics)
@@ -275,9 +272,6 @@ class DesktopApplication(QObject):
     def open_compact_panel(self) -> None:
         self.tray.open_panel()
 
-    def open_calibration(self) -> None:
-        self.open_dashboard()
-        self.dashboard.open_calibration()
 
     def open_profiles(self) -> None:
         self.open_dashboard()
@@ -288,6 +282,8 @@ class DesktopApplication(QObject):
         self.dashboard.open_settings()
 
     def open_diagnostics(self) -> None:
+        if not self.developer_mode:
+            return
         self.open_dashboard()
         self.dashboard.open_diagnostics()
         self.diagnostics_widget.refresh()
@@ -295,14 +291,6 @@ class DesktopApplication(QObject):
     def open_about(self) -> None:
         self.open_dashboard()
         self.dashboard.open_about()
-
-    def recalibrate_profile(self, profile_id: str) -> None:
-        self.calibration_widget.set_profile_id(profile_id)
-        self.open_calibration()
-
-    def _on_profile_saved(self, profile_id: str) -> None:
-        self.dashboard.set_profile_summary(profile_id, "saved")
-        self.profiles_widget.refresh()
 
     def save_settings(self, settings: AppSettings) -> None:
         if self._settings_worker is not None and self._settings_worker.isRunning():
@@ -342,7 +330,7 @@ class DesktopApplication(QObject):
         self.logger.setLevel(getattr(logging, self.settings.log_level))
         config_directory = self.settings_store.path.parent
         profile_directory = self.settings.profile_directory or str(config_directory / "profiles")
-        self.calibration_profiles.profile_store.directory = Path(profile_directory)
+        self.profile_service.profile_store.directory = Path(profile_directory)
         self.profiles_widget.refresh()
 
     def _release_settings_worker(self, worker: DesktopTaskWorker) -> None:
@@ -354,17 +342,6 @@ class DesktopApplication(QObject):
     def request_exit(self) -> None:
         if self._exit_requested:
             return
-        service = self.calibration_profiles
-        if service is not None and (service.has_active_calibration or service.has_unsaved_calibration):
-            answer = QMessageBox.question(
-                self.dashboard,
-                "Discard unfinished calibration?",
-                "Exiting will discard the active or unsaved calibration. Continue?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return
         self._exit_requested = True
         if not self._stop_global_shortcuts():
             self._exit_requested = False
@@ -384,14 +361,10 @@ class DesktopApplication(QObject):
     ) -> bool:
         if not independent and self._action_worker is not None and self._action_worker.isRunning():
             return False
-        before_close = None
-        if action == "close" and self.calibration_profiles is not None:
-            before_close = self.calibration_profiles.cancel_calibration
         worker = RuntimeActionWorker(
             self.runtime_controller,
             action,
             self,
-            before_close=before_close,
             acknowledge_output_recovery=acknowledge_output_recovery,
         )
         worker.completed.connect(
@@ -759,7 +732,6 @@ def main(argv: list[str] | None = None) -> int:
             safe_start = (
                 desktop.runtime_controller.snapshot.status == RuntimeStatus.OFF
                 and desktop.runtime_controller.runtime is None
-                and desktop.calibration_profiles.capture._source is None
             )
             if safe_start:
                 desktop.request_exit()

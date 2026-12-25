@@ -4,13 +4,21 @@
 Provide the user-facing Windows tray application.
 
 ## Current status
-The source contains dashboard navigation and Overview, Calibration, Profiles, Settings, Diagnostics and About views; persistent settings/profile services; a lazy runtime controller; model-management/inference interfaces; and packaging definitions. Startup is OFF. Calibration capture and runtime activation require explicit actions. Closing the dashboard hides the tray application; explicit Exit shuts down. Startup registration is opt-in.
+The dashboard provides Overview, Profiles, Settings and About. Technical
+Diagnostics are available with `TREMORSHIELD_DEV_DIAGNOSTICS=1`. Startup is
+OFF. Closing the dashboard hides the tray application by default. Explicit
+Exit shuts down. Startup registration is opt-in.
+
+The desktop no longer collects calibration data. Existing profiles remain
+available for explicit loading, application while filtering is off or
+bypassed, and reset. The default runtime uses its built-in parameters.
+Profile files are preserved in their existing format and location.
 
 On first launch, the welcome screen explains planned ML context detection and the current unavailable model state. Continuing records the acknowledgement and opens the dashboard. Later launches skip the welcome. The application never downloads a model automatically; the release deployment configuration is intentionally unset. Until an approved model and feature-window integration exist, interaction context uses the motion-feature fallback and ML is not active.
 
 When enabled, stabilization always uses automatic context-aware adaptive filtering. Users do not select the internal Kalman or EMA implementations. The Smoothing preference adjusts bounded base process and measurement noise: lower settings favor responsiveness and higher settings favor smoothing. It is not a percentage of tremor reduction. Legacy saved `filter_mode` values are ignored; other settings remain loadable.
 
-Portable desktop tests use offscreen Qt and fake native/model adapters. They do not verify Windows notification-area behavior, hooks, registry, cursor output, real model loading or physical input. Production feature-window generation and live model wiring are absent. No production model is configured.
+Portable desktop tests use offscreen Qt and fake native/model adapters. They do not verify Windows notification-area behavior, hooks, registry, cursor output, real model loading or physical input. Experimental feature extraction and observational inference remain available through the separate opt-in diagnostic entry point. No production model is configured.
 
 ## Run and test
 From repository root, use the shared .venv:
@@ -18,7 +26,7 @@ From repository root, use the shared .venv:
 - Tests: .venv/Scripts/python.exe -B -m unittest discover -s 07_DESKTOP_APPLICATION/tests -v
 - ML interface tests: .venv/Scripts/python.exe -B -m unittest discover -s 07_DESKTOP_APPLICATION/tests -p test_ml_integration.py -v
 
-Opening the application does not install a mouse hook or activate stabilization. On Windows it registers the keyboard-only ON/OFF shortcut hook. Calibration capture is explicit and passes physical movement through. Do not use cursor output as a setup check.
+Opening the application does not install a mouse hook or activate stabilization. On Windows it registers the keyboard-only ON/OFF shortcut hook. Do not use cursor output as a setup check.
 
 ## Packaging
 Packaging source is present at packaging/TREMORSHIELD.spec, packaging/TREMORSHIELD.iss, and repository scripts/build_desktop.ps1 and scripts/build_installer.ps1. The expected outputs are dist/TREMORSHIELD.exe and packaging/output/TREMORSHIELD-Setup.exe. Their build/install lifecycle was not verified in this audit. Inno Setup 7 is required for installer creation. Startup and desktop shortcut installer tasks are optional; stabilization remains OFF.

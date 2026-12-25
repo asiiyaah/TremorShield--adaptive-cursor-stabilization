@@ -30,7 +30,7 @@ class AboutWidget(QWidget):
         version = QLabel(f"Version {__version__}", self)
         version.setObjectName("applicationVersion")
         purpose = QLabel(
-            "A desktop cursor stabilization research application. Calibration and filtering behavior are experimental.",
+            "A desktop application for cursor stabilization.",
             self,
         )
         purpose.setWordWrap(True)

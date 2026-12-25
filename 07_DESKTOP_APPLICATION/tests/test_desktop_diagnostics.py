@@ -166,6 +166,7 @@ class DesktopDiagnosticsTests(unittest.TestCase):
         desktop = DesktopApplication(
             self.qt_app,
             runtime_factory=lambda: factories.append("runtime"),
+            developer_mode=True,
             settings_store=SettingsStore(Path(temp.name) / "settings.json"),
         )
         self.addCleanup(lambda: (

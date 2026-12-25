@@ -80,7 +80,7 @@ class DesktopSettingsTests(unittest.TestCase):
             desktop.onboarding_dialog.hide()
         for worker in tuple(desktop._workers):
             worker.wait(1500)
-        for widget in (desktop.calibration_widget, desktop.profiles_widget, desktop.settings_widget):
+        for widget in (desktop.profiles_widget, desktop.settings_widget):
             worker = getattr(widget, "_worker", None)
             if worker is not None:
                 worker.wait(1500)
@@ -116,7 +116,7 @@ class DesktopSettingsTests(unittest.TestCase):
         self.assertEqual(widget.strength_value.text(), "Smoother")
         self.assertIn("Ctrl + Alt + S", widget.shortcut_info.text())
         self.assertIn("Ctrl + Alt + D", widget.shortcut_info.text())
-        self.assertIn("future update", widget.ml_installation.text())
+        self.assertFalse(hasattr(widget, "ml_installation"))
         self.assertFalse(widget.findChild(QWidget, "downloadModel"))
 
     def test_settings_sections_scroll_without_squeezing_controls_or_hiding_actions(self):
@@ -141,7 +141,7 @@ class DesktopSettingsTests(unittest.TestCase):
                 "Automatic stabilization preferences",
                 "Machine learning context setup",
                 "Storage and profile location",
-                "Diagnostics and logging",
+                "Notifications",
             ],
         )
         previous_bottom = -1
@@ -186,7 +186,7 @@ class DesktopSettingsTests(unittest.TestCase):
         self.assertTrue(self._wait(lambda: desktop._settings_worker is None))
         self.assertEqual(store.load(), candidate)
         self.assertEqual(desktop.settings, candidate)
-        self.assertEqual(desktop.calibration_profiles.profile_store.directory, Path(candidate.profile_directory))
+        self.assertEqual(desktop.profile_service.profile_store.directory, Path(candidate.profile_directory))
         self.assertEqual(startup_calls, [])
         self.assertFalse(desktop.dashboard.minimize_to_tray)
 

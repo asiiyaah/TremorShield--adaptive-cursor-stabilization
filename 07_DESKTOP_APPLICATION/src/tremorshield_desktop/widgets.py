@@ -294,9 +294,12 @@ class DashboardWindow(QMainWindow, _StatusView):
         dot.style().unpolish(dot)
         dot.style().polish(dot)
 
-    def set_calibration_widget(self, widget: QWidget) -> None:
-        if self.tabs.indexOf(widget) < 0:
-            self.tabs.addTab(widget, "Calibration")
+
+    def set_developer_mode(self, enabled: bool) -> None:
+        """Keep technical health details out of the ordinary overview."""
+        self.system_status.setVisible(enabled)
+        self.ml_summary.setVisible(enabled)
+        self.diagnostics_button.setVisible(enabled)
 
     def set_profiles_widget(self, widget: QWidget) -> None:
         if self.tabs.indexOf(widget) < 0:
@@ -314,11 +317,6 @@ class DashboardWindow(QMainWindow, _StatusView):
         if self.tabs.indexOf(widget) < 0:
             self.tabs.addTab(widget, "About")
 
-    def open_calibration(self) -> None:
-        for index in range(self.tabs.count()):
-            if self.tabs.tabText(index) == "Calibration":
-                self.tabs.setCurrentIndex(index)
-                break
 
     def open_profiles(self) -> None:
         for index in range(self.tabs.count()):
@@ -428,7 +426,7 @@ class DashboardWindow(QMainWindow, _StatusView):
                 RuntimeStatus.STARTING: "Starting stabilization…",
                 RuntimeStatus.ON: "Context-aware stabilization is active.",
                 RuntimeStatus.BYPASS: "Filtering paused; raw cursor movement continues.",
-                RuntimeStatus.ERROR: "A runtime error stopped stabilization. See Diagnostics.",
+                RuntimeStatus.ERROR: "A runtime error stopped stabilization. See the application log for details.",
             }[snapshot.status])
         self.status_value.style().unpolish(self.status_value)
         self.status_value.style().polish(self.status_value)

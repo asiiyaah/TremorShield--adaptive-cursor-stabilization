@@ -336,3 +336,87 @@ lifecycle and prediction integration (26), live features (7), and desktop
 services (21). Three additional focused fallback/policy tests passed.
 Tests use synthetic events, temporary fake artifact bytes and stubbed
 joblib loading. Actual trained-model inference remains unverified.
+
+## Desktop cleanup Phase A
+
+### Dependency findings
+
+Default stabilization constructs built-in filter parameters and runs without
+calibration. Explicitly applied saved profiles supply personalized initial
+uncertainty, base Q/R and policy settings through the existing Phase 06
+profile API. That optional runtime path is preserved, including the off or
+bypassed application guard and reset. Calibration capture used a separate
+pass-through hook and worker, unrelated to the ML feature and inference
+workers. No filter, adaptation, hook, ML schema or default behavior changed.
+
+### Desktop inventory and disposition
+
+| Component | Classification | Phase A disposition |
+| --- | --- | --- |
+| Overview, stabilization toggle, emergency bypass | Essential | Retained with clear state and recovery |
+| Tray quick panel, menu, exit and global ON/OFF shortcuts | Essential | Retained; calibration entry removed |
+| Mouse runtime, health timer, fault recovery and logging | Essential | Retained |
+| Profiles page, refresh, load, apply, reset | Optional | Retained for existing personalized files |
+| Calibration wizard, capture, task progress and recalibration | Unnecessary for default runtime | Removed from desktop |
+| Settings startup, tray behavior, smoothing, notifications, save and defaults | Essential | Retained |
+| Saved profile directory | Optional | Retained for existing profiles |
+| Log detail, runtime metrics and technical overview indicators | Developer-only | Hidden from ordinary navigation and settings |
+| About | Optional | Retained |
+| First-launch welcome and model status | Optional | Retained for setup and future approved model installation |
+| Model status and download infrastructure | Essential for future ML | Retained with release configuration unset |
+| Live feature extraction, asynchronous inference and passive diagnostics | Developer-only | Retained independently of stabilization |
+| Model installation future-update label | Incomplete | Removed redundant settings placeholder |
+| Repeated overview health and ML indicators | Optional | Visible in developer mode only |
+
+First-launch currently presents model availability information. Actual
+installation controls remain unimplemented. The model manager retains
+explicit download and cache support. No model was loaded or downloaded.
+
+### Compatibility and remaining decisions
+
+Legacy settings use the existing schema. Unknown calibration keys are ignored
+and the saved profile directory remains supported. Existing profile files
+are untouched. The desktop capture and wizard modules and their dedicated
+tests were removed. The desktop profile service now handles existing files
+only. Phase 06 calibration and personalization APIs remain intact.
+
+Developer diagnostics can be enabled with
+`TREMORSHIELD_DEV_DIAGNOSTICS=1` before startup. Further consolidation of
+About and Profiles navigation, and a real approved-model installation flow,
+require product decisions. Removing saved-profile support would discard
+optional personalization and requires separate approval. Native tray and
+shortcut behavior still needs target-machine validation.
+
+### Navigation and controls
+
+- Overview contains the runtime state, ON/OFF toggle, emergency bypass,
+  saved-profile summary and navigation to Profiles. Technical indicators
+  and Diagnostics appear in developer mode.
+- The tray provides ON, OFF, bypass, Dashboard, Profiles, Settings, About
+  and Exit. The quick panel provides toggle, bypass, Dashboard and Close.
+  Ctrl+Alt+S and Ctrl+Alt+D retain the existing global shortcut behavior.
+- Profiles provides refresh, load, apply and reset for existing files.
+  Expired or invalid profiles cannot be applied. Applying never starts
+  stabilization.
+- Settings provides Windows sign-in startup, minimize to tray, smoothing
+  preference, error notifications, profile folder, Save and Restore defaults.
+  Model status and shortcut guidance remain visible. Log detail is available
+  in developer mode and remains persisted in existing settings.
+- About provides the app identity and version. First launch retains the
+  welcome acknowledgement and model status. There is no active installation
+  button in the existing setup screens.
+- Diagnostics reads runtime health, queue, timing, output faults, adaptation
+  and model lifecycle state. It never starts the runtime. The model manager,
+  verified cache and explicit download APIs remain available internally.
+  Experimental feature extraction and inference remain separate from
+  production stabilization.
+
+### Verification
+
+104 focused tests passed across offscreen application lifecycle, navigation,
+settings, diagnostics, runtime controls, profiles and ML infrastructure.
+An additional offscreen profile-control test passed after the suite,
+covering refresh, load, apply and reset without starting the runtime.
+Legacy settings with unknown calibration fields were tested. Source and
+packaging references to the removed desktop modules were checked. Native
+mouse output, hooks and tray behavior were not exercised by these tests.

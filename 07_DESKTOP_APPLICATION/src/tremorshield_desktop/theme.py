@@ -25,8 +25,6 @@ QTabBar::tab:selected { background: #153342; color: #61e8dc; }
 QTabBar::tab:hover:!selected { background: #162436; color: #edf5fb; }
 QLabel#brandTitle { color: #f5f8fc; font-size: 21pt; font-weight: 700; }
 QLabel#brandSubtitle { color: #b8c6d6; font-size: 11pt; }
-QLabel#calibrationTaskTitle { color: #f5f8fc; font-size: 17pt; font-weight: 650; }
-QLabel#calibrationStatus, QLabel#calibrationResultsStatus { color: #d9e4ef; font-size: 11pt; }
 QLabel#runtimeStatus { color: #61e8dc; font-size: 28pt; font-weight: 700; }
 QLabel#runtimeStatus[runtimeState="off"] { color: #a9b8ca; }
 QLabel#runtimeStatus[runtimeState="starting"] { color: #f2c36d; }
@@ -86,7 +84,7 @@ QPushButton {
 QPushButton:hover { background: #253a50; border-color: #547088; }
 QPushButton:pressed { background: #142235; }
 QPushButton:disabled { color: #8190a2; background: #121c29; border-color: #263342; }
-QPushButton#primaryAction, QPushButton#stabilizationToggle, QPushButton#startCalibration, QPushButton#saveSettings {
+QPushButton#primaryAction, QPushButton#stabilizationToggle, QPushButton#saveSettings {
     background: #18a99f;
     border-color: #36c6ba;
     color: #061a20;
@@ -108,7 +106,7 @@ QPushButton#emergencyBypass {
     color: #e0afb5;
 }
 QPushButton#emergencyBypass:hover { background: #241d28; border-color: #95606a; }
-QPushButton#primaryAction:hover, QPushButton#stabilizationToggle:hover, QPushButton#startCalibration:hover, QPushButton#saveSettings:hover {
+QPushButton#primaryAction:hover, QPushButton#stabilizationToggle:hover:hover, QPushButton#saveSettings:hover {
     background: #37c8bc;
 }
 QPushButton#emergencyBypass, QPushButton#resetPersonalization {
