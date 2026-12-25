@@ -1,0 +1,131 @@
+"""Approved sklearn pipeline backend for explicitly enabled observational inference."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from importlib import metadata
+import json
+import math
+from pathlib import Path
+import platform
+
+from .ml_contract import (
+    CANONICAL_CLASS_LABELS, FEATURE_COLUMNS_V1, FeatureVector, InferencePrediction,
+    ModelUnavailableError,
+)
+
+
+def check_runtime(deployment):
+    """Require exact release pins before importing or loading executable artifacts."""
+    pins = dict(deployment.dependency_versions)
+    required = {"numpy", "scipy", "pandas", "scikit-learn", "joblib"}
+    if len(pins) != len(deployment.dependency_versions) or not required <= pins.keys():
+        raise ModelUnavailableError("Complete, unique dependency pins are required.")
+    if platform.python_version() != deployment.supported_python:
+        raise ModelUnavailableError("Python version differs from the approved deployment.")
+    for package, expected in pins.items():
+        try:
+            actual = metadata.version(package)
+        except metadata.PackageNotFoundError as exc:
+            raise ModelUnavailableError(f"Missing dependency {package}.") from exc
+        if actual != expected:
+            raise ModelUnavailableError(f"{package}: expected {expected}, found {actual}.")
+
+
+@dataclass(frozen=True)
+class PipelineContract:
+    estimator: str
+    scaled: bool
+    probability: bool
+
+    @classmethod
+    def read(cls, bundle):
+        deployment = bundle.deployment
+        filename = "model_metadata.json"
+        if filename not in {entry.filename for entry in deployment.trusted_artifacts}:
+            raise ModelUnavailableError("A trusted model_metadata.json is required.")
+        data = json.loads((Path(bundle.directory) / filename).read_text(encoding="utf-8"))
+        if (data.get("model_version") != deployment.model_version
+            or data.get("label_schema_version") != "1.0.0"
+            or data.get("feature_schema_version") != "1.0.0"
+            or deployment.feature_schema_version != "1.0.0"
+            or data.get("feature_order") != list(FEATURE_COLUMNS_V1)
+            or set(data.get("class_labels", [])) != set(deployment.supported_labels)
+            or set(deployment.supported_labels) != set(CANONICAL_CLASS_LABELS)):
+            raise ModelUnavailableError("Model metadata does not match the desktop contract.")
+        estimator = data.get("estimator")
+        if estimator not in {"LogisticRegression", "KNeighborsClassifier", "LinearSVC", "RandomForestClassifier"}:
+            raise ModelUnavailableError("Unsupported estimator metadata.")
+        scaled = estimator != "RandomForestClassifier"
+        probability = estimator != "LinearSVC"
+        expected_steps = ["SimpleImputer"] + (["StandardScaler"] if scaled else []) + [estimator]
+        if data.get("pipeline_steps") != expected_steps or data.get("probability") is not probability:
+            raise ModelUnavailableError("Unexpected preprocessing or probability metadata.")
+        return cls(estimator, scaled, probability)
+
+
+def canonical_label(value):
+    if not isinstance(value, str):
+        raise ValueError("Model must return named string classes.")
+    label = value.strip().lower()
+    if label not in CANONICAL_CLASS_LABELS:
+        raise ValueError(f"Unknown model class {value!r}.")
+    return label
+
+
+class SklearnPipelineBackend:
+    """Load only manager-verified, release-approved pipelines on the inference worker."""
+    def __init__(self, manager, *, ttl_s=0.5):
+        if not math.isfinite(ttl_s) or ttl_s <= 0:
+            raise ValueError("ttl_s must be positive and finite.")
+        self.manager = manager
+        self.ttl_s = ttl_s
+        self._pipeline = None
+        self._bundle = None
+        self._contract = None
+        self._sequence = 0
+
+    def load(self, bundle):
+        self.manager.verify_bundle(bundle)
+        check_runtime(bundle.deployment)
+        contract = PipelineContract.read(bundle)
+        import joblib
+        from sklearn.pipeline import Pipeline
+        pipeline = joblib.load(bundle.artifact_path)
+        expected = ["SimpleImputer"] + (["StandardScaler"] if contract.scaled else []) + [contract.estimator]
+        if not isinstance(pipeline, Pipeline) or [type(step).__name__ for _, step in pipeline.steps] != expected:
+            raise ModelUnavailableError("Loaded pipeline steps differ from approved metadata.")
+        if (getattr(pipeline.steps[0][1], "strategy", None) != "median"
+            or getattr(pipeline, "n_features_in_", None) != len(FEATURE_COLUMNS_V1)
+            or tuple(getattr(pipeline, "feature_names_in_", ())) != FEATURE_COLUMNS_V1
+            or {canonical_label(c) for c in pipeline.classes_} != set(CANONICAL_CLASS_LABELS)
+            or callable(getattr(pipeline, "predict_proba", None)) != contract.probability):
+            raise ModelUnavailableError("Loaded pipeline differs from the approved input/output contract.")
+        self._pipeline, self._bundle, self._contract = pipeline, bundle, contract
+        self._sequence = 0
+
+    def predict(self, features: FeatureVector):
+        if self._pipeline is None:
+            raise ModelUnavailableError("Model is not loaded.")
+        if features.feature_schema_version != self._bundle.deployment.feature_schema_version:
+            raise ValueError("Feature schema mismatch.")
+        if not any(math.isfinite(v) for v in features.values):
+            raise ValueError("All features are missing.")
+        import pandas as pd
+        row = pd.DataFrame([features.values], columns=FEATURE_COLUMNS_V1, dtype="float64")
+        label = canonical_label(self._pipeline.predict(row)[0])
+        confidence = None
+        if self._contract.probability:
+            probabilities = self._pipeline.predict_proba(row)[0]
+            labels = [canonical_label(c) for c in self._pipeline.classes_]
+            confidence = float(probabilities[labels.index(label)])
+            if (not math.isfinite(confidence) or not 0 <= confidence <= 1
+                or any(not math.isfinite(float(p)) or not 0 <= p <= 1 for p in probabilities)
+                or not math.isclose(float(sum(probabilities)), 1.0, abs_tol=1e-6)):
+                raise ValueError("Invalid probability output.")
+        self._sequence += 1
+        return InferencePrediction(label, self._sequence, features.window_end_s,
+            features.window_end_s + self.ttl_s, self._bundle.deployment.model_version,
+            features.feature_schema_version, confidence=confidence)
+
+    def close(self):
+        self._pipeline = self._bundle = self._contract = None

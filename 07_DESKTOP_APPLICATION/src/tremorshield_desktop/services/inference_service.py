@@ -43,6 +43,11 @@ class InferenceSnapshot:
     dropped_feature_count: int
     worker_alive: bool
     error: Optional[str]
+    invalid_windows: int = 0
+    expired_windows: int = 0
+    inference_failures: int = 0
+    last_latency_s: Optional[float] = None
+    last_confidence: Optional[float] = None
 
 
 class _BackendFactory(Protocol):
@@ -64,6 +69,7 @@ class AsyncInferenceService:
         prediction_adapter: PredictionAdapter,
         *,
         clock: Callable[[], float] = perf_counter,
+        max_window_age_s: float | None = None,
     ) -> None:
         if not isinstance(model_manager, ModelManager):
             raise TypeError("model_manager must be ModelManager.")
@@ -76,6 +82,9 @@ class AsyncInferenceService:
         self.model_manager = model_manager
         self.backend_factory = backend_factory
         self.prediction_adapter = prediction_adapter
+        if max_window_age_s is not None and (isinstance(max_window_age_s, bool) or not math.isfinite(max_window_age_s) or max_window_age_s <= 0):
+            raise ValueError("max_window_age_s must be positive and finite.")
+        self.max_window_age_s = max_window_age_s
         self.clock = clock
         self._queue: Queue[FeatureVector | None] = Queue(maxsize=1)
         self._lock = Lock()
@@ -89,6 +98,8 @@ class AsyncInferenceService:
         )
         self._error: Optional[str] = None
         self._dropped_features = 0
+        self._invalid_windows = self._expired_windows = self._failures = 0
+        self._latency = self._confidence = None
 
     @property
     def snapshot(self) -> InferenceSnapshot:
@@ -109,6 +120,9 @@ class AsyncInferenceService:
                 dropped_feature_count=self._dropped_features,
                 worker_alive=self._thread is not None and self._thread.is_alive(),
                 error=self._error or manager.error,
+                invalid_windows=self._invalid_windows, expired_windows=self._expired_windows,
+                inference_failures=self._failures, last_latency_s=self._latency,
+                last_confidence=self._confidence,
             )
 
     def start(self, *, allow_download: bool = False) -> None:
@@ -120,6 +134,9 @@ class AsyncInferenceService:
             self._stopping.clear()
             self._ready.clear()
             self._error = None
+            self._dropped_features = self._invalid_windows = self._expired_windows = self._failures = 0
+            self._latency = self._confidence = None
+            self.prediction_adapter.reset()
             self._state = InferenceState.LOADING
             self._queue = Queue(maxsize=1)
             self._thread = Thread(
@@ -165,11 +182,13 @@ class AsyncInferenceService:
             raise ValueError("timeout_s must be finite and nonnegative.")
         with self._lock:
             thread = self._thread
-            if thread is None:
-                if self._state != InferenceState.ERROR:
+            if thread is None or not thread.is_alive():
+                self.prediction_adapter.reset()
+                if self._state not in {InferenceState.ERROR, InferenceState.VERIFICATION_FAILED}:
                     self._state = InferenceState.STOPPED
                 return True
             self._stopping.set()
+            self.prediction_adapter.reset()
             self._state = InferenceState.STOPPING
             try:
                 self._queue.put_nowait(None)
@@ -223,18 +242,39 @@ class AsyncInferenceService:
                         "FeatureVector schema version does not match the loaded model deployment."
                     )
                     break
+                now = self.clock()
+                if self.max_window_age_s is not None:
+                    if features.window_end_s > now or not any(math.isfinite(v) for v in features.values):
+                        with self._lock:
+                            self._invalid_windows += 1
+                        continue
+                    if now - features.window_end_s >= self.max_window_age_s:
+                        with self._lock:
+                            self._expired_windows += 1
+                        continue
                 try:
                     prediction = backend.predict(features)
                 except Exception as exc:
                     failed = True
+                    with self._lock:
+                        self._failures += 1
                     self._set_error(f"Inference failed: {type(exc).__name__}: {exc}")
                     break
                 # A slow result completing during shutdown must not be delivered.
                 if self._stopping.is_set():
                     break
-                accepted = self.prediction_adapter.publish(prediction, now_s=self.clock())
-                if not accepted and self.prediction_adapter.last_error:
-                    with self._lock:
+                finished = self.clock()
+                with self._lock:
+                    if self._stopping.is_set():
+                        break
+                    self._latency = max(0.0, finished - now)
+                    if self.max_window_age_s is not None and finished - features.window_end_s >= self.max_window_age_s:
+                        self._expired_windows += 1
+                        continue
+                    accepted = self.prediction_adapter.publish(prediction, now_s=finished)
+                    self._confidence = getattr(prediction, "confidence", None) if accepted else None
+                    if not accepted:
+                        self._invalid_windows += 1
                         self._error = self.prediction_adapter.last_error
         except Exception as exc:
             failed = True
@@ -247,6 +287,7 @@ class AsyncInferenceService:
             else:
                 self._set_error(f"{type(exc).__name__}: {exc}")
         finally:
+            self.prediction_adapter.reset()
             self._ready.set()
             if backend is not None:
                 try:

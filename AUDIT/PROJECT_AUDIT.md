@@ -256,3 +256,83 @@ normalization for experimental single-monitor evaluation. Training-domain
 equivalence and classification accuracy remain UNVERIFIED. Native multi-monitor,
 negative-origin and mixed-DPI configurations remain UNVERIFIED. Production
 inference remains BLOCKED. See the integration plan for Phase 3 gates.
+
+## Phase 3 model readiness and experimental inference
+
+VERIFIED — Branch integration/ml-adaptive-kalman began at ffd812f with a
+clean working tree. Recent ML changes include c1b91a5 (training outputs),
+997ac05 (lineage documentation) and 3cab823 (remediation documentation).
+Remote verification could not connect to github.com. No pull, merge or push
+was performed.
+
+### Local artifact inventory
+
+The following hashes were computed from local bytes without deserialization.
+All artifacts remain UNVERIFIED for approval. Reproduce with
+`python scripts/inspect_model_inventory.py`.
+
+| Local artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `05_ML_MODELS/models/knn/knn.joblib` | 39,023,248 | `3f66f4e4cd978a65212959e1c76d8ebbd2f020dd8c65da98f66ff3d56407a316` |
+| `05_ML_MODELS/models/logistic_regression/linear_regression_(logistic).joblib` | 4,281 | `b8658d8a50b06ce79dab797e715d3e6067dee93d51140f39d4db19bb179fc06b` |
+| `05_ML_MODELS/models/random_forest/random_forest.joblib` | 219,421,010 | `493efeb421e786e3c6900f6aebcf25e0c971a0ec3e12f2e5754a2a03b07ad377` |
+| `05_ML_MODELS/models/svm/svm.joblib` | 5,621 | `30148f432d990688ee2be892ef3a7dbe2523667b53ddfe44d1afb69090e87890` |
+| `05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/knn.joblib` | 39,404,160 | `3356fa57920f91a048c882df2924aa797c0fd16416f50d1a7cdad3ef50f0727a` |
+| `05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/logistic_regression.joblib` | 4,265 | `fb22c44ce5b8562d42b8769e0d5625a81809e0da01e317ccb7b8319698483870` |
+| `05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/svm.joblib` | 5,605 | `680df8170f4e5f44278beea3b50f915220e645d43f55b2445f22b50ef11f21d8` |
+
+The three files in the actual_final_windows_4model_actualFinalML run match
+their manifest hashes and sizes. The run also records random_forest.joblib
+(221,854,034 bytes, SHA-256
+`072a70b25278044b60437ac13327b2f2c42679ba50f6ffe0b19ccdcd3d89fed8`)
+but that file is absent from the run directory. The older models/ files
+have different hashes. Their exact run identity, fitted preprocessing,
+evaluation linkage and approval are unverified. The global legacy
+training_metadata.json names Random Forest by macro F1 and lists the
+same 46 columns, lowercase labels and NumPy 2.4.6 / scikit-learn 1.6.1.
+This metadata does not bind those files to an approved run.
+
+### Recorded latest run evaluation
+
+| Model | Accuracy | Macro F1 | Probability support for expected estimator |
+| --- | ---: | ---: | --- |
+| Logistic Regression | 0.936929 | 0.927433 | Yes |
+| KNN | 0.863005 | 0.813628 | Yes |
+| LinearSVC | 0.939129 | 0.927096 | No |
+| Random Forest | 0.949763 | 0.942587 | Yes |
+
+The latest manifest reports 104,791 training rows, 54,542 test rows,
+53/13 participants and zero participant overlap. These are recorded results
+from the run, without independent rerunning or provenance approval. Its
+source revision 747464f1b9c3c0b606f60e418259ec56ee7c9586 was dirty.
+Random Forest leads the recorded macro F1 and accuracy and is the first
+candidate for owner review if the matching artifact can be recovered.
+Logistic Regression is a practical available alternative with slightly
+higher macro F1 than SVM and probability output. SVM has slightly higher
+accuracy and lacks native probabilities. No model is automatically selected.
+
+The run manifest marks approval and provenance UNVERIFIED. It records
+Python 3.12.10, NumPy 2.5.3, pandas 3.0.5, scikit-learn 1.9.1 and joblib
+1.6.0. SciPy and threadpoolctl were not recorded. Local Python 3.12.16,
+NumPy 2.4.6, pandas 3.1.2, scikit-learn 1.6.1, SciPy 1.18.1,
+joblib 1.6.0 and threadpoolctl 3.8.0 differ materially. Scikit-learn
+pickle compatibility across versions is unsupported. Preserve the shared
+desktop environment. Use a separately validated pinned environment for
+experiments, or request an owner-approved compatible export with verified
+predictions. No environment changes or retraining were performed.
+
+### Implementation and verification
+
+Added sklearn_backend.py, experimental_inference.py, the passive
+scripts/experimental_inference.py entry point, the inventory script and two
+focused test modules. Updated the inference worker, ML contract and live
+feature buffer for bounded observation, validation, timing and counters.
+The default runtime and filter composition remain unchanged. The passive
+entry point never starts cursor output. The model configuration remains
+unset and no trained artifact was deserialized or downloaded.
+
+Focused tests passed for backend mocks (3), observation (3), model
+lifecycle and prediction integration (26), live features (7), and desktop
+services (21). Three additional focused fallback/policy tests passed.
+Tests use synthetic events, temporary fake artifact bytes and stubbed
+joblib loading. Actual trained-model inference remains unverified.

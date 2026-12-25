@@ -83,6 +83,7 @@ class LiveFeatureBuffer:
         self.frame = frame
         self.browser_double_click = browser_double_click
         self.max_events = max_events
+        self.rejected_windows = 0
         self.reset()
 
     def reset(self):
@@ -184,8 +185,10 @@ class LiveFeatureBuffer:
             self.window_index += 1
             lo, hi = np.searchsorted(times, [start, end], side="left")
             if hi - lo < _windows.MIN_EVENTS:
+                self.rejected_windows += 1
                 continue
             if times[hi - 1] - times[lo] < _windows.MIN_WINDOW_DURATION_SEC:
+                self.rejected_windows += 1
                 continue
             window = _features.extract_prepared_feature_window(
                 arrays, int(lo), int(hi), window_start_sec=start,

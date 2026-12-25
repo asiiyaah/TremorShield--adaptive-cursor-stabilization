@@ -70,6 +70,12 @@ class FeatureVector:
             if math.isinf(float(value)):
                 raise ValueError(f"feature {FEATURE_COLUMNS_V1[index]} cannot be infinite.")
 
+    @classmethod
+    def from_named(cls, schema_version: str, window_end_s: float, names, values):
+        if tuple(names) != FEATURE_COLUMNS_V1:
+            raise ValueError("Feature names or ordering differ from the canonical contract.")
+        return cls(schema_version, window_end_s, tuple(values))
+
     def as_mapping(self) -> dict[str, float]:
         return {name: float(value) for name, value in zip(FEATURE_COLUMNS_V1, self.values)}
 
@@ -178,8 +184,13 @@ class InferencePrediction:
     valid_until_s: float
     model_version: str
     feature_schema_version: str
+    confidence: float | None = None
 
     def __post_init__(self) -> None:
+        if self.confidence is not None:
+            _finite("confidence", self.confidence)
+            if not 0 <= self.confidence <= 1:
+                raise ValueError("confidence must be a probability in [0, 1].")
         if not isinstance(self.label, str) or not self.label:
             raise ValueError("label must be a nonempty string.")
         if isinstance(self.prediction_sequence, bool) or not isinstance(self.prediction_sequence, int) or self.prediction_sequence < 0:

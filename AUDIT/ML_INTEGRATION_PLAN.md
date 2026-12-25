@@ -409,3 +409,88 @@ paired compatible windows. Report per-class metrics, macro F1, confusion
 matrices, coverage, excluded windows and latency with participant/session
 separation. Verify multi-monitor and mixed-DPI behavior natively. Review
 privacy, event semantics, fallback and operational gates before activation.
+
+## Phase 3 experimental inference architecture and gates
+
+The opt-in passive entry point `scripts/experimental_inference.py` connects
+the Windows hook to the bounded LiveFeatureWorker, causal 46-feature
+windows, a latest-only asynchronous inference worker, and PredictionAdapter.
+It requires one monitor and stops on geometry changes or input overflow.
+The hook only enqueues and always passes input through. No prediction
+provider is connected to Kalman control. The default desktop startup has
+no new model, hook or download behavior.
+
+After release approval and configuration, run
+`python scripts/experimental_inference.py --experimental-inference --seconds 30`
+for cached offline observation. Add `--allow-download` only when the
+configured immutable Hub deployment is authorized. Without configuration
+the command exits before starting a hook. Output reports label, optional
+confidence, latency, rejected/expired windows, failures and dropped work.
+
+### Contract
+
+- Schema 1.0.0 has exactly the ordered 46 columns in FEATURE_COLUMNS_V1
+  and models/feature_columns.json. The run's feature_order matches.
+  Named inputs must match the full order. The backend supplies a float64
+  pandas frame with those names. Infinity and nonnumeric values are
+  rejected; NaN is reserved for fitted median imputation. All-missing
+  windows are rejected.
+- Label schema 1.0.0 maps Navigation, Clicking, Dragging and Idle by
+  string to navigation, clicking, dragging and idle. Do not infer numeric
+  IDs from list position. The fitted classifier's classes_ determines
+  probability column order.
+- Current training factories use median imputation and StandardScaler
+  for logistic regression, KNN and LinearSVC. Random Forest uses median
+  imputation only. The historical manifest describes scaling for SVM
+  only, so obtain the fitted pipeline's authoritative metadata before
+  approving any artifact. The backend validates the pipeline and passes
+  raw ordered features through it once.
+- Probability is the predicted class's predict_proba value when available.
+  LinearSVC decision scores are not probabilities and confidence is absent.
+  Probability is not proof of calibration or desktop accuracy.
+- Results expire relative to the feature window end. The experimental
+  default TTL is 0.5 s. Future, all-missing and expired windows are
+  rejected; slow results that expire during inference are discarded.
+  Stop and failure invalidate cached predictions. Idle produces no invented
+  samples and the existing stabilization fallback remains independent.
+
+### Required release metadata and approval
+
+Obtain explicit owner approval of a specific artifact, SHA-256, size, run ID,
+source revision and dirty-tree details, dataset provenance and permitted
+model use/distribution, evaluation evidence, exact fitted preprocessing,
+class strings and dependency lock including Python, SciPy and transitive
+runtime dependencies. Confirm the actual pipeline has feature names and
+46 inputs. The latest run's recorded RF artifact is missing. Its expected
+digest and size appear in PROJECT_AUDIT.md. Ask the owner to supply the
+matching approved bytes or approve a separately identified alternative.
+A local hash match alone does not establish trust. Joblib deserialization
+can execute code.
+
+For the Hub supply owner/name repository ID, immutable 40-hex revision,
+artifact filename, trusted SHA-256 obtained independently of the Hub,
+model version and complete exact dependency pins. Supply a separately
+trusted `model_metadata.json` with model_version, feature_schema_version,
+label_schema_version, feature_order, lowercase class_labels, estimator,
+pipeline_steps and probability. Include both files and their trusted
+hashes in ModelDeploymentConfig. The release-controlled
+MODEL_DEPLOYMENT_CONFIG remains None. The backend checks exact runtime
+versions and the manager verifies files before loading.
+
+The existing manager supports per-user AppData storage, progress callbacks,
+cancellation, retry after failure, and verified offline cache reuse.
+Download requires explicit permission. First-launch and Settings currently
+show lifecycle status only. Installation actions are not wired into those
+screens. Hub access and a real download have not been verified.
+
+### Readiness
+
+Experimental wiring is verified with test doubles. Actual model loading
+and native live predictions remain blocked by approval, trusted metadata,
+compatible dependencies and deployment configuration. Once those gates
+are satisfied, validate a controlled single-monitor session and evaluate
+labeled desktop traces for coverage, per-class F1, confusion, latency and
+fallback behavior. Multi-monitor and mixed-DPI validation remain pending.
+Phase 4 ML–Adaptive Kalman control is blocked pending actual model
+validation, confidence/fallback policy approval and explicit activation
+authorization. No production behavior changed.
