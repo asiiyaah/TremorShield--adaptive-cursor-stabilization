@@ -10,11 +10,11 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QPushButton,
     QScrollArea,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from .navigation import SidebarPages
 from .runtime_controller import RuntimeSnapshot, RuntimeStatus
 
 
@@ -57,7 +57,7 @@ class CompactControlPanel(QWidget, _StatusView):
         frame.setObjectName("panelCard")
         layout = QVBoxLayout(frame)
         layout.setContentsMargins(22, 20, 22, 20)
-        layout.setSpacing(12)
+        layout.setSpacing(8)
 
         title = QLabel("TREMORSHIELD", frame)
         title.setObjectName("brandTitle")
@@ -141,105 +141,127 @@ class DashboardWindow(QMainWindow, _StatusView):
         super().__init__(parent)
         self.setWindowTitle("TREMORSHIELD Dashboard")
         self.setObjectName("dashboardWindow")
-        self.setMinimumSize(760, 520)
+        self.setMinimumSize(640, 420)
         self._snapshot = RuntimeSnapshot(RuntimeStatus.OFF)
 
         body = QWidget(self)
+        body.setObjectName("appRoot")
         body_layout = QVBoxLayout(body)
-        self.tabs = QTabWidget(body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(0)
+        self.tabs = SidebarPages(body)
         self.tabs.setObjectName("dashboardNavigation")
-        overview = QWidget(self.tabs)
+        overview = QWidget()
+        overview.setObjectName("pageContent")
         layout = QVBoxLayout(overview)
-        layout.setContentsMargins(26, 20, 26, 20)
+        layout.setContentsMargins(24, 20, 24, 16)
         layout.setSpacing(12)
-        title = QLabel("TREMORSHIELD", overview)
-        title.setObjectName("brandTitle")
-        subtitle = QLabel("Cursor stabilization", overview)
-        subtitle.setObjectName("brandSubtitle")
-
-        header = QVBoxLayout()
-        brand = QVBoxLayout()
-        brand.setSpacing(2)
-        brand.addWidget(title)
-        brand.addWidget(subtitle)
-        header.addLayout(brand)
-        self.scope_badge = QLabel("ACROSS SUPPORTED WINDOWS APPS", overview)
-        self.scope_badge.setObjectName("scopeBadge")
-        self.scope_badge.setAccessibleName("Works across supported Windows desktop applications")
-        header.addWidget(self.scope_badge, 0, Qt.AlignmentFlag.AlignLeft)
-
+        title = QLabel("Overview", overview)
+        title.setObjectName("pageTitle")
+        subtitle = QLabel("Steadier movement. Easier interaction.", overview)
+        subtitle.setObjectName("mutedText")
+        subtitle.setWordWrap(True)
+        layout.addWidget(title)
+        layout.addWidget(subtitle)
         status_card = QFrame(overview)
         status_card.setObjectName("stabilizationCard")
         self.status_card = status_card
         status_card.setProperty("runtimeState", "off")
-        status_layout = QHBoxLayout(status_card)
-        status_layout.setContentsMargins(22, 18, 22, 18)
-        status_layout.setSpacing(16)
-        status_copy = QVBoxLayout()
-        status_copy.setSpacing(4)
+        status_layout = QVBoxLayout(status_card)
+        status_layout.setContentsMargins(18, 14, 18, 16)
+        status_layout.setSpacing(8)
+        heading = QLabel("Cursor stabilization", status_card)
+        heading.setObjectName("cardTitle")
         self.status_value = QLabel("OFF", status_card)
         self.status_value.setObjectName("runtimeStatus")
         self.status_value.setAccessibleName("Runtime status")
-        self.status_detail = QLabel(_StatusView._status_description(RuntimeStatus.OFF), status_card)
+        self.status_detail = QLabel("", status_card)
         self.status_detail.setWordWrap(True)
-        status_copy.addWidget(self.status_value)
-        status_copy.addWidget(self.status_detail)
-        status_layout.addLayout(status_copy, 1)
-        self.toggle_button = QPushButton("Turn stabilization ON", overview)
+        self.status_detail.setObjectName("mutedText")
+        self.toggle_button = QPushButton("Turn stabilization ON", status_card)
         self.toggle_button.setObjectName("stabilizationToggle")
-        self.toggle_button.setMinimumSize(214, 48)
         self.toggle_button.setAccessibleName("Turn cursor stabilization on or off")
         self.toggle_button.clicked.connect(self._toggle)
-        status_layout.addWidget(self.toggle_button, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        system_status = QWidget(overview)
-        self.system_status = system_status
-        system_layout = QHBoxLayout(system_status)
-        system_layout.setContentsMargins(2, 0, 2, 0)
-        system_layout.setSpacing(0)
+        status_heading = QHBoxLayout()
+        status_heading.addWidget(heading)
+        status_heading.addStretch(1)
+        status_heading.addWidget(self.status_value)
+        status_layout.addLayout(status_heading)
+        status_layout.addWidget(self.status_detail)
+        status_layout.addWidget(self.toggle_button, 0, Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(status_card)
+        self.system_status = QWidget(overview)
+        system_layout = QHBoxLayout(self.system_status)
         self.mouse_input_value = self._make_status_indicator(system_layout, "Mouse input")
         self.kalman_value = self._make_status_indicator(system_layout, "Adaptive Kalman filter")
         self.context_value = self._make_status_indicator(system_layout, "Interaction context")
-        self.ml_summary = QLabel("ML model: Not configured · Basic stabilization available · ML assistance inactive", overview)
-        self.ml_summary.setObjectName("mlAvailabilitySummary")
+        layout.addWidget(self.system_status)
+        ml_card = QFrame(overview)
+        ml_card.setObjectName("surfaceCard")
+        ml_layout = QHBoxLayout(ml_card)
+        ml_layout.setContentsMargins(18, 14, 18, 14)
+        ml_copy = QVBoxLayout()
+        ml_copy.setSpacing(4)
+        ml_heading = QLabel("ML assistance", ml_card)
+        ml_heading.setObjectName("cardTitle")
+        self.ml_summary = QLabel("Model not configured · Basic stabilization available · ML assistance inactive", ml_card)
+        self.ml_summary.setObjectName("mutedText")
         self.ml_summary.setWordWrap(True)
-
+        ml_copy.addWidget(ml_heading)
+        ml_copy.addWidget(self.ml_summary)
+        ml_layout.addLayout(ml_copy, 1)
+        ml_button = QPushButton("Open", ml_card)
+        ml_button.setAccessibleName("Open ML Assistance")
+        ml_button.clicked.connect(self.open_model)
+        ml_layout.addWidget(ml_button)
+        layout.addWidget(ml_card)
         self.strength_feedback = QLabel("", overview)
         self.strength_feedback.setWordWrap(True)
-        self.shortcuts = QLabel('Keyboard shortcuts\nCtrl + Alt + S — Turn on\nCtrl + Alt + D — Turn off', overview)
-        self.shortcuts.setWordWrap(True)
-
-        actions = QHBoxLayout()
-        self.diagnostics_button = QPushButton("Diagnostics", overview)
-        self.diagnostics_button.setObjectName("textAction")
-        self.diagnostics_button.clicked.connect(self.diagnosticsRequested.emit)
-        actions.addWidget(self.diagnostics_button)
-        actions.addStretch(1)
-        self.bypass_button = QPushButton("Emergency bypass", overview)
-        self.bypass_button.setObjectName("emergencyBypass")
-        self.bypass_button.setAccessibleName("Immediately stop filtering and pass through raw mouse input")
-        self.bypass_button.clicked.connect(self.bypassRequested.emit)
-        actions.addWidget(self.bypass_button)
-
-        layout.addLayout(header)
-        layout.addWidget(status_card)
-        layout.addWidget(system_status)
-        layout.addWidget(self.ml_summary)
-        self.overview_layout = layout
+        self.strength_feedback.setObjectName("mutedText")
         layout.addWidget(self.strength_feedback)
+        self.shortcuts = QWidget(overview)
+        shortcut_layout = QVBoxLayout(self.shortcuts)
+        shortcut_layout.setContentsMargins(2, 4, 2, 4)
+        shortcut_layout.setSpacing(5)
+        shortcut_title = QLabel("KEYBOARD SHORTCUTS", self.shortcuts)
+        shortcut_title.setObjectName("mutedText")
+        shortcut_layout.addWidget(shortcut_title)
+        for label, keys in (("Enable stabilization", "Ctrl + Alt + S"), ("Disable stabilization", "Ctrl + Alt + D")):
+            row = QHBoxLayout()
+            row.addWidget(QLabel(label, self.shortcuts))
+            row.addStretch(1)
+            key = QLabel(keys, self.shortcuts)
+            key.setObjectName("keyCap")
+            row.addWidget(key)
+            shortcut_layout.addLayout(row)
         layout.addWidget(self.shortcuts)
-        layout.addLayout(actions)
+        self.diagnostics_button = QPushButton("Diagnostics", overview)
+        self.diagnostics_button.clicked.connect(self.diagnosticsRequested.emit)
+        layout.addWidget(self.diagnostics_button, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addStretch(1)
-
         self.overview_scroll = QScrollArea(self.tabs)
         self.overview_scroll.setObjectName("overviewScroll")
         self.overview_scroll.setWidgetResizable(True)
+        self.overview_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.overview_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.overview_scroll.setWidget(overview)
         self.overview_content = overview
+        self.overview_layout = layout
         self.tabs.addTab(self.overview_scroll, "Overview")
-        body_layout.addWidget(self.tabs)
+        body_layout.addWidget(self.tabs, 1)
+        footer = QWidget(body)
+        footer.setObjectName("appFooter")
+        foot = QHBoxLayout(footer)
+        foot.setContentsMargins(14, 8, 16, 8)
+        foot.addStretch(1)
+        self.bypass_button = QPushButton("Emergency bypass", footer)
+        self.bypass_button.setObjectName("emergencyBypass")
+        self.bypass_button.setAccessibleName("Immediately stop filtering and pass through raw mouse input")
+        self.bypass_button.clicked.connect(self.bypassRequested.emit)
+        foot.addWidget(self.bypass_button)
+        self.tabs.content_layout.addWidget(footer)
         self.setCentralWidget(body)
+        self.set_developer_mode(False)
         self.set_runtime_snapshot(self._snapshot)
 
     @staticmethod
@@ -281,22 +303,40 @@ class DashboardWindow(QMainWindow, _StatusView):
 
     def set_developer_mode(self, enabled: bool) -> None:
         """Keep technical health details out of the ordinary overview."""
-        self.system_status.setVisible(enabled)
+        self.system_status.setVisible(False)
         self.diagnostics_button.setVisible(enabled)
 
     def set_model_widget(self, widget):
         if self.tabs.indexOf(widget) < 0:
-            self.tabs.addTab(widget, "ML Model")
+            self.tabs.addTab(widget, "ML Assistance")
 
     def set_strength_controls(self, settings_widget):
         group = settings_widget.stabilization_group
         group.setParent(self.overview_content)
         self.overview_layout.insertWidget(4, group)
-        button = QPushButton("Save smoothing", group)
-        button.setMinimumHeight(44)
+        button = QPushButton("Apply Changes", group)
+        button.setObjectName("primaryAction")
         button.clicked.connect(lambda: self.strengthSaveRequested.emit(settings_widget.filter_strength.value()))
-        settings_widget.stabilization_layout.addWidget(button)
+        self.strength_feedback.setParent(group)
+        settings_widget.stabilization_layout.addWidget(self.strength_feedback)
+        footer = QHBoxLayout()
+        note = settings_widget.strength_note
+        settings_widget.stabilization_layout.removeWidget(note)
+        footer.addWidget(note, 1)
+        footer.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
+        settings_widget.stabilization_layout.addLayout(footer)
+        self._strength_button = button
+        self._strength_widget = settings_widget
+        settings_widget.filter_strength.valueChanged.connect(self._update_strength_pending)
+        self._update_strength_pending()
         group.show()
+
+    def _update_strength_pending(self, *_):
+        widget = self._strength_widget
+        pending = widget.filter_strength.value() != widget._settings.filter_strength
+        self._strength_button.setEnabled(pending)
+        self.strength_feedback.setText("Unsaved smoothing changes." if pending else "")
+        self.strength_feedback.setVisible(pending)
 
     def set_settings_widget(self, widget: QWidget) -> None:
         if self.tabs.indexOf(widget) < 0:
@@ -312,7 +352,7 @@ class DashboardWindow(QMainWindow, _StatusView):
 
 
     def open_model(self):
-        self._open_tab("ML Model")
+        self._open_tab("ML Assistance")
 
     def open_settings(self) -> None:
         self._open_tab("Settings")
@@ -408,7 +448,7 @@ class DashboardWindow(QMainWindow, _StatusView):
             self.status_detail.setText({
                 RuntimeStatus.OFF: "Cursor input passes through unchanged.",
                 RuntimeStatus.STARTING: "Starting stabilization…",
-                RuntimeStatus.ON: "Context-aware stabilization is active.",
+                RuntimeStatus.ON: "Cursor stabilization is active.",
                 RuntimeStatus.BYPASS: "Filtering paused; raw cursor movement continues.",
                 RuntimeStatus.ERROR: "A runtime error stopped stabilization. See the application log for details.",
             }[snapshot.status])
@@ -433,6 +473,11 @@ class DashboardWindow(QMainWindow, _StatusView):
         self.toggle_button.setProperty("runtimeState", "recovery" if snapshot.recovery_required else snapshot.status.value)
         self.toggle_button.style().unpolish(self.toggle_button)
         self.toggle_button.style().polish(self.toggle_button)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        from .windows_appearance import use_dark_title_bar
+        use_dark_title_bar(self)
 
     def closeEvent(self, event) -> None:
         if getattr(self, "minimize_to_tray", True):

@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from threading import Event
 
-from PySide6.QtCore import QThread, QTimer, Signal
-from PySide6.QtWidgets import QLabel, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtWidgets import QFrame, QLabel, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 
 class ModelInstallWorker(QThread):
@@ -31,35 +31,53 @@ class ModelWidget(QWidget):
         self.worker = None
         self.last_message = None
         outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
-        content = QWidget(scroll)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget()
+        content.setObjectName("pageContent")
         scroll.setWidget(content)
         outer.addWidget(scroll)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(26, 20, 26, 20)
-        layout.setSpacing(14)
-        title = QLabel("ML Model", self)
-        title.setObjectName("brandTitle")
-        self.status = QLabel(self)
+        layout.setContentsMargins(24, 20, 24, 16)
+        layout.setSpacing(12)
+        title = QLabel("ML Assistance", content)
+        title.setObjectName("pageTitle")
+        intro = QLabel("Optional model support for future interaction-aware assistance.", content)
+        intro.setObjectName("mutedText")
+        intro.setWordWrap(True)
+        layout.addWidget(title)
+        layout.addWidget(intro)
+        card = QFrame(content)
+        card.setObjectName("surfaceCard")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(18, 14, 18, 16)
+        card_layout.setSpacing(10)
+        heading = QLabel("Model status", card)
+        heading.setObjectName("cardTitle")
+        card_layout.addWidget(heading)
+        self.status = QLabel(card)
+        self.status.setObjectName("settingsFieldLabel")
         self.status.setWordWrap(True)
-        self.detail = QLabel(self)
+        self.detail = QLabel(card)
+        self.detail.setObjectName("mutedText")
         self.detail.setWordWrap(True)
-        self.progress = QProgressBar(self)
+        self.progress = QProgressBar(card)
         self.progress.setAccessibleName("Model download progress")
-        self.install = QPushButton("Install or retry", self)
-        self.cancel = QPushButton("Cancel download", self)
-        for button in (self.install, self.cancel):
-            button.setMinimumHeight(44)
-            layout.addWidget(button)
+        self.install = QPushButton("Install Model", card)
+        self.install.setObjectName("primaryAction")
+        self.cancel = QPushButton("Cancel Download", card)
+        card_layout.addWidget(self.status)
+        card_layout.addWidget(self.detail)
+        card_layout.addWidget(self.progress)
+        card_layout.addWidget(self.install, 0, Qt.AlignmentFlag.AlignLeft)
+        card_layout.addWidget(self.cancel, 0, Qt.AlignmentFlag.AlignLeft)
         self.install.clicked.connect(self.start_install)
         self.cancel.clicked.connect(self.cancel_install)
-        layout.insertWidget(0, title)
-        layout.insertWidget(1, self.status)
-        layout.insertWidget(2, self.detail)
-        layout.insertWidget(3, self.progress)
+        layout.addWidget(card)
         fallback = QLabel("Basic stabilization remains available without a model. "
-                          "Installing a model does not enable ML-assisted stabilization.", self)
+                          "Installing a model does not enable ML-assisted stabilization.", content)
         fallback.setWordWrap(True)
         fallback.setObjectName("mutedText")
         layout.addWidget(fallback)
@@ -72,7 +90,7 @@ class ModelWidget(QWidget):
     def refresh(self):
         snap = self.manager.snapshot
         labels = {"not_configured": "No approved model configured",
-                  "not_available": "Model unavailable",
+                  "not_available": "Available for installation",
                   "downloading": "Downloading model", "verifying": "Verifying model",
                   "ready": "Model files verified", "verification_failed": "Verification failed",
                   "error": "Installation failed", "loading": "Preparing model"}
@@ -84,8 +102,15 @@ class ModelWidget(QWidget):
             ("Installation is unavailable until an approved deployment is configured."
              if self.manager.deployment is None else "Model installation is optional."))
         busy = self.worker is not None
-        self.install.setEnabled(self.manager.deployment is not None and not busy and snap.status.value != "ready")
-        self.cancel.setEnabled(busy and not self.worker.cancel_event.is_set())
+        can_install = self.manager.deployment is not None and not busy and snap.status.value in {
+            "not_available", "error", "verification_failed"
+        }
+        self.install.setText("Retry" if snap.status.value in {"error", "verification_failed"} else "Install Model")
+        self.install.setEnabled(can_install)
+        self.install.setVisible(can_install)
+        can_cancel = busy and snap.status.value == "downloading" and not self.worker.cancel_event.is_set()
+        self.cancel.setEnabled(can_cancel)
+        self.cancel.setVisible(can_cancel)
         if snap.bytes_total:
             self.progress.setRange(0, snap.bytes_total)
             self.progress.setValue(snap.bytes_received)

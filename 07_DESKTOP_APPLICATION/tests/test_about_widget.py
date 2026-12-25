@@ -26,7 +26,7 @@ class AboutWidgetTests(unittest.TestCase):
         labels = [child.text() for child in widget.findChildren(__import__("PySide6.QtWidgets", fromlist=["QLabel"]).QLabel)]
         self.assertIn("TREMORSHIELD", labels)
         self.assertIn(f"Version {__version__}", labels)
-        self.assertTrue(any("starts with stabilization OFF" in label for label in labels))
+        self.assertTrue(any("Stabilization starts OFF" in label for label in labels))
         icon = widget.findChild(__import__("PySide6.QtWidgets", fromlist=["QLabel"]).QLabel, "aboutIcon")
         self.assertIsNotNone(icon)
         self.assertFalse(icon.pixmap().isNull())

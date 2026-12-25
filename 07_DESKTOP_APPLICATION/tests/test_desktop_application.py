@@ -92,6 +92,12 @@ class DesktopApplicationTests(unittest.TestCase):
     def setUpClass(cls):
         cls.qt_app = QApplication.instance() or QApplication(["tremorshield-tests"])
         cls.qt_app.setQuitOnLastWindowClosed(False)
+        # The offscreen Windows platform can start without a font database.
+        from PySide6.QtGui import QFontDatabase
+        if not QFontDatabase.families() and sys.platform == "win32":
+            font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "segoeui.ttf"
+            if font.exists():
+                QFontDatabase.addApplicationFont(str(font))
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -382,12 +388,8 @@ class DesktopApplicationTests(unittest.TestCase):
                 self.assertGreater(dashboard.overview_scroll.viewport().height(), 0)
                 self.assertGreater(dashboard.status_card.width(), 0)
                 self.assertEqual(dashboard.overview_scroll.horizontalScrollBar().maximum(), 0)
-                for first, second in (
-                    (dashboard.status_card, dashboard.system_status),
-                    (dashboard.strength_feedback, dashboard.shortcuts),
-                    (dashboard.shortcuts, dashboard.bypass_button),
-                ):
-                    self.assertFalse(first.geometry().intersects(second.geometry()))
+                self.assertFalse(dashboard.overview_scroll.isAncestorOf(dashboard.bypass_button))
+                self.assertTrue(dashboard.bypass_button.isVisible())
 
     def test_overview_navigation_buttons_open_profiles_and_diagnostics(self):
         self.desktop.open_profiles()

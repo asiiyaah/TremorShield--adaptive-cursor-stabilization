@@ -1,168 +1,98 @@
-"""Shared accessible dark theme for the TREMORSHIELD desktop UI."""
-
-from __future__ import annotations
-
+"""Shared visual system for the desktop application."""
 from PySide6.QtGui import QFont
 
+TOKENS = {
+    "background": "#0D1520", "sidebar": "#141F2C", "card": "#172431",
+    "accent": "#43C6B5", "text": "#F1F5F9", "secondary": "#A6B9C8",
+    "border": "#293845", "danger": "#E5A0A6",
+}
 
 _STYLESHEET = """
-QWidget {
-    background: #0b1320;
-    color: #e8eef6;
-    font-family: "Segoe UI";
-    font-size: 11pt;
+QWidget { color: {text}; font-family: "Segoe UI"; font-size: 11pt; }
+QMainWindow, QDialog, QWidget#appRoot, QWidget#pageSurface { background: {background}; }
+QLabel, QCheckBox { background: transparent; border: 0; }
+QFrame#appSidebar { background: {sidebar}; border-right: 1px solid {border}; }
+QLabel#sidebarBrand { font-size: 11pt; font-weight: 700; }
+QLabel#pageTitle, QLabel#brandTitle { font-size: 21pt; font-weight: 700; }
+QLabel#cardTitle { font-size: 13pt; font-weight: 600; }
+QLabel#mutedText, QLabel#brandSubtitle, QLabel#statusDetail,
+QLabel#systemStatusLabel, QLabel#mlAvailabilitySummary { color: {secondary}; }
+QLabel#runtimeStatus { color: {secondary}; font-size: 12pt; font-weight: 600; }
+QLabel#runtimeStatus[runtimeState="on"] { color: {accent}; }
+QLabel#runtimeStatus[runtimeState="error"], QLabel#runtimeStatus[runtimeState="recovery"] { color: {danger}; }
+QLabel#runtimeStatus[runtimeState="bypass"], QLabel#runtimeStatus[runtimeState="starting"] { color: #F2C36D; }
+QFrame#surfaceCard, QFrame#stabilizationCard, QFrame#panelCard {
+    background: {card}; border: 1px solid {border}; border-radius: 12px;
 }
-QMainWindow, QTabWidget::pane { background: #0b1320; border: 0; }
-QTabBar::tab {
-    background: transparent;
-    color: #a9b8ca;
-    padding: 11px 16px;
-    margin: 2px 3px;
-    border-radius: 8px;
-    font-weight: 600;
-}
-QTabBar::tab:selected { background: #153342; color: #61e8dc; }
-QTabBar::tab:hover:!selected { background: #162436; color: #edf5fb; }
-QLabel#brandTitle { color: #f5f8fc; font-size: 21pt; font-weight: 700; }
-QLabel#brandSubtitle { color: #b8c6d6; font-size: 11pt; }
-QLabel#runtimeStatus { color: #61e8dc; font-size: 28pt; font-weight: 700; }
-QLabel#runtimeStatus[runtimeState="off"] { color: #a9b8ca; }
-QLabel#runtimeStatus[runtimeState="starting"] { color: #f2c36d; }
-QLabel#runtimeStatus[runtimeState="bypass"] { color: #f2c36d; }
-QLabel#runtimeStatus[runtimeState="error"] { color: #ff8288; }
-QLabel#runtimeStatus[runtimeState="recovery"] { color: #ff8288; font-size: 19pt; }
-QLabel#statusDetail, QLabel#automaticFilteringInfo, QLabel#mutedText {
-    color: #b9c6d6;
-}
-QLabel#scopeBadge {
-    background: #152c35;
-    border: 1px solid #28505a;
-    border-radius: 10px;
-    color: #79d9d0;
-    font-size: 8pt;
-    font-weight: 700;
-    padding: 6px 10px;
-}
-QFrame#stabilizationCard {
-    background: #111d2c;
-    border: 1px solid #34475b;
-    border-radius: 14px;
-}
-QFrame#stabilizationCard[runtimeState="on"] { border: 1px solid #278d85; }
-QFrame#stabilizationCard[runtimeState="bypass"] { border: 1px solid #9a7944; }
-QFrame#stabilizationCard[runtimeState="error"], QFrame#stabilizationCard[runtimeState="recovery"] {
-    border: 1px solid #a34b56;
-}
-QLabel#eyebrow { color: #94a6ba; font-size: 8pt; font-weight: 700; }
-QLabel#profileName { color: #edf4fa; font-size: 11pt; font-weight: 600; }
-QLabel#systemStatusValue { color: #d6e0eb; font-size: 9pt; font-weight: 600; }
-QLabel#mlAvailabilitySummary, QLabel#modelLifecycleStatus { color: #b9c6d6; font-size: 9pt; font-weight: 600; }
-QLabel#systemStatusLabel { color: #9fb0c2; font-size: 8.5pt; }
-QLabel#statusDot[indicatorState="ready"] { color: #61e8dc; }
-QLabel#statusDot[indicatorState="off"] { color: #8493a5; }
-QLabel#statusDot[indicatorState="fallback"] { color: #f2c36d; }
-QLabel#statusDot[indicatorState="error"] { color: #ff8288; }
-QLabel#statusDot[indicatorState="unavailable"] { color: #8493a5; }
-QFrame#overviewSeparator { color: #26384c; max-height: 1px; }
-QLabel#settingsFieldLabel { color: #d6e0eb; font-weight: 600; }
-QFrame#surfaceCard, QGroupBox {
-    background: #111d2c;
-    border: 1px solid #26384c;
-    border-radius: 12px;
-}
-QGroupBox { margin-top: 12px; padding: 16px 14px 12px; font-weight: 600; }
-QGroupBox::title { subcontrol-origin: margin; left: 14px; padding: 0 6px; color: #61e8dc; }
+QFrame#stabilizationCard[runtimeState="on"] { border-color: {accent}; }
+QFrame#stabilizationCard[runtimeState="error"], QFrame#stabilizationCard[runtimeState="recovery"] { border-color: {danger}; }
+QWidget#appFooter { background: {background}; border-top: 1px solid {border}; }
 QPushButton {
-    background: #1a2a3c;
-    border: 1px solid #344a60;
-    border-radius: 8px;
-    color: #edf4fa;
-    padding: 9px 14px;
-    min-height: 20px;
-    font-weight: 600;
+    background: {card}; border: 1px solid {border}; border-radius: 8px;
+    color: {text}; padding: 8px 14px; min-height: 26px; font-weight: 600;
 }
-QPushButton:hover { background: #253a50; border-color: #547088; }
-QPushButton:pressed { background: #142235; }
-QPushButton:disabled { color: #8190a2; background: #121c29; border-color: #263342; }
+QPushButton:hover { background: #223543; border-color: #49606E; }
+QPushButton:pressed { background: #1B2B38; }
+QPushButton:disabled { color: #8294A2; background: {card}; border-color: {border}; }
+QPushButton#navigationButton {
+    background: transparent; border: 1px solid transparent; text-align: left;
+    padding: 8px 10px; min-height: 26px; font-weight: 500;
+}
+QPushButton#navigationButton:checked { background: #203B43; color: {accent}; }
+QPushButton#navigationButton:hover:!checked { background: #1C2B39; }
 QPushButton#primaryAction, QPushButton#stabilizationToggle, QPushButton#saveSettings {
-    background: #18a99f;
-    border-color: #36c6ba;
-    color: #061a20;
+    background: {accent}; color: #0D2024; border-color: {accent};
 }
-QPushButton#stabilizationToggle[runtimeState="recovery"] {
-    background: #9a3d49;
-    border-color: #d46773;
-    color: #fff4f4;
+QPushButton#primaryAction:hover, QPushButton#stabilizationToggle:hover, QPushButton#saveSettings:hover { background: #67D7C8; }
+QPushButton#primaryAction:disabled, QPushButton#saveSettings:disabled {
+    background: {card}; color: #8294A2; border-color: {border};
 }
-QPushButton#stabilizationToggle[runtimeState="recovery"]:hover { background: #b44b58; }
-QPushButton#secondaryAction, QPushButton#textAction {
-    background: transparent;
-    border-color: #344a60;
-    color: #c4d1de;
+QPushButton#stabilizationToggle[runtimeState="recovery"], QPushButton#emergencyBypass, QPushButton#resetPersonalization {
+    background: #2D222B; color: {danger}; border-color: #744650;
 }
-QPushButton#emergencyBypass {
-    background: transparent;
-    border-color: #62404a;
-    color: #e0afb5;
-}
-QPushButton#emergencyBypass:hover { background: #241d28; border-color: #95606a; }
-QPushButton#primaryAction:hover, QPushButton#stabilizationToggle:hover:hover, QPushButton#saveSettings:hover {
-    background: #37c8bc;
-}
-QPushButton#emergencyBypass, QPushButton#resetPersonalization {
-    background: #38242d;
-    border-color: #75424d;
-    color: #ffdadd;
-}
-QPushButton#emergencyBypass {
-    background: #1b202b;
-    border-color: #62404a;
-    color: #d7aab0;
-}
-QPushButton#emergencyBypass:hover { background: #28222d; border-color: #95606a; }
-QLineEdit, QComboBox, QListWidget, QStackedWidget {
-    background: #0e1927;
-    border: 1px solid #2c4055;
-    border-radius: 7px;
-    padding: 7px 9px;
-    selection-background-color: #176d73;
+QPushButton#emergencyBypass:hover { background: #402B34; border-color: {danger}; }
+QLineEdit, QComboBox, QListWidget {
+    background: {background}; border: 1px solid {border}; border-radius: 7px;
+    padding: 6px 9px; min-height: 26px; selection-background-color: #24685F;
 }
 QComboBox::drop-down { border: 0; width: 24px; }
-QComboBox QAbstractItemView { background: #101c2a; selection-background-color: #176d73; }
-QCheckBox { spacing: 9px; }
-QCheckBox::indicator { width: 17px; height: 17px; }
-QCheckBox::indicator:unchecked { background: #0e1927; border: 1px solid #61758a; border-radius: 4px; }
-QCheckBox::indicator:checked { background: #18a99f; border: 1px solid #61e8dc; border-radius: 4px; }
-QSlider::groove:horizontal { background: #26384c; height: 6px; border-radius: 3px; }
-QSlider::sub-page:horizontal { background: #18a99f; border-radius: 3px; }
-QSlider::handle:horizontal {
-    background: #dffaf6;
-    border: 2px solid #18a99f;
-    width: 16px;
-    margin: -7px 0;
-    border-radius: 9px;
-}
-QProgressBar {
-    background: #172638;
-    border: 1px solid #30465c;
-    border-radius: 7px;
-    min-height: 14px;
-    text-align: center;
-    color: #edf4fa;
-}
-QProgressBar::chunk { background: #18a99f; border-radius: 6px; }
+QComboBox QAbstractItemView { background: {card}; selection-background-color: #24685F; }
+QCheckBox { spacing: 12px; min-height: 38px; }
+QCheckBox::indicator { width: 22px; height: 22px; }
+QCheckBox::indicator:unchecked { background: {background}; border: 1px solid {secondary}; border-radius: 5px; }
+QCheckBox::indicator:checked { background: {accent}; border: 1px solid {accent}; border-radius: 5px; }
+QSlider { min-height: 38px; }
+QSlider::groove:horizontal { background: #344654; height: 6px; border-radius: 3px; }
+QSlider::sub-page:horizontal { background: {accent}; border-radius: 3px; }
+QSlider::handle:horizontal { background: #D5FFF7; border: 2px solid {accent}; width: 22px; margin: -9px 0; border-radius: 12px; }
+QProgressBar { background: {background}; border: 1px solid {border}; border-radius: 7px; min-height: 16px; text-align: center; }
+QProgressBar::chunk { background: {accent}; border-radius: 6px; }
 QScrollArea { background: transparent; border: 0; }
-QScrollBar:vertical { background: #101b29; width: 11px; margin: 2px; border-radius: 5px; }
-QScrollBar::handle:vertical { background: #41566c; min-height: 24px; border-radius: 5px; }
-QToolTip { background: #172638; color: #f5f8fc; border: 1px solid #597187; padding: 5px; }
-QPushButton:focus, QLineEdit:focus, QComboBox:focus, QListWidget:focus,
-QCheckBox:focus, QSlider:focus { border: 2px solid #61e8dc; }
-QTabBar::tab:focus { border: 2px solid #61e8dc; }
-QMessageBox { background: #111d2c; }
-"""
+QWidget#qt_scrollarea_viewport, QWidget#pageContent, QWidget#settingsSections { background: {background}; }
+QScrollBar:vertical { background: transparent; width: 12px; margin: 2px; }
+QScrollBar::handle:vertical { background: #415665; min-height: 28px; border-radius: 5px; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+QToolTip { background: {card}; color: {text}; border: 1px solid {border}; padding: 6px; }
+QPushButton:focus, QLineEdit:focus, QComboBox:focus, QListWidget:focus, QCheckBox:focus, QSlider:focus {
+    border: 2px solid {accent};
+}
+QLabel#statusDot[indicatorState="ready"] { color: {accent}; }
+QLabel#statusDot[indicatorState="fallback"] { color: #F2C36D; }
+QLabel#statusDot[indicatorState="error"] { color: {danger}; }
+QLabel#statusDot[indicatorState="off"], QLabel#statusDot[indicatorState="unavailable"] { color: {secondary}; }
+QLabel#settingsFieldLabel, QLabel#profileName { font-weight: 600; }
+QLabel#keyCap { background: {card}; border: 1px solid {border}; border-radius: 5px; padding: 4px 8px; font-weight: 600; }
+QGroupBox { border: 1px solid {border}; border-radius: 10px; margin-top: 12px; padding: 12px; }
+QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {secondary}; }
+""".replace("{", "{{").replace("}", "}}")
+
+# Expand tokens while retaining Qt's stylesheet braces.
+for _name, _value in TOKENS.items():
+    _STYLESHEET = _STYLESHEET.replace("{{" + _name + "}}", _value)
+_STYLESHEET = _STYLESHEET.replace("{{", "{").replace("}}", "}")
 
 
-def apply_application_theme(application) -> None:
-    """Apply consistent typography, contrast, controls, and card surfaces."""
+def apply_application_theme(application):
     application.setFont(QFont("Segoe UI", 11))
     application.setStyleSheet(_STYLESHEET)

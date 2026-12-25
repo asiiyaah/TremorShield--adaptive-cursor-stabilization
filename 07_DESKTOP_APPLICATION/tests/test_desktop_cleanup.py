@@ -32,7 +32,7 @@ class CleanupTests(unittest.TestCase):
                     runtime_factory=lambda: self.fail("Runtime must remain unstarted"))
                 try:
                     tabs = [desktop.dashboard.tabs.tabText(i) for i in range(desktop.dashboard.tabs.count())]
-                    self.assertEqual(tabs, ["Overview", "Settings", "ML Model"] +
+                    self.assertEqual(tabs, ["Overview", "Settings", "ML Assistance"] +
                                      (["Diagnostics"] if dev else []) + ["Help / About"])
                     self.assertEqual(desktop.tray.diagnostics_action.isVisible(), dev)
                     self.assertFalse(hasattr(desktop.tray, "calibration_action"))

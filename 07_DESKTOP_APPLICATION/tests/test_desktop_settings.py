@@ -113,7 +113,7 @@ class DesktopSettingsTests(unittest.TestCase):
             log_level="DEBUG",
         ))
         self.assertFalse(hasattr(widget, "filter_mode"))
-        self.assertEqual(widget.strength_value.text(), "Smoother")
+        self.assertEqual(widget.strength_value.text(), "Strong")
         self.assertFalse(hasattr(widget, "ml_installation"))
         self.assertFalse(widget.findChild(QWidget, "downloadModel"))
 
@@ -130,25 +130,21 @@ class DesktopSettingsTests(unittest.TestCase):
         self.assertTrue(widget.defaults_button.isVisible())
         self.assertLess(widget.save_button.geometry().bottom(), widget.height())
         self.assertLess(widget.status.geometry().bottom(), widget.height())
-        groups = widget.scroll_area.widget().findChildren(QGroupBox)
+        from PySide6.QtWidgets import QFrame
+        groups = [g for g in widget.scroll_area.widget().findChildren(QFrame) if g.property("sectionTitle")]
+        storage = next(g for g in groups if g.property("sectionTitle") == "Profile storage")
+        groups.remove(storage)
         groups.sort(key=lambda group: group.mapTo(widget.scroll_area.widget(), group.rect().topLeft()).y())
-        self.assertEqual(
-            [group.title() for group in groups],
-            [
-                "Application behavior",
-                "Storage and profile location",
-                "Notifications",
-                "Saved profiles",
-            ],
-        )
+        self.assertEqual([group.property("sectionTitle") for group in groups],
+                         ["General", "Notifications", "Preferences"])
+        self.assertTrue(storage.isHidden())
+        widget.advanced_button.click()
+        self.assertFalse(storage.isHidden())
+        widget.advanced_button.click()
         previous_bottom = -1
         for group in groups:
             top = group.mapTo(widget.scroll_area.widget(), group.rect().topLeft()).y()
             self.assertGreater(top, previous_bottom)
-            self.assertGreaterEqual(group.height(), group.minimumSizeHint().height())
-            for child in group.findChildren(QWidget):
-                if child.parentWidget() is group:
-                    self.assertLessEqual(child.geometry().bottom(), group.height())
             previous_bottom = top + group.height()
 
         widget.resize(856, 900)

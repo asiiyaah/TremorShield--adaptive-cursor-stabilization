@@ -481,3 +481,39 @@ profiles_widget.py, onboarding_widget.py, about_widget.py, tray.py and
 theme.py. Added model_widget.py. Updated test_desktop_application.py,
 test_desktop_cleanup.py and test_desktop_settings.py, and added
 test_model_widget.py. Updated the desktop README and this audit.
+
+
+## Desktop UI Phase C — Professional redesign
+
+The desktop shell now uses a labeled sidebar for Overview, Settings,
+ML Assistance and Help / About. The existing developer diagnostics remain
+available when TREMORSHIELD_DEV_DIAGNOSTICS is enabled. Emergency bypass
+stays outside the scrolling page area. The Overview groups stabilization,
+smoothing and model availability with keyboard shortcuts. Smoothing retains
+its existing mapping and applies on the next stabilization start.
+
+Settings now use compact sections. Profile storage is collapsed under
+Advanced. Existing profile controls and saved settings remain available.
+ML Assistance shows actions appropriate to the current installation state.
+Help contains the application identity and short operating instructions.
+
+The shared theme centralizes navy and teal colors, transparent labels,
+scroll-area backgrounds, focus indicators, and control sizing. Checked
+settings have a visible check mark. Windows dark title-bar attributes are
+requested through DWM on the native Qt window when supported. Native window
+decorations and controls are retained.
+
+Added navigation.py and windows_appearance.py. Updated application.py,
+widgets.py, settings_widget.py, profiles_widget.py, model_widget.py,
+about_widget.py and theme.py. Updated the relevant desktop UI tests and added
+test_desktop_ui_redesign.py.
+
+Verification passed 124 desktop tests with Qt offscreen. Four pages were
+rendered and visually inspected at 1280 x 720. Offscreen layout checks covered
+1024 x 768, 1280 x 720, 1366 x 768 and 1920 x 1080 at Qt scale factors 1.0,
+1.25 and 1.5. These checks used simulated scaling and did not verify Windows
+display settings. Native title-bar appearance, screen-reader traversal,
+global shortcuts and tray interaction still need manual Windows verification.
+No native cursor injection or model loading was performed for UI checks.
+Filter algorithms, runtime input/output, ML schema and training data are
+unchanged. Launch with .\scripts\run_desktop.ps1.

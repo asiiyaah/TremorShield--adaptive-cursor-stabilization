@@ -345,6 +345,7 @@ class DesktopApplication(QObject):
             if self._strength_save_pending:
                 self._strength_save_pending = False
                 self.dashboard.strength_feedback.setText("Smoothing was not saved: " + result.error)
+                self.dashboard.strength_feedback.show()
             else:
                 self.settings_widget.save_completed(self.settings, result.error)
             self.logger.error("Settings save failed: %s", result.error)
@@ -353,9 +354,12 @@ class DesktopApplication(QObject):
         if self._strength_save_pending:
             self._strength_save_pending = False
             self.settings_widget._settings = self.settings
+            self.dashboard._update_strength_pending()
             self.dashboard.strength_feedback.setText("Smoothing saved for the next stabilization session.")
+            self.dashboard.strength_feedback.show()
         else:
             self.settings_widget.save_completed(self.settings)
+            self.dashboard._update_strength_pending()
         self.dashboard.minimize_to_tray = self.settings.minimize_to_tray
         self.logger.setLevel(getattr(logging, self.settings.log_level))
         config_directory = self.settings_store.path.parent

@@ -29,24 +29,26 @@ class ProfilesWidget(QWidget):
         self._loaded_profile_id: str | None = None
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
         title = QLabel("Saved profiles", self)
-        title.setObjectName("brandTitle")
+        title.setObjectName("cardTitle")
         description = QLabel(
             "Load an existing profile to inspect its personalized parameters. "
             "Loading only reads a profile; applying it never turns filtering on.", self,
         )
         description.setWordWrap(True)
         self.profile_list = QListWidget(self)
-        self.profile_list.setAccessibleName("Available calibration profiles")
+        self.profile_list.setAccessibleName("Available saved profiles")
+        self.profile_list.setMaximumHeight(150)
         self.profile_list.currentItemChanged.connect(self._selection_changed)
         self.detail = QLabel("Select Refresh to inspect saved profiles.", self)
         self.detail.setWordWrap(True)
         self.status = QLabel("", self)
         self.status.setObjectName("profileStatus")
 
-        actions = QHBoxLayout()
+        from PySide6.QtWidgets import QGridLayout
+        actions = QGridLayout()
         self.refresh_button = QPushButton("Refresh", self)
         self.refresh_button.clicked.connect(self.refresh)
         self.load_button = QPushButton("Load selected", self)
@@ -56,10 +58,11 @@ class ProfilesWidget(QWidget):
         self.apply_button.clicked.connect(self.apply_loaded)
         self.reset_button = QPushButton("Reset personalization…", self)
         self.reset_button.clicked.connect(self.reset_personalization)
-        for button in (self.refresh_button, self.load_button, self.apply_button, self.reset_button):
-            actions.addWidget(button)
+        for index, button in enumerate((self.refresh_button, self.load_button, self.apply_button, self.reset_button)):
+            actions.addWidget(button, index // 2, index % 2)
         self.load_button.setEnabled(False)
 
+        title.hide()
         layout.addWidget(title)
         layout.addWidget(description)
         layout.addWidget(self.profile_list, 1)
