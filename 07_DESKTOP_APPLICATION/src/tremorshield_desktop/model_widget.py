@@ -5,6 +5,8 @@ from threading import Event
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import QFrame, QLabel, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from .services.local_model import LocalRFManager
+from .services.experimental_inference import PassiveObservation
 
 
 class ModelInstallWorker(QThread):
@@ -30,6 +32,7 @@ class ModelWidget(QWidget):
         self.manager = manager
         self.worker = None
         self.last_message = None
+        self.observation = PassiveObservation(manager) if isinstance(manager, LocalRFManager) else None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea(self)
@@ -81,10 +84,22 @@ class ModelWidget(QWidget):
         fallback.setWordWrap(True)
         fallback.setObjectName("mutedText")
         layout.addWidget(fallback)
+        self.observation_detail = QLabel("Experimental observation is off. Stabilization does not use these predictions.", content)
+        self.observation_detail.setObjectName("mutedText")
+        self.observation_detail.setWordWrap(True)
+        self.observe_button = QPushButton("Start experimental observation", content)
+        self.observe_button.clicked.connect(self.toggle_observation)
+        layout.addWidget(self.observation_detail)
+        layout.addWidget(self.observe_button, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addStretch(1)
         self.timer = QTimer(self)
         self.timer.setInterval(200)
         self.timer.timeout.connect(self.refresh)
+        self.observation_timer = QTimer(self)
+        self.observation_timer.setInterval(250)
+        self.observation_timer.timeout.connect(self.poll_observation)
+        self.observation_detail.setVisible(self.observation is not None)
+        self.observe_button.setVisible(self.observation is not None and manager.path.is_file())
         self.refresh()
 
     def refresh(self):
@@ -95,14 +110,18 @@ class ModelWidget(QWidget):
                   "ready": "Model files verified", "verification_failed": "Verification failed",
                   "error": "Installation failed", "loading": "Preparing model"}
         label = labels.get(snap.status.value, "Model unavailable")
+        if isinstance(self.manager, LocalRFManager) and snap.status.value == "not_available":
+            label = "Local model available, verification pending" if self.manager.path.is_file() else "Local model missing"
         if self.last_message == "Installation canceled.":
             label = "Installation canceled"
         self.status.setText(label)
         self.detail.setText(self.last_message or snap.error or
-            ("Installation is unavailable until an approved deployment is configured."
+            ("The authorized local model is used only for experimental observation."
+             if isinstance(self.manager, LocalRFManager) else
+             "Installation is unavailable until an approved deployment is configured."
              if self.manager.deployment is None else "Model installation is optional."))
         busy = self.worker is not None
-        can_install = self.manager.deployment is not None and not busy and snap.status.value in {
+        can_install = not isinstance(self.manager, LocalRFManager) and self.manager.deployment is not None and not busy and snap.status.value in {
             "not_available", "error", "verification_failed"
         }
         self.install.setText("Retry" if snap.status.value in {"error", "verification_failed"} else "Install Model")
@@ -120,7 +139,43 @@ class ModelWidget(QWidget):
             self.progress.setRange(0, 100)
             self.progress.setValue(100 if snap.status.value == "ready" else 0)
         self.progress.setVisible(busy or snap.status.value == "ready")
-        self.statusChanged.emit(snap.status.value)
+        status = ("local_available" if isinstance(self.manager, LocalRFManager)
+                  and snap.status.value == "not_available" and self.manager.path.is_file()
+                  else snap.status.value)
+        self.statusChanged.emit(status)
+
+    @property
+    def observation_active(self):
+        return self.observation is not None and self.observation.active
+
+    def toggle_observation(self):
+        if self.observation is None:
+            return
+        if self.observation_active:
+            self.observation.stop()
+            self.observe_button.setEnabled(False)
+        elif self.observation.start():
+            self.observe_button.setText("Stop experimental observation")
+            self.observation_timer.start()
+
+    def stop_observation(self):
+        if self.observation is not None:
+            self.observation.stop()
+            self.observe_button.setEnabled(False)
+
+    def poll_observation(self):
+        state, prediction, confidence, latency, error = self.observation.snapshot()
+        label = prediction.label if prediction else "No fresh prediction"
+        score = f"{confidence:.1%}" if prediction and confidence is not None else "—"
+        delay = f"{latency * 1000:.0f} ms" if latency is not None else "—"
+        self.observation_detail.setText(f"Experimental observation: {state} · {label} · Confidence {score} · {delay}"
+                                        + (f" · {error}" if error else ""))
+        self.refresh()
+        if not self.observation_active:
+            self.observation_timer.stop()
+            self.observe_button.setText("Start experimental observation")
+            self.observe_button.setEnabled(True)
+            self.idle.emit()
 
     def start_install(self):
         if self.worker is not None or self.manager.deployment is None:

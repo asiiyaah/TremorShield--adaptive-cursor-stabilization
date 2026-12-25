@@ -422,6 +422,7 @@ class DashboardWindow(QMainWindow, _StatusView):
     def set_ml_status(self, status: str, context_source: str = "motion-feature fallback") -> None:
         display = {
             "not_configured": "Not configured",
+            "local_available": "Local model available, unverified",
             "not_available": "Unavailable",
             "downloading": "Downloading",
             "verifying": "Verifying",

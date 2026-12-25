@@ -20,6 +20,7 @@ from .runtime_factory import create_default_runtime
 from .settings import AppSettings, SettingsStore, default_config_directory
 from .services.model_config import MODEL_DEPLOYMENT_CONFIG
 from .services.model_manager import ModelManager
+from .services.local_model import LocalRFManager, local_rf_path
 from .onboarding_widget import FirstLaunchDialog
 from .theme import apply_application_theme
 from .profiles_widget import ProfilesWidget
@@ -95,7 +96,8 @@ class DesktopApplication(QObject):
         self.runtime_controller = RuntimeController(create_runtime_with_profile)
         # The unconfigured manager reads status only; construction creates no
         # directory, starts no worker, and never requests a model download.
-        self.model_manager = ModelManager(MODEL_DEPLOYMENT_CONFIG)
+        self.model_manager = (LocalRFManager() if MODEL_DEPLOYMENT_CONFIG is None and local_rf_path().is_file()
+                              else ModelManager(MODEL_DEPLOYMENT_CONFIG))
         self._snapshot = self.runtime_controller.snapshot
         self._workers: set[RuntimeActionWorker] = set()
         self._action_worker: RuntimeActionWorker | None = None
@@ -164,8 +166,11 @@ class DesktopApplication(QObject):
         self.open_dashboard()
         if self._is_first_launch:
             self.onboarding_dialog = FirstLaunchDialog()
+            onboarding_status = self.model_manager.snapshot.status.value
+            if isinstance(self.model_manager, LocalRFManager) and self.model_manager.path.is_file():
+                onboarding_status = "local_available"
             self.onboarding_dialog.set_model_status(
-                self.model_manager.snapshot.status.value,
+                onboarding_status,
                 "Model setup is optional and available from the dashboard.",
             )
             self.onboarding_dialog.continueRequested.connect(self._complete_onboarding)
@@ -265,7 +270,8 @@ class DesktopApplication(QObject):
             message = snapshot.error
         else:
             message = "ML model lifecycle status is reported by the model manager."
-        self.dashboard.set_ml_status(status)
+        self.dashboard.set_ml_status("local_available" if isinstance(self.model_manager, LocalRFManager)
+                                     and status == "not_available" and self.model_manager.path.is_file() else status)
         if self.onboarding_dialog is not None:
             self.onboarding_dialog.set_model_status(
                 status,
@@ -380,6 +386,10 @@ class DesktopApplication(QObject):
 
     def request_exit(self) -> None:
         if self._exit_requested:
+            return
+        if self.model_widget.observation_active:
+            self._exit_after_install = True
+            self.model_widget.stop_observation()
             return
         if self.model_widget.worker is not None:
             self._exit_after_install = True
@@ -635,7 +645,10 @@ class DesktopApplication(QObject):
         self.dashboard.set_runtime_diagnostics(diagnostics)
         source = getattr(pipeline, "last_context_source", "fallback")
         context_source = "motion-feature fallback" if source == "fallback" else source
-        self.dashboard.set_ml_status(self.model_manager.snapshot.status.value, context_source)
+        model_status = self.model_manager.snapshot.status.value
+        if isinstance(self.model_manager, LocalRFManager) and model_status == "not_available" and self.model_manager.path.is_file():
+            model_status = "local_available"
+        self.dashboard.set_ml_status(model_status, context_source)
 
     def _log_runtime_diagnostics(self, snapshot: RuntimeSnapshot, *, force: bool = False) -> None:
         """Log coarse runtime health without recording mouse coordinates/events."""

@@ -67,3 +67,84 @@ class ExperimentalInference:
             self._thread.join(timeout_s)
         features_stopped = self.features.stop(timeout_s)
         return inference_stopped and features_stopped and (self._thread is None or not self._thread.is_alive())
+
+
+class PassiveObservation:
+    """Manage a passive native hook outside the UI thread. Each start creates a session."""
+
+    def __init__(self, manager, *, geometry_reader=None, source_factory=None):
+        self.manager = manager
+        self._geometry_reader = geometry_reader
+        self._source_factory = source_factory
+        self._stop = Event()
+        self._lock = Lock()
+        self._thread = None
+        self._status = ("Stopped", None, None, None, None)
+
+    @property
+    def active(self):
+        return self._thread is not None and self._thread.is_alive()
+
+    def snapshot(self):
+        with self._lock:
+            return self._status
+
+    def start(self):
+        if self.active:
+            return False
+        self._stop.clear()
+        with self._lock:
+            self._status = ("Starting", None, None, None, None)
+        self._thread = Thread(target=self._run, name="TremorShieldPassiveObservation", daemon=True)
+        self._thread.start()
+        return True
+
+    def stop(self):
+        self._stop.set()
+
+    def _run(self):
+        from .coordinate_diagnostics import read_windows_geometry
+        from .live_features import ViewportFrame
+        from tremorshield_filter.windows_io.win32 import Win32MouseInputSource
+
+        read_geometry = self._geometry_reader or read_windows_geometry
+        make_source = self._source_factory or (lambda: Win32MouseInputSource(hotkey_enabled=False))
+        source = session = None
+        started = False
+        error = None
+        try:
+            geometry = read_geometry()
+            if len(geometry.topology.monitors) != 1:
+                raise ValueError("Passive observation currently requires one monitor.")
+            r = geometry.topology.virtual
+            session = ExperimentalInference(self.manager, ViewportFrame(
+                r.left, r.top, r.width, r.height, r.width, r.height))
+            session.start(allow_download=False)
+            source = make_source()
+            source.start(session.offer)
+            started = True
+            next_geometry = perf_counter() + 1
+            while not self._stop.wait(0.2):
+                state, prediction, failure = session.snapshot()
+                if failure or state.error or not source.input_alive:
+                    raise RuntimeError(failure or state.error or "Mouse observer stopped.")
+                if perf_counter() >= next_geometry:
+                    if read_geometry() != geometry:
+                        raise RuntimeError("Display geometry changed. Restart observation.")
+                    next_geometry = perf_counter() + 1
+                with self._lock:
+                    self._status = (state.state.value, prediction, state.last_confidence, state.last_latency_s, None)
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+        finally:
+            if started:
+                try:
+                    source.stop()
+                except Exception as exc:
+                    error = error or f"Mouse observer shutdown failed: {exc}"
+            if session is not None:
+                while not session.stop(timeout_s=5):
+                    with self._lock:
+                        self._status = ("Stopping", None, None, None, None)
+            with self._lock:
+                self._status = ("Failed" if error else "Stopped", None, None, None, error)

@@ -100,6 +100,11 @@ class DesktopApplicationTests(unittest.TestCase):
                 QFontDatabase.addApplicationFont(str(font))
 
     def setUp(self):
+        # Exercise the unconfigured startup path independently of local artifacts.
+        local_model = patch("tremorshield_desktop.application.local_rf_path",
+                            return_value=Path("__missing_test_model__.joblib"))
+        local_model.start()
+        self.addCleanup(local_model.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.runtime = FakeRuntime()

@@ -21,9 +21,10 @@ idna==3.22
 joblib==1.6.0
 kiwisolver==1.5.1
 matplotlib==3.11.2
-numpy==2.4.6
+narwhals==2.31.0
+numpy==2.5.3
 packaging==26.4
-pandas==3.1.2
+pandas==3.0.5
 pefile==2024.8.26
 pillow==13.0.0
 pydantic==2.9.2
@@ -36,7 +37,7 @@ pywin32-ctypes==0.2.3
 python-dateutil==4.0.0
 python-dotenv==1.2.4
 PyYAML==6.0.4
-scikit-learn==1.6.1
+scikit-learn==1.9.1
 scipy==1.18.1
 seaborn==0.13.2
 setuptools==84.2.1

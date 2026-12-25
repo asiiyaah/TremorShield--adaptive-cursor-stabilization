@@ -66,6 +66,7 @@ class FirstLaunchDialog(QDialog):
     def set_model_status(self, status: str, message: str | None = None) -> None:
         labels = {
             "not_configured": "Model not configured",
+            "local_available": "Local experimental model available",
             "not_available": "Model unavailable",
             "downloading": "Model download in progress",
             "verifying": "Verifying model integrity",

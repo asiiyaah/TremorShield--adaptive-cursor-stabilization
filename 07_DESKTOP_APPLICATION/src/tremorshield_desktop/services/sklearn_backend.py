@@ -40,6 +40,9 @@ class PipelineContract:
     @classmethod
     def read(cls, bundle):
         deployment = bundle.deployment
+        from .local_model import LocalRFConfig
+        if isinstance(deployment, LocalRFConfig):
+            return cls("RandomForestClassifier", False, True)
         filename = "model_metadata.json"
         if filename not in {entry.filename for entry in deployment.trusted_artifacts}:
             raise ModelUnavailableError("A trusted model_metadata.json is required.")
@@ -100,6 +103,12 @@ class SklearnPipelineBackend:
             or {canonical_label(c) for c in pipeline.classes_} != set(CANONICAL_CLASS_LABELS)
             or callable(getattr(pipeline, "predict_proba", None)) != contract.probability):
             raise ModelUnavailableError("Loaded pipeline differs from the approved input/output contract.")
+        from .local_model import LocalRFConfig
+        if isinstance(bundle.deployment, LocalRFConfig):
+            forest = pipeline.steps[-1][1]
+            if (forest.n_estimators != 300 or forest.random_state != 42
+                or forest.class_weight != "balanced_subsample"):
+                raise ModelUnavailableError("Local forest parameters differ from the approved run.")
         self._pipeline, self._bundle, self._contract = pipeline, bundle, contract
         self._sequence = 0
 
@@ -112,11 +121,16 @@ class SklearnPipelineBackend:
             raise ValueError("All features are missing.")
         import pandas as pd
         row = pd.DataFrame([features.values], columns=FEATURE_COLUMNS_V1, dtype="float64")
-        label = canonical_label(self._pipeline.predict(row)[0])
+        from .local_model import LocalRFConfig
+        local_rf = isinstance(self._bundle.deployment, LocalRFConfig)
+        label = None if local_rf else canonical_label(self._pipeline.predict(row)[0])
         confidence = None
         if self._contract.probability:
             probabilities = self._pipeline.predict_proba(row)[0]
             labels = [canonical_label(c) for c in self._pipeline.classes_]
+            # RandomForestClassifier.predict uses the argmax of predict_proba.
+            if local_rf:
+                label = labels[max(range(len(probabilities)), key=probabilities.__getitem__)]
             confidence = float(probabilities[labels.index(label)])
             if (not math.isfinite(confidence) or not 0 <= confidence <= 1
                 or any(not math.isfinite(float(p)) or not 0 <= p <= 1 for p in probabilities)

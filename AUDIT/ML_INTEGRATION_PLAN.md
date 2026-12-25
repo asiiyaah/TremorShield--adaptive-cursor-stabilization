@@ -494,3 +494,133 @@ fallback behavior. Multi-monitor and mixed-DPI validation remain pending.
 Phase 4 ML–Adaptive Kalman control is blocked pending actual model
 validation, confidence/fallback policy approval and explicit activation
 authorization. No production behavior changed.
+
+
+## Phase 3.1 / 3.2 gate review
+
+The nominated local RF now matches the run manifest and owner-supplied
+size and digest. The manifest and desktop schema agree on 46 ordered
+features and four label names. The recorded preprocessing is median
+imputation for RF. The artifact record still marks provenance and approval
+UNVERIFIED and identifies a dirty source tree.
+
+The desktop environment differs from the recorded Python, scikit-learn,
+NumPy and pandas versions. The manifest omits SciPy and threadpoolctl.
+The configured package index could not resolve the recorded scikit-learn
+version. Do not load the artifact in the current environment. Obtain a
+trusted complete training lock and compatible isolated environment, and
+resolve provenance before loading. The original held-out feature CSV is
+absent at its recorded path.
+
+Stored RF predictions reproduce the manifest metrics and confusion matrix
+across 54542 rows. This does not reproduce inference. Fitted preprocessing,
+class order, probabilities, latency and memory remain unverified.
+
+Run python scripts/inspect_model_inventory.py --final-rf-preflight for
+the non-loading checks. It currently exits nonzero. The existing passive
+command is python scripts/experimental_inference.py --experimental-inference
+--seconds 30. It exits before starting a hook while deployment is
+unconfigured. Enable it only after the validation gates pass. Move the mouse,
+click, drag and rest during the approved passive session. Quiet input may
+produce no fresh window, and predictions expire normally.
+
+Phase 3.2 and Phase 4 remain blocked. No model loading, live inference,
+production activation or Kalman control was enabled in this review.
+
+
+## Shared environment alignment
+
+The shared .venv now runs Python 3.12.10 with scikit-learn 1.9.1,
+NumPy 2.5.3, pandas 3.0.5 and joblib 1.6.0. SciPy 1.18.1 is a tested
+compatible choice. The training run did not record SciPy or threadpoolctl.
+The official PyPI Windows wheels resolved with the existing Qt and desktop
+pins. The previous environment is preserved at .venv-before-ml-alignment
+and its package snapshot is in requirements/desktop-environment-before.txt.
+
+The isolated environment passed uv pip check, 136 filter tests and 125
+desktop tests. The shared environment passed pip check and a passive
+offscreen startup check. This establishes dependency and startup
+compatibility. It does not establish fitted model compatibility.
+
+Phase 3.1 model loading and Phase 3.2 remain gated by trusted provenance.
+The matching artifact and manifest still carry UNVERIFIED provenance and
+a dirty source revision. Obtain independently trusted training/export
+evidence and the held-out feature data before actual inference validation.
+No model was loaded and no live inference was enabled.
+
+
+## Final Random Forest validation and experimental observation
+
+The owner confirmed that the ML teammate personally performed the final training
+run and authorized deserialization of the artifact with SHA-256
+072a70b25278044b60437ac13327b2f2c42679ba50f6ffe0b19ccdcd3d89fed8
+for experimental inference. The original manifest retains its historical
+UNVERIFIED fields and dirty source revision 747464f1b9c3c0b606f60e418259ec56ee7c9586.
+The confirmation establishes the authorized origin for this experiment.
+The dirty tree limits exact historical reproducibility.
+
+The model (221854034 bytes), training CSV (73402320 bytes) and test CSV
+(37521142 bytes) match the supplied hashes and original manifest. The
+training and test hashes are fd8f705748c55ec6e717bcfba5880eef68ed68efe3bd625c2e5dd198624c5b27
+and 0914b69afdaa5aaf49c9faeec5e06ab6365d483c0831f96e4397ec93c6be7527.
+The datasets contain 53 and 13 participants respectively, with zero overlap.
+The ordered 46 features match the desktop contract. The serialized pipeline
+contains a fitted median SimpleImputer and RandomForestClassifier with
+300 estimators, random_state 42 and balanced_subsample class weights.
+Class order is Clicking, Dragging, Idle, Navigation. Probability columns are
+mapped through the estimator class order.
+
+Fresh predictions on 54542 held-out windows match all 54542 saved predictions.
+Accuracy is 0.9497634850, balanced accuracy 0.9309919904, macro precision
+0.9574517161, macro recall 0.9309919904 and macro F1 0.9425873689.
+All recorded metrics agree within floating point tolerance. The confusion
+matrix in Navigation, Clicking, Dragging, Idle order is
+[22167,304,219,0], [763,17841,80,0], [407,921,5284,0], [0,46,0,6510].
+Per-class F1 is 0.963217, 0.944068, 0.866585 and 0.996479 respectively.
+
+On the aligned Windows environment, loading took 2.004 seconds. Process
+working set increased from 149577728 to 374808576 bytes. First probability
+prediction took 1.579 seconds. Across 30 warm single-window calls, mean was
+142.47 ms, median 137.19 ms, p95 167.03 ms and maximum 172.84 ms.
+Throughput was 7.02 windows per second. The feature stride is 100 ms, so
+the latest-only queue may replace windows when inference falls behind.
+Measurements are specific to this machine and include probability calculation.
+
+The desktop offers explicit experimental observation for the authorized local
+file. The existing feature worker, inference worker and prediction adapter
+remain independent of stabilization. A local manager verifies the pinned
+size and digest before loading. Hub configuration remains separate. The
+passive diagnostic uses a single monitor and never starts cursor output.
+Native live observation and mixed DPI behavior remain unverified.
+
+
+### Verification and native observation
+
+The filter suite passed 136 tests. The desktop suite ran 129 tests with
+128 passing and one opt-in actual-model test skipped. The opt-in run passed
+all four local observation tests, including actual model loading, prediction,
+expiry and restart. The offscreen desktop startup check confirmed that
+observation and stabilization start off. Dependency consistency passed.
+
+Run the passive Windows diagnostic from the repository root
+
+    .\.venv\Scripts\python.exe .\scripts\experimental_inference.py --experimental-inference --seconds 30
+
+Use one monitor. Move the pointer across the screen for navigation, click
+repeatedly, then hold a mouse button while dragging. Leave the pointer still
+for idle. Watch the label, confidence, latency, prediction age, rejected
+windows, expired windows and dropped work. A stationary pointer may produce
+no fresh window because the live stream does not synthesize idle events.
+The diagnostic only observes input. Native live predictions remain unverified
+until this manual check is performed.
+
+For desktop observation, open ML Assistance and select Start experimental
+observation. Stop it from the same page. This does not enable stabilization
+or connect predictions to filter parameters. Phase 4 needs separate approval
+and native validation evidence.
+
+A second complete validation run also matched all 54542 predictions. It
+measured 0.767 seconds to load, 150392832 to 374587392 bytes of working set,
+0.349 seconds for the first probability call, and 111.0 ms mean, 111.2 ms
+median, 117.3 ms p95 and 123.8 ms maximum over 30 warm calls. Throughput was
+9.01 windows per second. Timings vary between runs.
