@@ -24,6 +24,7 @@ from .onboarding_widget import FirstLaunchDialog
 from .theme import apply_application_theme
 from .profiles_widget import ProfilesWidget
 from .settings_widget import SettingsWidget
+from .model_widget import ModelWidget
 from .diagnostics_widget import DiagnosticsWidget
 from .about_widget import AboutWidget
 from .services.profiles import ProfileService, default_profile_store
@@ -99,11 +100,13 @@ class DesktopApplication(QObject):
         self._workers: set[RuntimeActionWorker] = set()
         self._action_worker: RuntimeActionWorker | None = None
         self._settings_worker: DesktopTaskWorker | None = None
+        self._strength_save_pending = False
         self._exit_requested = False
         self.shortcut_source = None
         self._shortcut_error: str | None = None
         self._shortcut_target: bool | None = None
         self._shortcut_operation_active = False
+        self._exit_after_install = False
         self.onboarding_dialog: FirstLaunchDialog | None = None
         self._last_runtime_diagnostic_at = 0.0
         self._last_runtime_diagnostic_signature = None
@@ -125,16 +128,20 @@ class DesktopApplication(QObject):
         self.settings_widget = SettingsWidget(self.settings, developer_mode=self.developer_mode)
         self.diagnostics_widget = DiagnosticsWidget(self.runtime_controller, self.model_manager)
         self.about_widget = AboutWidget()
-        self.dashboard.set_profiles_widget(self.profiles_widget)
+        self.settings_widget.set_profiles_widget(self.profiles_widget)
+        self.dashboard.set_strength_controls(self.settings_widget)
+        self.dashboard.strengthSaveRequested.connect(self.save_strength)
+        self.model_widget = ModelWidget(self.model_manager)
+        self.model_widget.statusChanged.connect(lambda status: self.dashboard.set_ml_status(status))
+        self.model_widget.idle.connect(self._finish_exit_after_install)
         self.dashboard.set_settings_widget(self.settings_widget)
+        self.dashboard.set_model_widget(self.model_widget)
         self.dashboard.set_developer_mode(self.developer_mode)
         if self.developer_mode:
             self.dashboard.set_diagnostics_widget(self.diagnostics_widget)
         self.dashboard.set_about_widget(self.about_widget)
         self._update_model_status()
-        self.dashboard.profilesRequested.connect(self.open_profiles)
         self.dashboard.diagnosticsRequested.connect(self.open_diagnostics)
-        self.profiles_widget.profileChanged.connect(self.dashboard.set_profile_summary)
         self.settings_widget.saveRequested.connect(self.save_settings)
 
         self.tray = SystemTrayController(self)
@@ -143,7 +150,6 @@ class DesktopApplication(QObject):
         self.tray.deactivateRequested.connect(self.deactivate)
         self.tray.bypassRequested.connect(self.emergency_bypass)
         self.tray.dashboardRequested.connect(self.open_dashboard)
-        self.tray.profilesRequested.connect(self.open_profiles)
         self.tray.settingsRequested.connect(self.open_settings)
         self.tray.diagnosticsRequested.connect(self.open_diagnostics)
         self.tray.aboutRequested.connect(self.open_about)
@@ -155,16 +161,16 @@ class DesktopApplication(QObject):
         self.tray.show()
         if shortcut_source_factory is not None:
             self._start_global_shortcuts(shortcut_source_factory)
+        self.open_dashboard()
         if self._is_first_launch:
             self.onboarding_dialog = FirstLaunchDialog()
             self.onboarding_dialog.set_model_status(
                 self.model_manager.snapshot.status.value,
-                "ML model installation will be available in a future update.",
+                "Model setup is optional and available from the dashboard.",
             )
             self.onboarding_dialog.continueRequested.connect(self._complete_onboarding)
+            self.onboarding_dialog.modelSetupRequested.connect(self._onboarding_model_setup)
             self.onboarding_dialog.show()
-        else:
-            self.open_dashboard()
 
     @staticmethod
     def _configure_logging(config_dir: Path):
@@ -260,11 +266,10 @@ class DesktopApplication(QObject):
         else:
             message = "ML model lifecycle status is reported by the model manager."
         self.dashboard.set_ml_status(status)
-        self.settings_widget.set_ml_status(status, message)
         if self.onboarding_dialog is not None:
             self.onboarding_dialog.set_model_status(
                 status,
-                "ML model installation will be available in a future update."
+                "Model setup is optional and available from the dashboard."
                 if status == "not_configured"
                 else message,
             )
@@ -273,9 +278,18 @@ class DesktopApplication(QObject):
         self.tray.open_panel()
 
 
-    def open_profiles(self) -> None:
+    def _onboarding_model_setup(self):
+        self._complete_onboarding()
+        if self.onboarding_dialog is None:
+            self.open_model()
+
+    def open_model(self):
         self.open_dashboard()
-        self.dashboard.open_profiles()
+        self.dashboard.open_model()
+
+    def open_profiles(self):
+        self.open_settings()
+        self.settings_widget.show_profiles(self.profiles_widget)
 
     def open_settings(self) -> None:
         self.open_dashboard()
@@ -291,6 +305,13 @@ class DesktopApplication(QObject):
     def open_about(self) -> None:
         self.open_dashboard()
         self.dashboard.open_about()
+
+    def save_strength(self, value: int) -> None:
+        if self._settings_worker is not None and self._settings_worker.isRunning():
+            self.dashboard.strength_feedback.setText("Settings are being saved. Try again shortly.")
+            return
+        self._strength_save_pending = True
+        self.save_settings(replace(self.settings, filter_strength=value))
 
     def save_settings(self, settings: AppSettings) -> None:
         if self._settings_worker is not None and self._settings_worker.isRunning():
@@ -321,11 +342,20 @@ class DesktopApplication(QObject):
 
     def _on_settings_saved(self, result: DesktopTaskResult) -> None:
         if result.error:
-            self.settings_widget.save_completed(self.settings, result.error)
+            if self._strength_save_pending:
+                self._strength_save_pending = False
+                self.dashboard.strength_feedback.setText("Smoothing was not saved: " + result.error)
+            else:
+                self.settings_widget.save_completed(self.settings, result.error)
             self.logger.error("Settings save failed: %s", result.error)
             return
         self.settings = result.value
-        self.settings_widget.save_completed(self.settings)
+        if self._strength_save_pending:
+            self._strength_save_pending = False
+            self.settings_widget._settings = self.settings
+            self.dashboard.strength_feedback.setText("Smoothing saved for the next stabilization session.")
+        else:
+            self.settings_widget.save_completed(self.settings)
         self.dashboard.minimize_to_tray = self.settings.minimize_to_tray
         self.logger.setLevel(getattr(logging, self.settings.log_level))
         config_directory = self.settings_store.path.parent
@@ -339,8 +369,17 @@ class DesktopApplication(QObject):
         worker.deleteLater()
         self._finish_shutdown_if_idle()
 
+    def _finish_exit_after_install(self):
+        if self._exit_after_install:
+            self._exit_after_install = False
+            self.request_exit()
+
     def request_exit(self) -> None:
         if self._exit_requested:
+            return
+        if self.model_widget.worker is not None:
+            self._exit_after_install = True
+            self.model_widget.cancel_install()
             return
         self._exit_requested = True
         if not self._stop_global_shortcuts():

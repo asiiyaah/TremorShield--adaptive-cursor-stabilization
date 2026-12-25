@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -19,7 +19,6 @@ from .workers import DesktopTaskResult, DesktopTaskWorker
 
 
 class ProfilesWidget(QWidget):
-    profileChanged = Signal(str, str)
 
     def __init__(self, service: ProfileService, parent=None, *, confirm_reset=None):
         super().__init__(parent)
@@ -126,13 +125,10 @@ class ProfilesWidget(QWidget):
             loaded = self.service.pending_profile
             profile_id = loaded.profile.profile_id if loaded and loaded.profile else ""
             self.status.setText(f"Profile {profile_id!r} applied to the disabled filtering pipeline. Filtering remains unchanged.")
-            if profile_id:
-                self.profileChanged.emit(profile_id, "applied")
         elif result.action == "reset":
             self._loaded_profile_id = None
             self.apply_button.setEnabled(False)
             self.status.setText("Personalization reset to backend defaults. Filtering was not activated.")
-            self.profileChanged.emit("", "reset")
 
     def _populate(self, entries: tuple[ProfileListEntry, ...]) -> None:
         selected = self._selected_id()

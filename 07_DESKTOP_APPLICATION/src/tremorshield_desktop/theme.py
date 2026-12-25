@@ -10,7 +10,7 @@ QWidget {
     background: #0b1320;
     color: #e8eef6;
     font-family: "Segoe UI";
-    font-size: 10pt;
+    font-size: 11pt;
 }
 QMainWindow, QTabWidget::pane { background: #0b1320; border: 0; }
 QTabBar::tab {
@@ -155,11 +155,14 @@ QScrollArea { background: transparent; border: 0; }
 QScrollBar:vertical { background: #101b29; width: 11px; margin: 2px; border-radius: 5px; }
 QScrollBar::handle:vertical { background: #41566c; min-height: 24px; border-radius: 5px; }
 QToolTip { background: #172638; color: #f5f8fc; border: 1px solid #597187; padding: 5px; }
+QPushButton:focus, QLineEdit:focus, QComboBox:focus, QListWidget:focus,
+QCheckBox:focus, QSlider:focus { border: 2px solid #61e8dc; }
+QTabBar::tab:focus { border: 2px solid #61e8dc; }
 QMessageBox { background: #111d2c; }
 """
 
 
 def apply_application_theme(application) -> None:
     """Apply consistent typography, contrast, controls, and card surfaces."""
-    application.setFont(QFont("Segoe UI", 10))
+    application.setFont(QFont("Segoe UI", 11))
     application.setStyleSheet(_STYLESHEET)

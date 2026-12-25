@@ -42,6 +42,12 @@ class AboutWidget(QWidget):
         layout.addWidget(icon)
         layout.addWidget(title)
         layout.addWidget(version)
+        help_text = QLabel(
+            "Use the Overview toggle or Ctrl + Alt + S to turn stabilization on. "
+            "Use Ctrl + Alt + D to turn it off. Emergency bypass immediately "
+            "returns to raw mouse input. Model installation is optional.", self)
+        help_text.setWordWrap(True)
         layout.addWidget(purpose)
+        layout.addWidget(help_text)
         layout.addWidget(state)
         layout.addStretch(1)

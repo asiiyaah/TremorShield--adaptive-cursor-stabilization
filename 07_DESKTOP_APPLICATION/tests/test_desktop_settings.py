@@ -114,8 +114,6 @@ class DesktopSettingsTests(unittest.TestCase):
         ))
         self.assertFalse(hasattr(widget, "filter_mode"))
         self.assertEqual(widget.strength_value.text(), "Smoother")
-        self.assertIn("Ctrl + Alt + S", widget.shortcut_info.text())
-        self.assertIn("Ctrl + Alt + D", widget.shortcut_info.text())
         self.assertFalse(hasattr(widget, "ml_installation"))
         self.assertFalse(widget.findChild(QWidget, "downloadModel"))
 
@@ -138,10 +136,9 @@ class DesktopSettingsTests(unittest.TestCase):
             [group.title() for group in groups],
             [
                 "Application behavior",
-                "Automatic stabilization preferences",
-                "Machine learning context setup",
                 "Storage and profile location",
                 "Notifications",
+                "Saved profiles",
             ],
         )
         previous_bottom = -1

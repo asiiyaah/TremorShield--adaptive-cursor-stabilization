@@ -86,8 +86,12 @@ class SettingsWidget(QWidget):
         self.minimize_to_tray.setToolTip("The app remains available from its system tray icon.")
         behavior_layout.addWidget(self.minimize_to_tray)
 
-        stabilization_group = QGroupBox("Automatic stabilization preferences", content)
+        stabilization_group = QGroupBox("Smoothing preference", content)
+        self.stabilization_group = stabilization_group
+        stabilization_group.setParent(None)
+        stabilization_group.hide()
         stabilization_layout = self._section_layout(stabilization_group)
+        self.stabilization_layout = stabilization_layout
         filtering_info = QLabel(
             "TREMORSHIELD selects its context-aware adaptive filter automatically whenever stabilization is on.",
             stabilization_group,
@@ -179,27 +183,9 @@ class SettingsWidget(QWidget):
         logging_note.setVisible(developer_mode)
         diagnostics_layout.addWidget(logging_note)
 
-        ml_group = QGroupBox("Machine learning context setup", content)
-        ml_layout = self._section_layout(ml_group)
-        self.ml_status = QLabel("Model not configured", ml_group)
-        self.ml_status.setObjectName("modelLifecycleStatus")
-        self.ml_message = QLabel(
-            "ML context detection is not active. Motion-feature context fallback remains in use.",
-            ml_group,
-        )
-        self.ml_message.setWordWrap(True)
-        self.ml_message.setObjectName("mutedText")
-        self.shortcut_info = QLabel(
-            "Keyboard shortcuts\nCtrl + Alt + S: Turn stabilization ON\n"
-            "Ctrl + Alt + D: Turn stabilization OFF",
-            ml_group,
-        )
-        self.shortcut_info.setObjectName("mutedText")
-        ml_layout.addWidget(self.ml_status)
-        ml_layout.addWidget(self.ml_message)
-        ml_layout.addWidget(self.shortcut_info)
-
-        for group in (behavior_group, stabilization_group, ml_group, storage_group, diagnostics_group):
+        self.profile_section = QGroupBox("Saved profiles", content)
+        self.profile_layout = self._section_layout(self.profile_section)
+        for group in (behavior_group, storage_group, diagnostics_group, self.profile_section):
             group.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
             sections.addWidget(group)
         sections.addStretch(1)
@@ -247,20 +233,12 @@ class SettingsWidget(QWidget):
         self.profile_directory.setText(settings.profile_directory or "")
         self.log_level.setCurrentText(settings.log_level)
 
-    def set_ml_status(self, status: str, message: str | None = None) -> None:
-        labels = {
-            "not_configured": "Model not configured",
-            "not_available": "Model unavailable",
-            "downloading": "Model downloading",
-            "verifying": "Verifying model integrity",
-            "loading": "Loading model",
-            "ready": "Model ready",
-            "verification_failed": "Model verification failed",
-            "error": "Model setup error",
-        }
-        self.ml_status.setText(labels.get(status, "Model unavailable"))
-        if message:
-            self.ml_message.setText(message)
+    def set_profiles_widget(self, widget):
+        self.profile_layout.addWidget(widget)
+
+    def show_profiles(self, widget):
+        self.scroll_area.ensureWidgetVisible(self.profile_section)
+        widget.profile_list.setFocus()
 
     def candidate(self) -> AppSettings:
         profile_directory = self.profile_directory.text().strip() or None

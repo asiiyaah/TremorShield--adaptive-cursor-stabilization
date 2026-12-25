@@ -32,14 +32,14 @@ class CleanupTests(unittest.TestCase):
                     runtime_factory=lambda: self.fail("Runtime must remain unstarted"))
                 try:
                     tabs = [desktop.dashboard.tabs.tabText(i) for i in range(desktop.dashboard.tabs.count())]
-                    self.assertEqual(tabs, ["Overview", "Profiles", "Settings"] +
-                                     (["Diagnostics"] if dev else []) + ["About"])
+                    self.assertEqual(tabs, ["Overview", "Settings", "ML Model"] +
+                                     (["Diagnostics"] if dev else []) + ["Help / About"])
                     self.assertEqual(desktop.tray.diagnostics_action.isVisible(), dev)
                     self.assertFalse(hasattr(desktop.tray, "calibration_action"))
                     self.assertEqual(desktop.settings.filter_strength, 72)
                     self.assertIsNone(desktop.runtime_controller.runtime)
-                    desktop.tray.profiles_action.trigger()
-                    self.assertEqual(desktop.dashboard.tabs.currentWidget(), desktop.profiles_widget)
+                    desktop.open_profiles()
+                    self.assertEqual(desktop.dashboard.tabs.currentWidget(), desktop.settings_widget)
                     desktop.tray.settings_action.trigger()
                     self.assertEqual(desktop.dashboard.tabs.currentWidget(), desktop.settings_widget)
                     desktop.settings_store.save(desktop.settings)
@@ -50,6 +50,36 @@ class CleanupTests(unittest.TestCase):
                     desktop.dashboard.hide()
                     desktop.close_logging()
                     self.qt.processEvents()
+
+    def test_optional_setup_and_overview_strength_persistence(self):
+        from time import monotonic, sleep
+        with tempfile.TemporaryDirectory() as folder:
+            store = SettingsStore(Path(folder) / "settings.json")
+            desktop = DesktopApplication(self.qt, settings_store=store, developer_mode=False,
+                shortcut_source_factory=lambda _: None,
+                runtime_factory=lambda: self.fail("Runtime must remain unstarted"))
+            try:
+                self.assertTrue(desktop.dashboard.isVisible())
+                desktop.onboarding_dialog.model_button.click()
+                self.assertIsNone(desktop.onboarding_dialog)
+                self.assertTrue(store.load().onboarding_completed)
+                self.assertEqual(desktop.dashboard.tabs.currentWidget(), desktop.model_widget)
+                self.assertFalse(desktop.model_widget.install.isEnabled())
+                desktop.settings_widget.filter_strength.setValue(73)
+                desktop.save_strength(73)
+                deadline = monotonic() + 3
+                while desktop._settings_worker is not None and monotonic() < deadline:
+                    self.qt.processEvents()
+                    sleep(.005)
+                self.assertEqual(store.load().filter_strength, 73)
+                self.assertIn("saved", desktop.dashboard.strength_feedback.text())
+                self.assertIsNone(desktop.runtime_controller.runtime)
+            finally:
+                desktop._runtime_health_timer.stop()
+                desktop.tray.hide()
+                desktop.dashboard.hide()
+                desktop.close_logging()
+                self.qt.processEvents()
 
     def test_saved_profile_controls_remain_available(self):
         from time import monotonic, sleep

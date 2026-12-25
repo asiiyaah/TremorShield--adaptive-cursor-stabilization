@@ -4,17 +4,17 @@
 Provide the user-facing Windows tray application.
 
 ## Current status
-The dashboard provides Overview, Profiles, Settings and About. Technical
+The dashboard provides Overview, Settings, ML Model and Help / About. Technical
 Diagnostics are available with `TREMORSHIELD_DEV_DIAGNOSTICS=1`. Startup is
 OFF. Closing the dashboard hides the tray application by default. Explicit
 Exit shuts down. Startup registration is opt-in.
 
-The desktop no longer collects calibration data. Existing profiles remain
+The desktop no longer collects calibration data. Existing profiles in Settings remain
 available for explicit loading, application while filtering is off or
 bypassed, and reset. The default runtime uses its built-in parameters.
 Profile files are preserved in their existing format and location.
 
-On first launch, the welcome screen explains planned ML context detection and the current unavailable model state. Continuing records the acknowledgement and opens the dashboard. Later launches skip the welcome. The application never downloads a model automatically; the release deployment configuration is intentionally unset. Until an approved model and feature-window integration exist, interaction context uses the motion-feature fallback and ML is not active.
+On first launch, the dashboard opens immediately with a nonmodal welcome. Continue or open optional model setup to dismiss it. Later launches skip the welcome. The application never downloads a model automatically; the release deployment configuration is intentionally unset. Until an approved model and feature-window integration exist, interaction context uses the motion-feature fallback and ML is not active.
 
 When enabled, stabilization always uses automatic context-aware adaptive filtering. Users do not select the internal Kalman or EMA implementations. The Smoothing preference adjusts bounded base process and measurement noise: lower settings favor responsiveness and higher settings favor smoothing. It is not a percentage of tremor reduction. Legacy saved `filter_mode` values are ignored; other settings remain loadable.
 

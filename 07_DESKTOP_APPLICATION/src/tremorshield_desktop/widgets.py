@@ -134,7 +134,7 @@ class DashboardWindow(QMainWindow, _StatusView):
     activateRequested = Signal()
     deactivateRequested = Signal()
     bypassRequested = Signal()
-    profilesRequested = Signal()
+    strengthSaveRequested = Signal(int)
     diagnosticsRequested = Signal()
 
     def __init__(self, parent=None):
@@ -154,7 +154,7 @@ class DashboardWindow(QMainWindow, _StatusView):
         layout.setSpacing(12)
         title = QLabel("TREMORSHIELD", overview)
         title.setObjectName("brandTitle")
-        subtitle = QLabel("Context-aware cursor stabilization", overview)
+        subtitle = QLabel("Cursor stabilization", overview)
         subtitle.setObjectName("brandSubtitle")
 
         header = QVBoxLayout()
@@ -200,28 +200,14 @@ class DashboardWindow(QMainWindow, _StatusView):
         self.mouse_input_value = self._make_status_indicator(system_layout, "Mouse input")
         self.kalman_value = self._make_status_indicator(system_layout, "Adaptive Kalman filter")
         self.context_value = self._make_status_indicator(system_layout, "Interaction context")
-        self.ml_summary = QLabel("ML model: Not configured · Context source: motion-feature fallback", overview)
+        self.ml_summary = QLabel("ML model: Not configured · Basic stabilization available · ML assistance inactive", overview)
         self.ml_summary.setObjectName("mlAvailabilitySummary")
         self.ml_summary.setWordWrap(True)
 
-        profile_section = QWidget(overview)
-        self.profile_section = profile_section
-        profile_row = QHBoxLayout(profile_section)
-        profile_row.setContentsMargins(2, 4, 2, 4)
-        profile_copy = QVBoxLayout()
-        profile_copy.setSpacing(2)
-        profile_heading = QLabel("PROFILE", profile_section)
-        profile_heading.setObjectName("eyebrow")
-        self.profile_value = QLabel("No profile selected", profile_section)
-        self.profile_value.setObjectName("profileName")
-        profile_copy.addWidget(profile_heading)
-        profile_copy.addWidget(self.profile_value)
-        profile_row.addLayout(profile_copy)
-        profile_row.addStretch(1)
-        self.profiles_button = QPushButton("View profiles", overview)
-        self.profiles_button.setObjectName("secondaryAction")
-        self.profiles_button.clicked.connect(self.profilesRequested.emit)
-        profile_row.addWidget(self.profiles_button)
+        self.strength_feedback = QLabel("", overview)
+        self.strength_feedback.setWordWrap(True)
+        self.shortcuts = QLabel('Keyboard shortcuts\nCtrl + Alt + S — Turn on\nCtrl + Alt + D — Turn off', overview)
+        self.shortcuts.setWordWrap(True)
 
         actions = QHBoxLayout()
         self.diagnostics_button = QPushButton("Diagnostics", overview)
@@ -239,11 +225,9 @@ class DashboardWindow(QMainWindow, _StatusView):
         layout.addWidget(status_card)
         layout.addWidget(system_status)
         layout.addWidget(self.ml_summary)
-        separator = QFrame(overview)
-        separator.setObjectName("overviewSeparator")
-        separator.setFrameShape(QFrame.Shape.HLine)
-        layout.addWidget(separator)
-        layout.addWidget(profile_section)
+        self.overview_layout = layout
+        layout.addWidget(self.strength_feedback)
+        layout.addWidget(self.shortcuts)
         layout.addLayout(actions)
         layout.addStretch(1)
 
@@ -298,12 +282,21 @@ class DashboardWindow(QMainWindow, _StatusView):
     def set_developer_mode(self, enabled: bool) -> None:
         """Keep technical health details out of the ordinary overview."""
         self.system_status.setVisible(enabled)
-        self.ml_summary.setVisible(enabled)
         self.diagnostics_button.setVisible(enabled)
 
-    def set_profiles_widget(self, widget: QWidget) -> None:
+    def set_model_widget(self, widget):
         if self.tabs.indexOf(widget) < 0:
-            self.tabs.addTab(widget, "Profiles")
+            self.tabs.addTab(widget, "ML Model")
+
+    def set_strength_controls(self, settings_widget):
+        group = settings_widget.stabilization_group
+        group.setParent(self.overview_content)
+        self.overview_layout.insertWidget(4, group)
+        button = QPushButton("Save smoothing", group)
+        button.setMinimumHeight(44)
+        button.clicked.connect(lambda: self.strengthSaveRequested.emit(settings_widget.filter_strength.value()))
+        settings_widget.stabilization_layout.addWidget(button)
+        group.show()
 
     def set_settings_widget(self, widget: QWidget) -> None:
         if self.tabs.indexOf(widget) < 0:
@@ -315,14 +308,11 @@ class DashboardWindow(QMainWindow, _StatusView):
 
     def set_about_widget(self, widget: QWidget) -> None:
         if self.tabs.indexOf(widget) < 0:
-            self.tabs.addTab(widget, "About")
+            self.tabs.addTab(widget, "Help / About")
 
 
-    def open_profiles(self) -> None:
-        for index in range(self.tabs.count()):
-            if self.tabs.tabText(index) == "Profiles":
-                self.tabs.setCurrentIndex(index)
-                break
+    def open_model(self):
+        self._open_tab("ML Model")
 
     def open_settings(self) -> None:
         self._open_tab("Settings")
@@ -331,19 +321,13 @@ class DashboardWindow(QMainWindow, _StatusView):
         self._open_tab("Diagnostics")
 
     def open_about(self) -> None:
-        self._open_tab("About")
+        self._open_tab("Help / About")
 
     def _open_tab(self, title: str) -> None:
         for index in range(self.tabs.count()):
             if self.tabs.tabText(index) == title:
                 self.tabs.setCurrentIndex(index)
                 break
-
-    def set_profile_summary(self, profile_id: str, status: str) -> None:
-        if status == "reset":
-            self.profile_value.setText("Default profile")
-        elif profile_id:
-            self.profile_value.setText(profile_id)
 
     def set_runtime_diagnostics(self, diagnostics) -> None:
         if diagnostics is None:
@@ -406,7 +390,7 @@ class DashboardWindow(QMainWindow, _StatusView):
             "verification_failed": "Verification failed",
             "error": "Setup error",
         }.get(status, "Unavailable")
-        self.ml_summary.setText(f"ML model: {display} · Context source: {context_source}")
+        self.ml_summary.setText(f"ML model: {display} · Basic stabilization available · ML assistance inactive")
 
     def _toggle(self) -> None:
         if self._snapshot.status == RuntimeStatus.ON:

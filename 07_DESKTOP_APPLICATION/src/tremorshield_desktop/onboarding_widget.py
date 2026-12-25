@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QVBoxLayout
 
 class FirstLaunchDialog(QDialog):
     continueRequested = Signal()
+    modelSetupRequested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -24,9 +25,7 @@ class FirstLaunchDialog(QDialog):
         subtitle = QLabel("Context-aware cursor stabilization for Windows.", self)
         subtitle.setObjectName("brandSubtitle")
         explanation = QLabel(
-            "A future machine learning model will identify interaction context and help the "
-            "adaptive Kalman filter adjust its behavior. The model is not configured or active "
-            "in this version; stabilization currently uses motion-feature context fallback.",
+            "Basic stabilization is available now. Model setup is optional.",
             self,
         )
         explanation.setWordWrap(True)
@@ -35,7 +34,7 @@ class FirstLaunchDialog(QDialog):
         self.model_status = QLabel("Model not configured", self)
         self.model_status.setObjectName("modelLifecycleStatus")
         self.model_message = QLabel(
-            "ML model installation will be available in a future update.",
+            "Model setup is available from the dashboard.",
             self,
         )
         self.model_message.setWordWrap(True)
@@ -44,7 +43,10 @@ class FirstLaunchDialog(QDialog):
         self.error.setObjectName("settingsStatus")
         self.error.setWordWrap(True)
 
-        self.continue_button = QPushButton("Continue", self)
+        self.model_button = QPushButton("Open model setup", self)
+        self.model_button.setMinimumHeight(44)
+        self.model_button.clicked.connect(self.modelSetupRequested.emit)
+        self.continue_button = QPushButton("Continue to dashboard", self)
         self.continue_button.setObjectName("primaryAction")
         self.continue_button.setMinimumHeight(44)
         self.continue_button.clicked.connect(self.continueRequested.emit)
@@ -58,6 +60,7 @@ class FirstLaunchDialog(QDialog):
         layout.addWidget(self.model_message)
         layout.addWidget(self.error)
         layout.addStretch(1)
+        layout.addWidget(self.model_button)
         layout.addWidget(self.continue_button)
 
     def set_model_status(self, status: str, message: str | None = None) -> None:
@@ -78,10 +81,9 @@ class FirstLaunchDialog(QDialog):
     def set_save_error(self, message: str) -> None:
         self.error.setText(message)
 
-    def closeEvent(self, event) -> None:
-        # The welcome acknowledgement is completed only through Continue.
+    def closeEvent(self, event):
         event.ignore()
+        self.continueRequested.emit()
 
-    def reject(self) -> None:
-        # Escape cannot silently bypass the onboarding acknowledgement.
-        return
+    def reject(self):
+        self.continueRequested.emit()

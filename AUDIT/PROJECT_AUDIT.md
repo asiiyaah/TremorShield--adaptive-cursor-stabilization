@@ -420,3 +420,64 @@ covering refresh, load, apply and reset without starting the runtime.
 Legacy settings with unknown calibration fields were tested. Source and
 packaging references to the removed desktop modules were checked. Native
 mouse output, hooks and tray behavior were not exercised by these tests.
+
+## Desktop cleanup Phase B
+
+### Navigation and behavior
+
+The previous Overview, Profiles, Settings and About tabs are now Overview,
+Settings, ML Model and Help / About. Developer Diagnostics remains a separate
+tab only when TREMORSHIELD_DEV_DIAGNOSTICS=1. The tray profile entry was
+removed. Existing profile controls are embedded in Settings. Overview retains
+the stabilization toggle, bypass, current state, ML availability, the
+existing smoothing slider with an explicit Save action, and shortcuts.
+Smoothing still uses the same persisted value and next-session mapping.
+
+Saved profiles contain personalized initialization, base noise and policy
+parameters. The default runtime does not require them. Multiple profiles
+can represent distinct existing personalization choices. Loading, applying
+while off or bypassed, and resetting remain available. No profile files
+were deleted or migrated. Further removal of profiles would remove an
+optional runtime capability and requires approval.
+
+Settings retains startup, tray behavior, notifications, profile directory,
+profile controls, save and defaults. Log detail remains developer-only.
+The first-launch welcome is nonmodal and the dashboard opens immediately.
+Users can continue to basic stabilization or open optional model setup.
+Existing onboarding settings remain compatible.
+
+### Model installation and accessibility
+
+The ML Model page displays lifecycle status, progress and failure details.
+Explicit install/retry uses the existing verified model manager on a
+background worker. Cancellation is supported and exit waits for the
+worker to finish. No download is possible while deployment is unset.
+Verified files do not imply active ML inference. Basic stabilization remains
+available throughout. No model is loaded by this page.
+
+The existing dark palette and branding are retained. Text size and visible
+keyboard focus were strengthened. Primary actions have larger targets.
+Overview, Settings and model content support scrolling. State and errors
+have text labels in addition to color. Native keyboard traversal, screen
+readers, display scaling and contrast still require manual validation.
+
+### Files and verification
+
+Updated application composition, dashboard, tray, settings, profile view,
+onboarding, About, theme and the project audit. Added model_widget.py and
+focused model installation tests. Updated navigation, settings and cleanup
+tests. No filter, feature schema, model artifact or training data changed.
+Offscreen tests use fake downloads and runtimes and do not exercise native
+cursor output.
+
+Phase B verification passed 109 distinct focused tests, including 29
+application lifecycle tests, model installation with fake downloads,
+profile compatibility, settings persistence, shortcut and tray controls,
+resize checks, and ML infrastructure regressions. The final status wording
+and cancellation changes were rechecked with focused tests.
+
+Modified desktop files are application.py, widgets.py, settings_widget.py,
+profiles_widget.py, onboarding_widget.py, about_widget.py, tray.py and
+theme.py. Added model_widget.py. Updated test_desktop_application.py,
+test_desktop_cleanup.py and test_desktop_settings.py, and added
+test_model_widget.py. Updated the desktop README and this audit.

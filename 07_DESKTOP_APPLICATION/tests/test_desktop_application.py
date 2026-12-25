@@ -150,7 +150,7 @@ class DesktopApplicationTests(unittest.TestCase):
         self.assertTrue(all(not make_status_icon(state).isNull() for state in RuntimeStatus))
         self.assertTrue(self.shortcut_sources[0].started)
         self.assertIn("ML model: Not configured", self.desktop.dashboard.ml_summary.text())
-        self.assertIn("motion-feature fallback", self.desktop.dashboard.ml_summary.text())
+        self.assertIn("ML assistance inactive", self.desktop.dashboard.ml_summary.text())
 
     def test_first_launch_welcome_persists_continue_and_skips_on_next_launch(self):
         temp = tempfile.TemporaryDirectory()
@@ -165,9 +165,9 @@ class DesktopApplicationTests(unittest.TestCase):
         self.addCleanup(lambda: (first.tray.hide(), first.dashboard.hide(), first.close_logging()))
         self.assertIsNotNone(first.onboarding_dialog)
         self.assertTrue(first.onboarding_dialog.isVisible())
-        self.assertFalse(first.dashboard.isVisible())
+        self.assertTrue(first.dashboard.isVisible())
         self.assertIn("Model not configured", first.onboarding_dialog.model_status.text())
-        self.assertIn("future update", first.onboarding_dialog.model_message.text())
+        self.assertIn("optional", first.onboarding_dialog.model_message.text())
         self.assertFalse(store.load().onboarding_completed)
         first.onboarding_dialog.continue_button.click()
         self.assertTrue(store.load().onboarding_completed)
@@ -384,14 +384,14 @@ class DesktopApplicationTests(unittest.TestCase):
                 self.assertEqual(dashboard.overview_scroll.horizontalScrollBar().maximum(), 0)
                 for first, second in (
                     (dashboard.status_card, dashboard.system_status),
-                    (dashboard.system_status, dashboard.profile_section),
-                    (dashboard.profile_section, dashboard.bypass_button),
+                    (dashboard.strength_feedback, dashboard.shortcuts),
+                    (dashboard.shortcuts, dashboard.bypass_button),
                 ):
                     self.assertFalse(first.geometry().intersects(second.geometry()))
 
     def test_overview_navigation_buttons_open_profiles_and_diagnostics(self):
-        self.desktop.dashboard.profiles_button.click()
-        self.assertEqual(self.desktop.dashboard.tabs.tabText(self.desktop.dashboard.tabs.currentIndex()), "Profiles")
+        self.desktop.open_profiles()
+        self.assertEqual(self.desktop.dashboard.tabs.tabText(self.desktop.dashboard.tabs.currentIndex()), "Settings")
         self.desktop.dashboard.tabs.setCurrentIndex(0)
         self.desktop.dashboard.diagnostics_button.click()
         self.assertEqual(self.desktop.dashboard.tabs.tabText(self.desktop.dashboard.tabs.currentIndex()), "Diagnostics")
@@ -569,7 +569,7 @@ class DesktopApplicationTests(unittest.TestCase):
             object_names,
             {
                 "trayActivate", "trayDeactivate", "trayBypass", "trayDashboard",
-                "trayProfiles", "traySettings", "trayDiagnostics", "trayAbout", "trayExit",
+                "traySettings", "trayDiagnostics", "trayAbout", "trayExit",
             },
         )
 
