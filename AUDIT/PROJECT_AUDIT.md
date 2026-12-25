@@ -681,3 +681,47 @@ measured 0.767 seconds to load, 150392832 to 374587392 bytes of working set,
 0.349 seconds for the first probability call, and 111.0 ms mean, 111.2 ms
 median, 117.3 ms p95 and 123.8 ms maximum over 30 warm calls. Throughput was
 9.01 windows per second. Timings vary between runs.
+
+## Phase 3.3 runtime reliability
+
+The local startup path hashed the artifact three times before loading. It also
+accepted feature requests during loading, and the diagnostic counted startup
+against its activity duration. The legacy dropped count represented replacement
+of a pending inference request, including during startup. It did not measure
+raw mouse loss. The previous aggregate rejection and expiry counters cannot
+establish the causes of the reported native counts retrospectively.
+
+The local inference path now verifies the pinned artifact once immediately
+before loading. Feature intake starts only when inference is ready. The
+diagnostic reports startup stages and uses a separate startup timeout and
+activity timer. Queues remain bounded and raw overflow stops observation so
+that windows cannot cross lost events. Separate counters record raw loss,
+feature replacement, pending inference replacement and expiry before or after
+inference. Feature rejection counts distinguish insufficient events,
+insufficient duration, skipped history, invalid features and missing values.
+Event discontinuities are counted separately.
+
+One local run without native hooks measured 5.43 s to readiness, including
+0.98 s for integrity, 0.021 s for dependency checks, 0.00002 s for the local
+contract check, 4.43 s for imports and deserialization, and 0.00012 s for
+model compatibility checks. Worker initialization was under 0.002 s.
+The first inference took 0.240 s with negligible queue wait. These are local
+measurements and do not establish native startup timing. Import costs and
+repeated hashing explain additional startup work. Native scheduling and CPU
+contention remain possible contributors to the reported latency spikes.
+
+All event and inference timestamps use monotonic seconds. Window timestamps
+refer to the scheduled window end, and freshness includes time before submission,
+queue wait and inference. The 0.5 s threshold is unchanged. A result may expire
+before inference, after inference, or after publication. Diagnostic timing
+statistics retain the most recent 4096 samples. Published expiry observations
+are sampled by the diagnostic and may miss intermediate predictions.
+
+Controlled event sequences with the actual authorized forest produced four
+expected predictions for each of Navigation, Clicking, Dragging and Idle.
+The Idle sequence contained stationary move records. A completely stationary
+native mouse may emit no events and therefore cannot close new windows.
+Button press and release history represents dragging during movement.
+The focused suites passed 48 tests, including actual-model tests. A broad
+desktop run was stopped during unrelated UI tests and was not completed.
+Native Windows verification remains pending.

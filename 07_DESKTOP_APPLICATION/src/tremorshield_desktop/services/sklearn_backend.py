@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from contextlib import nullcontext
 from importlib import metadata
 import json
 import math
@@ -88,12 +89,23 @@ class SklearnPipelineBackend:
         self._sequence = 0
 
     def load(self, bundle):
-        self.manager.verify_bundle(bundle)
-        check_runtime(bundle.deployment)
-        contract = PipelineContract.read(bundle)
-        import joblib
-        from sklearn.pipeline import Pipeline
-        pipeline = joblib.load(bundle.artifact_path)
+        stage = self.metrics.stage if getattr(self, "metrics", None) else lambda name: nullcontext()
+        with stage("artifact_integrity"):
+            self.manager.verify_bundle(bundle)
+        with stage("dependency_verification"):
+            check_runtime(bundle.deployment)
+        with stage("manifest_validation"):
+            contract = PipelineContract.read(bundle)
+        with stage("model_deserialization"):
+            import joblib
+            from sklearn.pipeline import Pipeline
+            pipeline = joblib.load(bundle.artifact_path)
+        with stage("model_compatibility"):
+            self._validate_pipeline(pipeline, contract, bundle, Pipeline)
+        self._pipeline, self._bundle, self._contract = pipeline, bundle, contract
+        self._sequence = 0
+
+    def _validate_pipeline(self, pipeline, contract, bundle, Pipeline):
         expected = ["SimpleImputer"] + (["StandardScaler"] if contract.scaled else []) + [contract.estimator]
         if not isinstance(pipeline, Pipeline) or [type(step).__name__ for _, step in pipeline.steps] != expected:
             raise ModelUnavailableError("Loaded pipeline steps differ from approved metadata.")
@@ -109,8 +121,6 @@ class SklearnPipelineBackend:
             if (forest.n_estimators != 300 or forest.random_state != 42
                 or forest.class_weight != "balanced_subsample"):
                 raise ModelUnavailableError("Local forest parameters differ from the approved run.")
-        self._pipeline, self._bundle, self._contract = pipeline, bundle, contract
-        self._sequence = 0
 
     def predict(self, features: FeatureVector):
         if self._pipeline is None:

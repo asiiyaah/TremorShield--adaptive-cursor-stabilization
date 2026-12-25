@@ -624,3 +624,30 @@ measured 0.767 seconds to load, 150392832 to 374587392 bytes of working set,
 0.349 seconds for the first probability call, and 111.0 ms mean, 111.2 ms
 median, 117.3 ms p95 and 123.8 ms maximum over 30 warm calls. Throughput was
 9.01 windows per second. Timings vary between runs.
+
+## Phase 3.3 experimental reliability
+
+The passive diagnostic starts its activity duration after model readiness.
+Run from the repository root with one monitor
+
+    .\.venv\Scripts\python.exe .\scripts\experimental_inference.py --experimental-inference --seconds 120 --startup-timeout 60 --guided
+
+Follow the announced Navigation, Clicking, Dragging and Idle periods. Allow
+time for the 500 ms windows to transition between activities. The final
+summary counts completed and published predictions by class, replacements,
+rejections and expirations. Periodic lines show the latest fresh prediction.
+The startup timeout bounds the diagnostic wait. A deserialization already
+running on the worker cannot be forcibly interrupted safely.
+
+Local loading verifies the pinned artifact immediately before deserialization.
+No feature requests are queued before readiness. Raw event loss stops the
+observer, while pending feature and inference windows use bounded latest-only
+queues. The original freshness threshold and feature schema are unchanged.
+Live event silence cannot generate new idle windows because the training
+pipeline uses event records. Stationary records in a controlled test validate
+the feature representation only.
+
+The actual-model controlled event test produced four expected predictions
+per context. The focused inference and feature suites passed 48 tests.
+Native live behavior, queue pressure and expiry still require a guided
+Windows run. Phase 4 remains pending.

@@ -6,6 +6,7 @@ viewport. Global desktop geometry alone is not evidence of training parity.
 from __future__ import annotations
 
 from collections import deque
+from collections import Counter
 from dataclasses import dataclass
 from importlib import import_module
 import math
@@ -75,7 +76,7 @@ class LiveFeatureBuffer:
     approved task-independent replacement for the training event vocabulary.
     """
     def __init__(self, frame: ViewportFrame, *, browser_double_click: bool,
-                 max_events: int = 8192):
+                 max_events: int = 8192, metrics=None):
         if not isinstance(frame, ViewportFrame) or not isinstance(browser_double_click, bool):
             raise TypeError("Explicit viewport and double-click policy required.")
         if max_events < 16:
@@ -84,7 +85,17 @@ class LiveFeatureBuffer:
         self.browser_double_click = browser_double_click
         self.max_events = max_events
         self.rejected_windows = 0
+        self.rejection_reasons = Counter()
+        self.metrics = metrics
         self.reset()
+
+    def reject(self, reason, amount=1):
+        self.rejected_windows += amount
+        self.rejection_reasons[reason] += amount
+        if self.metrics: self.metrics.count("window_rejected_" + reason, amount)
+
+    def discard_event(self, reason):
+        if self.metrics: self.metrics.count("event_discarded_" + reason)
 
     def reset(self):
         self.epoch = getattr(self, "epoch", 0) + 1
@@ -110,25 +121,31 @@ class LiveFeatureBuffer:
 
     def push(self, event) -> tuple[LiveWindow, ...]:
         if event.injected:
+            self.discard_event("injected")
             return ()
         t = event.timestamp_s
         if (self.last_time is not None and t <= self.last_time) or (
                 self.last_sequence is not None and event.sequence <= self.last_sequence):
             self.reset()
+            self.discard_event("invalid_timing_or_sequence")
             return ()
         if len(event.buttons) > 1:
             self.reset()
+            self.discard_event("multiple_buttons")
             return ()  # The training schema has only one generic held bit.
         try:
             x, y = self.frame.normalize(event.x_px, event.y_px)
         except ValueError:
             self.reset()
+            self.discard_event("outside_viewport")
             return ()
         if event.kind not in ("move", "left_down", "left_up", "right_down",
                               "right_up", "middle_down", "middle_up"):
             self.reset()
+            self.discard_event("unsupported_kind")
             return ()
         if self.origin is None and event.buttons and not event.kind.endswith("_down"):
+            self.discard_event("missing_press_history")
             return ()  # Cannot reconstruct a press that preceded capture.
         if self.origin is None:
             self.origin = t
@@ -138,6 +155,7 @@ class LiveFeatureBuffer:
         if len(self.rows) >= self.max_events:
             # Never silently coalesce events used by count and derivative features.
             self.reset()
+            self.discard_event("buffer_capacity")
             return ()
         kind = ("move" if event.kind == "move" else
                 "press" if event.kind.endswith("_down") else "release")
@@ -178,23 +196,33 @@ class LiveFeatureBuffer:
         result = []
         # Skip obsolete windows after a long idle gap without unbounded work.
         earliest = self.rows[0]["elapsed_sec"]
-        self.window_index = max(self.window_index, int(max(0, (earliest - width) / stride)))
+        next_index = max(self.window_index, int(max(0, (earliest - width) / stride)))
+        if next_index > self.window_index:
+            self.reject("incomplete_history", next_index - self.window_index)
+        self.window_index = next_index
         while self.window_index * stride + width <= elapsed:
             start = self.window_index * stride
             end = start + width
             self.window_index += 1
             lo, hi = np.searchsorted(times, [start, end], side="left")
             if hi - lo < _windows.MIN_EVENTS:
-                self.rejected_windows += 1
+                self.reject("insufficient_events")
                 continue
             if times[hi - 1] - times[lo] < _windows.MIN_WINDOW_DURATION_SEC:
-                self.rejected_windows += 1
+                self.reject("insufficient_duration")
                 continue
-            window = _features.extract_prepared_feature_window(
-                arrays, int(lo), int(hi), window_start_sec=start,
-                window_end_sec=end, coordinate_unit="viewport_fraction")
-            vector = FeatureVector(window.feature_schema_version, self.origin + end,
-                                   tuple(float(v) for v in window.values))
+            try:
+                window = _features.extract_prepared_feature_window(
+                    arrays, int(lo), int(hi), window_start_sec=start,
+                    window_end_sec=end, coordinate_unit="viewport_fraction")
+                vector = FeatureVector(window.feature_schema_version, self.origin + end,
+                                       tuple(float(v) for v in window.values))
+            except (ValueError, ArithmeticError):
+                self.reject("invalid_features")
+                continue
+            if not any(math.isfinite(v) for v in vector.values):
+                self.reject("all_features_missing")
+                continue
             result.append(LiveWindow(vector, self.origin + start, self.origin + end))
         return tuple(result)
 
@@ -216,7 +244,9 @@ class LiveFeatureWorker:
         self._generation = 0
         self._generation_lock = Lock()
         self.dropped_events = 0
+        self.metrics = buffer.metrics
         self.error = None
+        self.dropped_events = 0
 
     def start(self):
         if self._thread is not None and self._thread.is_alive():
@@ -244,8 +274,10 @@ class LiveFeatureWorker:
         with self._generation_lock:
             try:
                 self._input.put_nowait((self._generation, event))
+                if self.metrics: self.metrics.peak("raw_queue_peak", self._input.qsize())
             except Full:
                 self.dropped_events += 1
+                if self.metrics: self.metrics.count("raw_events_dropped")
                 self._generation += 1
 
     def latest(self):
@@ -292,9 +324,11 @@ class LiveFeatureWorker:
                 for window in windows:
                     if current != self._current_generation():
                         break
+                    if self.metrics: self.metrics.count("feature_windows_generated")
                     try:
                         self._output.put_nowait((current, window))
                     except Full:
+                        if self.metrics: self.metrics.count("feature_windows_replaced")
                         try:
                             self._output.get_nowait()
                         except Empty:

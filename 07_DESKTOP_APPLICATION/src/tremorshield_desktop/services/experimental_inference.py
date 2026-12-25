@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from threading import Event, Lock, Thread
 from time import perf_counter
+from contextlib import nullcontext
 
 from .inference_service import AsyncInferenceService
 from .live_features import LiveFeatureBuffer, LiveFeatureWorker, ViewportFrame
@@ -12,16 +13,17 @@ from .sklearn_backend import SklearnPipelineBackend
 
 
 class ExperimentalInference:
-    def __init__(self, manager: ModelManager, frame: ViewportFrame, *, ttl_s=0.5):
+    def __init__(self, manager: ModelManager, frame: ViewportFrame, *, ttl_s=0.5, metrics=None):
         if manager.deployment is None:
             raise ValueError("An approved deployment is required.")
         deployment = manager.deployment
-        self.features = LiveFeatureWorker(LiveFeatureBuffer(frame, browser_double_click=False))
+        self.metrics = metrics
+        self.features = LiveFeatureWorker(LiveFeatureBuffer(frame, browser_double_click=False, metrics=metrics))
         self.predictions = PredictionAdapter(model_version=deployment.model_version,
             feature_schema_version=deployment.feature_schema_version)
         self.inference = AsyncInferenceService(manager,
             lambda: SklearnPipelineBackend(manager, ttl_s=ttl_s), self.predictions,
-            max_window_age_s=ttl_s)
+            max_window_age_s=ttl_s, metrics=metrics)
         self._stop = Event()
         self._lock = Lock()
         self._thread = None
@@ -30,9 +32,12 @@ class ExperimentalInference:
     def start(self, *, allow_download=False):
         if self._thread is not None:
             raise RuntimeError("Create a new experimental session after stopping.")
-        self.features.start()
+        stage = self.metrics.stage if self.metrics else lambda name: nullcontext()
+        with stage("feature_worker_initialization"):
+            self.features.start()
         try:
-            self.inference.start(allow_download=allow_download)
+            with stage("worker_initialization"):
+                self.inference.start(allow_download=allow_download)
             self._thread = Thread(target=self._forward, name="TremorShieldObservation", daemon=True)
             self._thread.start()
         except Exception:
@@ -42,8 +47,10 @@ class ExperimentalInference:
 
     def offer(self, event):
         # Hook callback only enqueues; never consumes native input.
-        if not self._stop.is_set():
+        if not self._stop.is_set() and self.inference.ready:
             self.features.offer(event)
+        elif self.metrics:
+            self.metrics.count("raw_events_before_ready_or_stopped")
         return False
 
     def _forward(self):

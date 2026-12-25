@@ -16,6 +16,7 @@ from .ml_contract import (
 )
 from .model_manager import ModelManager
 from .prediction_adapter import PredictionAdapter
+from .local_model import LocalRFManager
 
 
 class InferenceState(str, Enum):
@@ -70,6 +71,7 @@ class AsyncInferenceService:
         *,
         clock: Callable[[], float] = perf_counter,
         max_window_age_s: float | None = None,
+        metrics=None,
     ) -> None:
         if not isinstance(model_manager, ModelManager):
             raise TypeError("model_manager must be ModelManager.")
@@ -86,6 +88,7 @@ class AsyncInferenceService:
             raise ValueError("max_window_age_s must be positive and finite.")
         self.max_window_age_s = max_window_age_s
         self.clock = clock
+        self.metrics = metrics
         self._queue: Queue[FeatureVector | None] = Queue(maxsize=1)
         self._lock = Lock()
         self._stopping = Event()
@@ -151,10 +154,14 @@ class AsyncInferenceService:
         if not isinstance(features, FeatureVector):
             raise TypeError("features must be FeatureVector.")
         with self._lock:
-            if self._state not in {InferenceState.LOADING, InferenceState.DOWNLOADING, InferenceState.READY}:
+            if self._state != InferenceState.READY:
+                if self.metrics: self.metrics.count("requests_before_ready_discarded")
                 return False
+            if self.metrics: self.metrics.count("inference_requests")
+            request = (features, self.clock())
             try:
-                self._queue.put_nowait(features)
+                self._queue.put_nowait(request)
+                if self.metrics: self.metrics.peak("inference_queue_peak", 1)
                 return True
             except Full:
                 pass
@@ -163,12 +170,17 @@ class AsyncInferenceService:
             except Empty:
                 pass
             try:
-                self._queue.put_nowait(features)
+                self._queue.put_nowait(request)
             except Full:
                 self._dropped_features += 1
                 return False
             self._dropped_features += 1
+            if self.metrics: self.metrics.count("pending_requests_replaced")
             return True
+
+    @property
+    def ready(self):
+        return self._ready.is_set() and self._state == InferenceState.READY and not self._stopping.is_set()
 
     def wait_until_ready(self, timeout_s: float) -> bool:
         """Test/support helper; desktop callers should observe snapshots instead."""
@@ -214,16 +226,18 @@ class AsyncInferenceService:
         failed = False
         try:
             self._set_state(InferenceState.LOADING)
-            bundle = self.model_manager.prepare(
-                allow_download=allow_download,
-                progress=self._on_download_progress,
-                cancel_event=self._stopping,
-            )
+            if isinstance(self.model_manager, LocalRFManager):
+                bundle = self.model_manager.bundle_for_verified_load(self._stopping)
+            else:
+                bundle = self.model_manager.prepare(allow_download=allow_download,
+                    progress=self._on_download_progress, cancel_event=self._stopping)
             if self._stopping.is_set():
                 return
             self._set_state(InferenceState.LOADING)
             backend = self.backend_factory()
-            self.model_manager.verify_bundle(bundle)
+            if self.metrics: backend.metrics = self.metrics
+            if not isinstance(self.model_manager, LocalRFManager):
+                self.model_manager.verify_bundle(bundle)
             backend.load(bundle)
             if self._stopping.is_set():
                 return
@@ -231,11 +245,12 @@ class AsyncInferenceService:
             self._ready.set()
             while not self._stopping.is_set():
                 try:
-                    features = self._queue.get(timeout=0.05)
+                    request = self._queue.get(timeout=0.05)
                 except Empty:
                     continue
-                if features is None:
+                if request is None:
                     break
+                features, queued_at = request
                 if features.feature_schema_version != bundle.deployment.feature_schema_version:
                     failed = True
                     self._set_error(
@@ -243,14 +258,19 @@ class AsyncInferenceService:
                     )
                     break
                 now = self.clock()
+                if self.metrics:
+                    self.metrics.sample("queue_wait", max(0, now - queued_at))
+                    self.metrics.sample("window_age_at_inference_start", now - features.window_end_s)
                 if self.max_window_age_s is not None:
                     if features.window_end_s > now or not any(math.isfinite(v) for v in features.values):
                         with self._lock:
                             self._invalid_windows += 1
+                        if self.metrics: self.metrics.count("invalid_timing_or_values")
                         continue
                     if now - features.window_end_s >= self.max_window_age_s:
                         with self._lock:
                             self._expired_windows += 1
+                        if self.metrics: self.metrics.count("expired_before_inference")
                         continue
                 try:
                     prediction = backend.predict(features)
@@ -264,15 +284,30 @@ class AsyncInferenceService:
                 if self._stopping.is_set():
                     break
                 finished = self.clock()
+                if self.metrics:
+                    self.metrics.count("completed_predictions")
+                    self.metrics.sample("inference_latency", max(0, finished - now))
+                    self.metrics.sample("prediction_age_at_completion", finished - features.window_end_s)
+                    if self._latency is None:
+                        self.metrics.sample("first_inference", finished - now)
+                    self.metrics.count("class_" + prediction.label.lower())
                 with self._lock:
                     if self._stopping.is_set():
                         break
                     self._latency = max(0.0, finished - now)
                     if self.max_window_age_s is not None and finished - features.window_end_s >= self.max_window_age_s:
                         self._expired_windows += 1
+                        if self.metrics: self.metrics.count("expired_after_inference")
                         continue
                     accepted = self.prediction_adapter.publish(prediction, now_s=finished)
                     self._confidence = getattr(prediction, "confidence", None) if accepted else None
+                    if self.metrics:
+                        if accepted:
+                            self.metrics.count("published_predictions")
+                            self.metrics.count("published_" + prediction.label.lower())
+                            self.metrics.sample("prediction_age_at_publication", finished - features.window_end_s)
+                        else:
+                            self.metrics.count("publication_rejected_" + self.prediction_adapter.status)
                     if not accepted:
                         self._invalid_windows += 1
                         self._error = self.prediction_adapter.last_error

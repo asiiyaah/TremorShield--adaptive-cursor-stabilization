@@ -47,6 +47,13 @@ class LocalRFManager(ModelManager):
         self.verify_bundle(bundle)
         return bundle
 
+    def bundle_for_verified_load(self, cancel_event):
+        """Construct a candidate for a backend that verifies immediately before loading."""
+        if cancel_event.is_set():
+            raise InterruptedError("Model preparation canceled.")
+        return VerifiedModelBundle(str(self.path.parent), str(self.path), self.deployment,
+                                   self.deployment.fingerprint)
+
     def verify_bundle(self, bundle):
         try:
             if (not isinstance(bundle, VerifiedModelBundle)
