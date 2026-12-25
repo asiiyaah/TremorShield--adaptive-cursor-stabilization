@@ -335,3 +335,77 @@ run prints only accepted closed windows. Stop early with Ctrl+C if needed.
 Phase 2.1 remains pending until native output is reviewed. Experimental
 model inference can be planned behind approval gates. Production activation
 remains blocked.
+
+## Phase 2.2 decision and Phase 3 gates
+
+The supplied native logs verify the single-monitor geometry and normalization
+calculation. Virtual normalization is approved for controlled single-monitor
+experiments. Multi-monitor and mixed-DPI native verification remain pending
+and do not block single-monitor experimental development. No classification
+accuracy has been established.
+
+The native candidate observer is diagnostic only. Browser double-click rows
+are task-dependent additional events. Keep native press/release semantics
+and the 46-feature schema unchanged until a labeled comparison establishes
+a defensible policy. Native inactivity produces no synthetic stationary
+samples. Insufficient windows are rejected, including stationary held
+periods without sufficient real events. A 2.8 s gap was observed between
+vector ends; its precise cause cannot be established from vectors alone.
+
+The diagnostic queue timing correction samples perf_counter after dequeue.
+Focused tests cover the snapshot ordering, candidate separation, coordinate
+handling, prediction expiry and fallback. Native verification of the timing
+correction remains pending. The original raw diagnostic files stay local.
+Use scripts/review_native_diagnostics.py to reproduce the log summaries.
+
+### Approved model requirements
+
+Phase 3 integration development can proceed behind explicit experimental
+gates. Loading remains blocked until an authorized owner approves a specific
+artifact and its provenance. No artifact was deserialized in this review.
+
+- Select a trusted joblib pipeline artifact and record its SHA-256, run ID,
+  training revision, feature and label schema versions, ordered feature
+  columns, class labels, dependency versions and evaluation provenance.
+  Pickle-based joblib files can execute code on load. A matching local
+  manifest hash alone does not establish trust.
+- The local run actual_final_windows_4model_actualFinalML has logistic
+  regression, KNN and SVM artifacts, with random forest absent. Its manifest
+  approval and provenance are unverified and its source revision was dirty.
+  The 46 feature names and order match the desktop contract. Labels
+  Navigation, Clicking, Dragging and Idle map to the corresponding
+  lowercase desktop labels. Confirm the selected artifact's class order.
+- Current training factories use median imputation, with StandardScaler for
+  logistic regression, KNN and SVM. Verify the actual fitted artifact's
+  preprocessing against its training configuration. Pass ordered raw features
+  to the fitted pipeline and avoid applying preprocessing twice. Handle missing
+  values only according to that approved contract.
+- The historical manifest records Python 3.12.10, NumPy 2.5.3, pandas 3.0.5,
+  scikit-learn 1.9.1 and joblib 1.6.0. The current lock records different
+  NumPy, pandas and scikit-learn versions. Establish a compatible pinned
+  environment and verify it before loading. Configuration metadata alone
+  does not enforce runtime compatibility.
+- Configure ModelDeploymentConfig with the approved repository ID, immutable
+  40-character revision, artifact filename, trusted artifact hashes, supported
+  Python, dependency versions and labels. MODEL_DEPLOYMENT_CONFIG remains
+  unset. For Hugging Face, obtain authorization for the repository and
+  revision, verify downloaded bytes against the independently trusted digest
+  and use the managed local cache. No download or load is authorized here.
+
+### Experimental worker and fallback
+
+The asynchronous service accepts an injected backend. Connect it only after
+trust and compatibility checks, with explicit opt-in and bounded latest-work
+queuing. Validate schema versions, labels, sequence and timestamps through
+PredictionAdapter. Set a finite expiry relative to the feature window end.
+Discard late results after stop, failure, discontinuity or disable, and
+invalidate any cached prediction at those boundaries. During inactivity or
+when no fresh valid prediction exists, use the existing motion-based fallback.
+The policy supports expiry and distinct-sequence confirmation. Keep the
+existing default provider and stabilization behavior unchanged.
+
+Before production, collect labeled desktop sessions and compare mappings on
+paired compatible windows. Report per-class metrics, macro F1, confusion
+matrices, coverage, excluded windows and latency with participant/session
+separation. Verify multi-monitor and mixed-DPI behavior natively. Review
+privacy, event semantics, fallback and operational gates before activation.

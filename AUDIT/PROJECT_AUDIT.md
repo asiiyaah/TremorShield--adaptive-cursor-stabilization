@@ -212,3 +212,47 @@ with gaps rejected and history reset when topology changes. It has not been
 validated as a substitute for the training viewport. Native idle produces
 no training-style 100 Hz stationary rows, and global click detection cannot
 reproduce task-dependent browser double-click events.
+
+## Phase 2.2 native diagnostic review
+
+VERIFIED from the supplied native logs — The single display was 1366 x 768
+at origin (0, 0), DPI 96, with per-monitor awareness and PMv2 hook enabled.
+Windows reported a 500 ms double-click threshold and a 4 x 4 rectangle.
+The geometry run's last periodic summary contained 1,098 events. The event
+file contained 678 records, comprising 664 moves, 7 left presses and 7
+releases, with 284 held moves and 2 double-click candidates. No timestamp
+ordering violations occurred. All 678 virtual fractions matched the physical
+bounds calculation exactly. Available periodic summaries reported zero drops.
+The vector file contained 81 vectors with 46 canonical ordered features,
+zero nonfinite values and durations of 0.202–0.498 s. Periodic summaries
+are snapshots and can precede the final detailed records.
+
+VERIFIED — All 81 vectors had zero double-click features. The native
+ClickObserver counts approximate candidates separately from the feature
+buffer. Native down/up events enter the buffer without a double-click row.
+The browser collector adds a separate double_click row only in the
+double-click task using its own time and distance thresholds. Window
+eligibility alone does not explain the zeros. Forwarding native candidates
+would introduce task-independent extra rows and alter feature counts.
+A regression test confirms that a candidate can occur in an accepted
+window while its press counts remain intact and double-click count stays zero.
+
+VERIFIED by source review and a synthetic regression — Negative ages came
+from sampling the monotonic clock before a blocking queue read. A later event
+could therefore have a timestamp beyond the snapshot. The diagnostic now
+samples after the read using the same clock. This affects diagnostic age
+reporting; feature windows use event timestamps. The fix has not been
+rechecked in a new native run. The supplied logs included ages down to
+-0.043 s. No clamping was added.
+
+VERIFIED — The vector end gap reached 2.8 s. The buffer requires real
+events and rejects insufficient windows. Stationary holds do not create
+movement samples. The vector log alone cannot identify the cause of every
+gap or locate both candidates within accepted windows. Browser collection
+can supply periodic stationary samples that the native hook does not emit.
+
+VERIFIED for this single-monitor configuration — Approve virtual-desktop
+normalization for experimental single-monitor evaluation. Training-domain
+equivalence and classification accuracy remain UNVERIFIED. Native multi-monitor,
+negative-origin and mixed-DPI configurations remain UNVERIFIED. Production
+inference remains BLOCKED. See the integration plan for Phase 3 gates.

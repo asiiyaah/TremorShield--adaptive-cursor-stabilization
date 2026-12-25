@@ -20,6 +20,15 @@ from tremorshield_desktop.services.ml_contract import FEATURE_COLUMNS_V1
 from tremorshield_filter.windows_io.win32 import Win32MouseInputSource
 
 
+def poll_event(pending, clock=perf_counter):
+    """Snapshot the same monotonic clock after the potentially blocking read."""
+    try:
+        generation, event = pending.get(timeout=0.05)
+    except Empty:
+        generation, event = None, None
+    return generation, event, clock()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seconds", type=float, default=30)
@@ -78,10 +87,7 @@ def main():
                     with lock:
                         state["generation"] += 1
                     show_geometry()
-            try:
-                current, event = pending.get(timeout=0.05)
-            except Empty:
-                current, event = None, None
+            current, event, now = poll_event(pending)
             with lock:
                 latest_generation = state["generation"]
                 dropped = state["dropped"]

@@ -176,6 +176,37 @@ class CoordinateTests(unittest.TestCase):
         self.assertTrue(all(r["changed"] == 0 for r in rows
                             if r["mode"] == "idle" and r["status"] == "compared"))
 
+    def test_diagnostic_clock_is_sampled_after_queue_wait(self):
+        from scripts.coordinate_diagnostic import poll_event
+        calls = []
+        class DelayedQueue:
+            def get(self, timeout):
+                calls.append("dequeue")
+                return 0, mouse(10.043, 1, 20, 20)
+        def clock():
+            calls.append("clock")
+            return 10.050
+        generation, event, snapshot = poll_event(DelayedQueue(), clock)
+        self.assertEqual(calls, ["dequeue", "clock"])
+        self.assertAlmostEqual(snapshot - event.timestamp_s, .007)
+
+    def test_native_candidate_is_not_a_training_double_click_row(self):
+        detector = ClickObserver(500, 4, 4)
+        buffer = LiveFeatureBuffer(ViewportFrame(0, 0, 1000, 800, 1000, 800),
+                                   browser_double_click=False)
+        windows, candidates = [], 0
+        for i in range(25):
+            kind = {3: "left_down", 4: "left_up", 9: "left_down",
+                    10: "left_up"}.get(i, "move")
+            e = mouse(1+i*.025, i, 100, 100, kind)
+            candidates += int(detector.observe(e))
+            windows.extend(buffer.push(e))
+        self.assertEqual(candidates, 1)
+        self.assertTrue(windows)
+        values = [dict(zip(FEATURE_COLUMNS_V1, w.vector.values)) for w in windows]
+        self.assertTrue(any(v["n_press_events"] == 2 for v in values))
+        self.assertTrue(all(v["n_double_click_events"] == 0 for v in values))
+
     def test_training_double_click_is_an_extra_event(self):
         points = [(i*.001, .1) for i in range(25)]
         events = ["move"] * 25
