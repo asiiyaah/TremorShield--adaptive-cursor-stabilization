@@ -9,21 +9,14 @@ Runs, in order:
     2. Part 2a — spatial validation using TREMORSHIELD data
        (src/validation_spatial.py)
 
-    3. Part 2b — RobustPDX spatial reference
-       (src/validation_robustpdx.py)
-
-    4. Statistical comparison
-       (src/validation_statistics.py)
-
-    5. validation_report.md
+    3. validation_report.md
        (src/validation_report.py)
 
 This stage does NOT re-run the tremor injection pipeline.
 It only reads the CSVs already produced by run_pipeline.py.
 
-By default, the runner uses the RobustPDX raw CSV in this phase's data
-folder and the synthetic datasets produced by Phase 03. Command-line paths
-can override those defaults.
+The runner uses the synthetic datasets produced by Phase 03. Command-line
+paths can override those defaults. RobustPDX is intentionally not loaded.
 """
 
 
@@ -44,24 +37,12 @@ SYNTHETIC_DATA_ROOT = (
     / "data"
     / "final"
 )
-ROBUSTPDX_RAW_PATH = (
-    VALIDATION_DATA_ROOT
-    / "robustpdx"
-    / "raw"
-    / "01_raw_dataset (1).csv"
-)
-
 if str(VALIDATION_ROOT) not in sys.path:
     sys.path.insert(0, str(VALIDATION_ROOT))
 
 from src.config import TremorConfig
 from src.validation_signal import run_signal_validation
 from src.validation_spatial import run_spatial_validation
-from src.validation_robustpdx import (
-    RobustPDXColumnMap,
-    run_robustpdx_validation,
-)
-from src.validation_statistics import run_statistical_comparison
 from src.validation_report import generate_report
 
 
@@ -106,31 +87,6 @@ def main():
         type=int,
         default=42,
         help="Random seed used by validation.",
-    )
-
-    # ------------------------------------------------------------
-    # RobustPDX
-    # ------------------------------------------------------------
-    #
-    # The actual RobustPDX dataset has a known structure:
-    #
-    #   Session_ID
-    #   status
-    #   r1points
-    #   r2points
-    #   r3points
-    #
-    # Therefore we DO NOT ask the user for generic x/y/trace/group
-    # column names anymore.
-    #
-
-    parser.add_argument(
-        "--robustpdx",
-        default=str(ROBUSTPDX_RAW_PATH),
-        help=(
-            "Path to the RobustPDX raw CSV "
-            f"(default: {ROBUSTPDX_RAW_PATH})."
-        ),
     )
 
     args = parser.parse_args()
@@ -265,48 +221,18 @@ def main():
         outdir,
     )
 
-    # ============================================================
-    # 2b. ROBUSTPDX SPATIAL REFERENCE
-    # ============================================================
-
-    print("\n" + "=" * 70)
-    print("2b. ROBUSTPDX SPATIAL REFERENCE")
-    print("=" * 70)
-
-    # ------------------------------------------------------------
-    # The CLI defaults to the local RobustPDX raw CSV. The option remains
-    # overrideable for a different compatible raw dataset.
-    # ------------------------------------------------------------
-
-    robustpdx_colmap = RobustPDXColumnMap(
-        path=args.robustpdx
-    )
-
-    robustpdx_df = run_robustpdx_validation(
-        robustpdx_colmap,
-        outdir,
-    )
-
-    # ============================================================
-    # 3. STATISTICAL COMPARISON
-    # ============================================================
-
-    print("\n" + "=" * 70)
-    print("3. STATISTICAL COMPARISON")
-    print("=" * 70)
-
-    comparison_df = run_statistical_comparison(
-        spatial_df,
-        robustpdx_df,
-        outdir,
-    )
+    # RobustPDX is intentionally not part of the active methodology. The
+    # historical parser/statistics modules and old outputs remain available
+    # for provenance, but this runner performs synthetic-only validation.
+    robustpdx_df = None
+    comparison_df = pd.DataFrame()
 
     # ============================================================
     # 4. FINAL VALIDATION REPORT
     # ============================================================
 
     print("\n" + "=" * 70)
-    print("4. VALIDATION REPORT")
+    print("3. VALIDATION REPORT")
     print("=" * 70)
 
     generate_report(

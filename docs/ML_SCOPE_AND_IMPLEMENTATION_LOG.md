@@ -1,5 +1,7 @@
 # TREMORSHIELD ML Scope and Implementation Log
 
+> Historical evidence log (2026-12-14 to 2026-12-16), not the current readiness report. Use `../AUDIT/PROJECT_AUDIT.md` for current status, `../AUDIT/ML_INTEGRATION_PLAN.md` for next integration work, `LOCAL_DATASET_MANIFEST.md` for dataset lineage, and `../05_ML_MODELS/experiments/historical_training_provenance_audit.md` for retained artifact/screenshot evidence. Retired checklist and audit files are preserved in Git history; their current blockers are consolidated in the two AUDIT documents.
+
 Audit opened: 2026-12-14 (Asia/Kolkata)
 Scope: repository behavior through the ML boundary. Adaptive Kalman, EMA, ICS, cursor stabilization, desktop UI, installer, and EXE work are outside this scope.
 
@@ -24,7 +26,7 @@ This is the running evidence log and requirement decision register for the maste
 | Storage/distribution | Hugging Face Hub upload/download utilities exist for approved, pinned model bundles; no owner-approved repository or live upload/download was found in the reviewed docs. Normal local prediction does not call the Hub. |
 | Collector | FastAPI/HTTP/WebSocket collector, not local-only. Existing lifecycle/security tests cover four cases. Deployment docs require HTTPS and an admin token; deployed TLS, abuse/rate limits, consent/retention, and hosting behavior need evidence. |
 | Baseline tests | `.\venv\Scripts\python.exe -B -m unittest discover -s tests -v`: 22 tests passed, 0 failures/errors/skips (Python 3.12.10; Windows; scikit-learn root venv 1.9.1). The ML artifact-matching environment is `05_ML_MODELS/.venv`, Python 3.12.10, scikit-learn 1.6.1, NumPy 2.4.6, pandas 3.1.2. |
-| Existing key docs | `docs/PRE_NEXT_PHASE_FIX_LIST.md`, `docs/SECOND_REPOSITORY_AUDIT.md`, `docs/LOCAL_DATASET_MANIFEST.md`, `docs/DATA_AND_ML_SCHEMA_CONTRACT.md`, `docs/ML_PHASE_REMEDIATION_REPORT.md`, ML README and window/training guide |
+| Current reference docs | `AUDIT/PROJECT_AUDIT.md`, `AUDIT/ML_INTEGRATION_PLAN.md`, `docs/LOCAL_DATASET_MANIFEST.md`, `docs/DATA_AND_ML_SCHEMA_CONTRACT.md`, ML README and window/training guide |
 | Integration contract | Added in Stage 3; see `docs/ML_INTEGRATION_CONTRACT.md`. |
 
 ### Data lineage caution
@@ -131,7 +133,7 @@ The repository contained a completed generated run and manifest, while older aud
 #### Files
 
 - Updated `docs/LOCAL_DATASET_MANIFEST.md` with independent hash/count/split findings.
-- Updated `docs/SECOND_REPOSITORY_AUDIT.md` and `docs/PRE_NEXT_PHASE_FIX_LIST.md` with a dated superseding verification addendum.
+- Updated the dated audit and checklist with a superseding verification addendum. Those separate status files were later consolidated into `AUDIT/PROJECT_AUDIT.md` and `AUDIT/ML_INTEGRATION_PLAN.md`; their technical evidence remains in the dataset manifest and historical provenance audit.
 - Updated `docs/DATA_AND_ML_SCHEMA_CONTRACT.md` to show the owner-approved four-class mapping, preserve source task/Boolean semantics, and document legacy lowercase serialization.
 - Updated this log's 7.7 status and baseline run evidence.
 

@@ -1,0 +1,2 @@
+# Reuse the collector's container-tested dependency definition.
+-r ../01_DATA_COLLECTION/backend/requirements.txt

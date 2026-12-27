@@ -138,24 +138,13 @@ def generate_report(outdir: str, dataset_summary: Dict, signal_summary: Dict,
         lines.append("- No tremor trials available for spatial validation.")
     lines.append("- See `spatial_validation.csv`, `validation_plots/spatial_summary.png`.\n")
 
-    lines.append("## 11. RobustPDX comparison\n")
-    if robustpdx_available:
-        lines.append(f"- RobustPDX traces loaded: {len(robustpdx_df)}")
-        lines.append(
-            "- RobustPDX was used as an external SPATIAL reference only — "
-            "not as a temporal-frequency ground truth (its point sequences "
-            "do not provide reliable per-point timestamps for 4/6/8/10 Hz "
-            "validation)."
-        )
-        lines.append("- See `robustpdx_feature_summary.csv`, `robustpdx_comparison.csv`, "
-                      "and `validation_plots/compare_*.png`.\n")
-    else:
-        lines.append(
-            "- **Not run this session.** No RobustPDX file was configured/found. "
-            "Pass `--robustpdx PATH` (and adjust `RobustPDXColumnMap` in "
-            "`src/validation_robustpdx.py` to match its actual column names) "
-            "to enable this comparison.\n"
-        )
+    lines.append("## 11. External reference comparison\n")
+    lines.append(
+        "- RobustPDX is no longer part of the active validation methodology. "
+        "This run reports synthetic-only signal and trajectory checks. "
+        "Future external comparisons require a separately approved, time-aligned "
+        "human tremor reference dataset.\n"
+    )
 
     lines.append("## 12. Statistical tests\n")
     if not comparison_df.empty and "ks_statistic" in comparison_df.columns:
@@ -166,13 +155,12 @@ def generate_report(outdir: str, dataset_summary: Dict, signal_summary: Dict,
                       "similarity** — distance measures and effect sizes are reported "
                       "together, per feature.\n")
     else:
-        lines.append("Skipped — no RobustPDX reference data available this session.\n")
+        lines.append("Skipped — external reference comparison is disabled in the active methodology.\n")
 
     lines.append("## 13. Limitations\n")
     lines.append(
         "- This report validates the IMPLEMENTED synthetic model against itself "
-        "(did the code do what it was told to do) and, where RobustPDX is "
-        "available, against external SPATIAL characteristics. It does **not** "
+        "(did the code do what it was told to do). It does **not** "
         "establish clinical validity.\n"
         "- The pixel amplitudes (2/4/6/8 px) are engineering simulation "
         "parameters, not physiological tremor amplitudes.\n"
@@ -183,27 +171,24 @@ def generate_report(outdir: str, dataset_summary: Dict, signal_summary: Dict,
         "- The stochastic envelope r(t) validation is an indirect "
         "(Hilbert-envelope) proxy, not an exact recovery of the underlying "
         "process.\n"
-        "- RobustPDX, where used, is a spatial reference; its trace types "
-        "(straight/sine/spiral tracing) are not claimed to correspond to "
-        "this project's task labels (fast/normal/slow/drag/precision/...).\n"
+        "- External human-reference comparisons are not yet integrated and "
+        "must not be interpreted as clinical validation.\n"
     )
 
     lines.append("## 14. Conclusions\n")
     overall = freq_pass and clean_pass and event_pass and amp_pass
     lines.append(
         f"Overall internal generation-consistency checks: {_pass_fail(overall)}. "
-        "The RobustPDX tables are descriptive distribution comparisons only; "
-        "this pipeline defines no acceptance threshold for cross-dataset "
-        "similarity, and these results do not establish equivalence or clinical "
-        "validity.\n"
+        "External-reference similarity is not assessed by this runner, and "
+        "these results do not establish clinical validity.\n"
     )
 
     lines.append("## 15. Recommended next steps\n")
     lines.append(
         "1. If any check above is FAIL, inspect `trial_level_validation.csv` "
         "for the specific offending trials before proceeding.\n"
-        "2. If RobustPDX wasn't available this run, re-run "
-        "`run_validation.py --robustpdx PATH` with the correct column mapping.\n"
+        "2. Evaluate against a suitable human tremor reference dataset when "
+        "its timing, task and coordinate contract are documented.\n"
         "3. Once this stage passes, move to windowing + feature extraction "
         "for Random Forest task/context classification (participant-level "
         "split already enforced upstream).\n"

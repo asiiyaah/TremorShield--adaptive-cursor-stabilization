@@ -1,63 +1,35 @@
 # 05_ML_MODELS
 
 ## Purpose
-This phase builds mouse-interaction windows and features, trains task classifiers, and stores model comparison outputs. It contains shared feature logic, training and diagnostic scripts, experiments, historical results, and per-model artifact folders.
+Offline feature windows, task classification, schema validation, training/evaluation tools and guarded inference support.
 
-## Current structure
-- common: window creation and feature extraction.
-- data/processed: contains historical five-class feature CSVs; data/windows contains local four-class feature CSVs and window event files. These generated datasets are ignored by Git.
-- scripts: canonical dataset validation, local experimental training, and reevaluation entrypoints; the older task-classification trainer is retained for historical use.
-- diagnostics and experiments: exploratory analysis.
-- models and comparison: saved metrics, predictions, plots, and summaries.
+## Current checkout status
+The repository contains offline windowing/schema/training/inference source, a four-label schema and 46 ordered feature names. In this local integration checkout, Phase 3 outputs are present under `03_SYNTHETIC_TREMOR_GENERATION/data/runs/run_20261216/`; Phase 4 feature outputs and a generation manifest are under `data/windows/actual_final_windows/`; the Phase 5 four-model experiment and its run manifest are under `runs/actual_final_windows_4model_actualFinalML/`. These are local workspace artifacts and are not evidence that the data or models are approved canonical inputs. See [`docs/PHASE_5_ML_MODELS_AUDIT.md`](../docs/PHASE_5_ML_MODELS_AUDIT.md) for exact hashes and limitations. Earlier corrected-generation paths named in historical documentation may be absent and should not be substituted for this run.
 
-## Data review
-The corrected candidate generation is `data/windows/window_generation_corrected_20261215T161742Z/`. Its 103,991 training windows and 52,754 testing windows use the approved `Navigation`, `Clicking`, `Dragging`, and `Idle` labels; testing is split into 26,377 clean and 26,377 tremor windows. The 46-feature order and participant/condition separation are validated against its generation manifest. Dataset integrity is **VERIFIED** for these generated files; upstream raw-to-clean lineage remains **UNVERIFIED**. The local experimental run is recorded under `data/training_runs/local_corrected_20261215T175528Z/`. Historical five-class results under `models/*/results` and `data/processed`, and the earlier mixed-condition 28,404-window results, remain historical diagnostics. See `docs/LOCAL_DATASET_MANIFEST.md` and the run's `experiment_report.md`.
+Phase 5 aggregate scores are experimental. The generation has an upstream synthetic-coordinate bounds issue, Logistic Regression did not converge at the logged iteration limit, and model approval/provenance remain `UNVERIFIED`. Do not use these models for production inference; the existing inference gate must reject them until requirements are met.
 
-## Supplied model artifacts
-KNN, Logistic Regression, Random Forest, and SVM `.joblib` files plus `feature_columns.json` and `training_metadata.json` are present locally. The largest (Random Forest) is 219,421,010 bytes and is ignored by Git. All four files were inspected in the pinned ML environment and their sizes/hashes and diagnostic load/predict timings are recorded in `docs/LOCAL_DATASET_MANIFEST.md`. None has a trusted training manifest. The new inference service intentionally refuses to deserialize them until the owner supplies trustworthy run evidence and approval. See `models/README.md` and `docs/SECOND_REPOSITORY_AUDIT.md`.
+Three joblib artifacts are present here (KNN, Logistic Regression, SVM); no Random Forest joblib artifact is present. Local presence is not trust or provenance. The inference service refuses to deserialize unless approved provenance, immutable manifest, hashes, exact feature schema/class order and runtime compatibility pass. No supplied artifact was loaded in the repository audit.
 
-The active dataset and results are the corrected generation and local run named above. Do not use the old 103,778/28,404 mixed-condition files as the current baseline. To create a future experiment, validate first and use `scripts/train_models.py`, whose default input is the corrected generation and whose output must be a new run directory.
+## Feature contract
+models/ml_schema.json and models/feature_columns.json define four display labels Navigation, Clicking, Dragging, Idle and an ordered 46-feature schema. The offline windowing code/schema specify 500 ms windows, 100 ms stride, at least five events and at least 200 ms observed span. Treat these as current contract values only after the ML owner confirms the intended deployed model version.
 
-## Path consistency issues
-- scripts/train_all_4_models_task_classification.py requires explicit `--train` and `--test` CSV paths and accepts `--outdir`. It rejects overlapping participants, missing/non-numeric central-schema features, and data missing any of the four approved labels.
-- diagnostics/analyze_window.py and diagnostics/diagnose.py are legacy event-level diagnostics; their `data/final/windows` defaults are stale and they are not part of the canonical workflow.
-- experiments/try.py expects data/final/train_combined.csv; that input is not present under 05_ML_MODELS.
-- experiments/train_fast_4_models.py reads data/robustpdx/*.csv; that directory is absent.
-- `experiments/TremorShield (1).ipynb` references historical `data/processed/` inputs. It is preserved as historical evidence; use `experiments/canonical_four_model_training.ipynb` for the corrected generation.
+Browser collection records clientX/clientY viewport coordinates; cleaning normalizes by browser width/height and calculates movement features on normalized coordinates. Windows input uses signed desktop pixel coordinates. Feature magnitudes are scale-sensitive and positions depend on origin. No desktop conversion is approved. Do not silently rescale. A desktop builder must reuse canonical formulas and prove parity with identical fixture trajectories.
 
-The canonical workflow is validation → (optional new experimental training) → evaluation. See the root README and `experiments/README.md`. Generation of windows is a separate upstream process and is not needed to validate or inspect the current persisted canonical candidate.
+## Workflows and requirements
+Run with the repository-root shared .venv, not a phase-specific environment. Before running dataset validation, verify the exact input files exist. The older command that defaults to the absent corrected generation cannot validate this checkout's available CSVs without explicit approved inputs.
 
-`scripts/predict_from_windows.py` and `scripts/predict_record.py` use `common/inference.py`, which checks an approved manifest, exact schema/classes, artifact hash/size, and runtime compatibility before loading a model. It returns a versioned prediction response. Estimator probabilities are optional and explicitly uncalibrated; probability/confidence use by a future application remains an owner decision. The current supplied models have no qualifying manifests and are rejected.
+Relevant source:
+- common/windowing.py: window creation and feature formulas.
+- common/schema.py: model/schema validation.
+- common/training.py and scripts: training workflow.
+- common/inference.py: versioned, guarded inference.
+- common/model_artifacts.py: trusted bundle verification.
+- experiments/historical_training_provenance_audit.md: provenance limitations.
 
-## Current status
-The corrected 2026-12-15 generation passed hash, schema, class, participant-split, condition-separation and window/event validation. Four model pipelines were trained locally and evaluated separately on clean, tremor and combined test sets. Their outputs are experimental, with `dataset_integrity_status=VERIFIED`, `upstream_provenance_status=UNVERIFIED`, `approval_status=UNVERIFIED`, and `provenance_status=UNVERIFIED`. The original raw-to-clean lineage remains unresolved, so production inference remains blocked. The earlier 28,404-window metrics and five-class result files are retained as historical diagnostics and are not the corrected-generation scores.
+The desktop asynchronous model manager and prediction services are interfaces tested with fake backends. There is no production desktop feature-window builder, configured trusted deployment or live app wiring. Returned estimator probabilities are uncalibrated. No real model integration is claimed. See ../07_DESKTOP_APPLICATION/ML_INTEGRATION_CONTRACT.md and ../AUDIT/PROJECT_AUDIT.md.
 
-The corrected generation manifest SHA-256 is `8ec4c2c62d7602e8f240d83b94025deb3ebbb39bd4c0b7cb988f8a9564aba14e`. Use `data/training_runs/local_corrected_20261215T175528Z/metrics_summary.csv` and `experiment_report.md` for the current experimental result reference; older files in `comparison/results/`, `models/*/results/`, and historical notebooks are not the current baseline.
+## Boundary-safe remediation experiment — 2026-12-17
 
-Run from the repository root in PowerShell with the ML virtual environment:
+Phase 3 boundary handling has been corrected in a separate experimental run at `03_SYNTHETIC_TREMOR_GENERATION/data/runs/run_20261217_boundary_safe_retry1/`; its Phase 4 windows are under `data/windows/window_generation_boundary_safe_20261217/`. The train/test participants, class mapping, 46-feature schema, and window configuration remain unchanged. Do not treat this candidate generation or any resulting models as canonical or production-approved.
 
-```powershell
-05_ML_MODELS/.venv/Scripts/python.exe -B 05_ML_MODELS/scripts/validate_dataset.py
-05_ML_MODELS/.venv/Scripts/python.exe -B 05_ML_MODELS/scripts/train_models.py --notebook 05_ML_MODELS/experiments/canonical_four_model_training.ipynb
-```
-
-Training chooses a UTC run ID and refuses to overwrite an existing run. To reevaluate saved artifacts, use a new output directory:
-
-```powershell
-05_ML_MODELS/.venv/Scripts/python.exe -B 05_ML_MODELS/scripts/evaluate_models.py --run-dir 05_ML_MODELS/data/training_runs/<run_id> --output-dir 05_ML_MODELS/data/training_runs/<new_evaluation_id>
-```
-
-The completed run's metrics and plots are under `data/training_runs/local_corrected_20261215T175528Z/`. Its four model manifests remain unverified and are intentionally rejected by the unchanged inference trust gate. Model selection is pending owner review.
-
-## Reproducible ML environment
-
-For the tested Windows/Python 3.12.10 ML environment, create and install the exact lock:
-
-```powershell
-python -B -m venv 05_ML_MODELS/.venv
-05_ML_MODELS/.venv/Scripts/python.exe -B -m pip install -r 05_ML_MODELS/requirements-lock.txt
-```
-
-The ML lock uses scikit-learn 1.6.1 and NumPy 2.4.6 to match the supplied model metadata. Collector and cleaner requirements are separate; a single environment for every phase has not been validated.
-
-For an inference-only environment, install `05_ML_MODELS/requirements-runtime.txt`. Current local models cannot be used through the verified service until trusted, approved run manifests are provided. This repository has not tested a packaged Windows executable.
+The experimental trainer now scales KNN and Logistic Regression features inside training-only pipelines. Logistic Regression uses `lbfgs`, a 5,000 iteration cap, and recorded convergence warnings/iteration counts. Each model run writes clean, tremor, and combined predictions, metrics, confusion matrices, and hashes. Run manifests record source/data/configuration hashes and the dirty worktree state. The previous executed canonical notebook was preserved as `experiments/canonical_four_model_training_historical_20261215.ipynb`; the active notebook targets the boundary-safe experimental generation. Approval and provenance remain `UNVERIFIED`. See [`../docs/ML_REMEDIATION_AND_DESKTOP_COMPATIBILITY_AUDIT.md`](../docs/ML_REMEDIATION_AND_DESKTOP_COMPATIBILITY_AUDIT.md).

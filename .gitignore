@@ -3,6 +3,10 @@ src/__pycache__/
 __pycache__/
 *.py[cod]
 venv/
+/.venv/
+/07_DESKTOP_APPLICATION/build/
+/07_DESKTOP_APPLICATION/dist/
+/07_DESKTOP_APPLICATION/packaging/output/
 # Generated data (regenerable)
 /03_SYNTHETIC_TREMOR_GENERATION/data/
 /05_ML_MODALS/data/
@@ -10,5 +14,80 @@ venv/
 05_ML_MODELS/data/
 /04_DATA_VALIDATION/data/
 05_ML_MODELS/models/random_forest/random_forest.joblib
+/05_ML_MODELS/models/**/*.joblib
+/05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/random_forest.joblib
 # User-supplied anonymized combined participant data (sensitive; local only)
 /01_DATA_COLLECTION/data/imported_combined/
+
+# Local isolated Python validation runtimes
+/.python-runtimes/
+/.venv-validation/
+/.venv-before-ml-alignment/
+
+/native_normal_test.txt
+/native_tremor_test.txt
+
+/native_phase4_test.txt
+
+# Local environments, caches and generated diagnostics
+/.venv-*/
+/.codex-uv-cache/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.log
+*.tmp
+*.trace
+# Local model artifacts are supplied separately; tracked historical artifacts remain tracked.
+/05_ML_MODELS/models/**/*.pkl
+# Standalone build outputs
+/07_DESKTOP_APPLICATION/build/
+/07_DESKTOP_APPLICATION/dist/
+
+
+# Restricted research inputs and generated artifacts are restored separately.
+/01_DATA_COLLECTION/data/
+/02_DATA_CLEANING/data/
+/03_SYNTHETIC_TREMOR_GENERATION/data/
+/04_DATA_VALIDATION/data/
+/05_ML_MODELS/data/
+/05_ML_MODELS/runs/
+/99_ARCHIVE_REVIEW/
+/MLmodels/
+/06_ADAPTIVE_KALMAN_FILTER/experiments/results/
+/07_DESKTOP_APPLICATION/dist/
+/07_DESKTOP_APPLICATION/build/
+/07_DESKTOP_APPLICATION/packaging/output/
+*.joblib
+*.pkl
+/native_*.txt
+
+# Local Windows distributions and diagnostic dumps
+*.exe
+*.msi
+*.msix
+/events.txt
+/geometry.txt
+/vectors.txt
+
+# Generated ML evaluation outputs remain local.
+/05_ML_MODELS/models/*/results/
+/05_ML_MODELS/comparison/results/
+
+# Generated research evaluation CSVs remain local.
+/05_ML_MODELS/comparison/results/task_distribution_train_test.csv
+/05_ML_MODELS/comparison/results/task_distribution_train_test_historical_five_class_20261213.csv
+/05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/all_models_task_classification_summary.csv
+/05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/knn_classification_report.csv
+/05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/knn_confusion_matrix.csv
+/05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/knn_confusion_matrix_normalized.csv
+/05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/logistic_regression_classification_report.csv
+/05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/logistic_regression_confusion_matrix.csv
+/05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/logistic_regression_confusion_matrix_normalized.csv
+/05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/random_forest_classification_report.csv
+/05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/random_forest_confusion_matrix.csv
+/05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/random_forest_confusion_matrix_normalized.csv
+/05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/svm_classification_report.csv
+/05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/svm_confusion_matrix.csv
+/05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/svm_confusion_matrix_normalized.csv
+/05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/task_distribution_train_test.csv

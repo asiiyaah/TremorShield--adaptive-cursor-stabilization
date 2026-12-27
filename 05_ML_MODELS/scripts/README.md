@@ -20,3 +20,18 @@ Use `python -B` or the project venv executable with `-B` when invoking these scr
 The Hub helpers share `common/model_artifacts.py`. Live Hub use is not configured or tested until the project-owned repository and developer credentials are available. The supplied model files are not upload-approved because their training provenance is unresolved.
 
 Prediction and model-bundle helpers are separate from the experimental local training workflow. Inference continues to require a trusted, approved manifest and matching artifact/schema checks.
+
+## Boundary-safe remediation experiment
+
+The active experimental notebook is `../experiments/canonical_four_model_training.ipynb`. It uses `data/windows/window_generation_boundary_safe_20261217/`, after revalidating source/event window indexes and manifest hashes. The preserved executed notebook for the prior experiment is `../experiments/canonical_four_model_training_historical_20261215.ipynb`.
+
+To run the same CLI workflow explicitly:
+
+```powershell
+.\venv\Scripts\python.exe -B "05_ML_MODELS\scripts\train_models.py" `
+  --generation-dir "05_ML_MODELS\data\windows\window_generation_boundary_safe_20261217" `
+  --run-id "boundary_scaled_<unique-run-id>" `
+  --output-root "05_ML_MODELS\data\training_runs"
+```
+
+Do not reuse an existing run ID. This produces experimental artifacts only; model approval and training provenance remain `UNVERIFIED`. The saved training pipelines include preprocessing, and clean/tremor/combined metrics and predictions are generated in the same run. To repeat evaluation, pass the same `--generation-dir` to `evaluate_models.py`.

@@ -1,5 +1,0 @@
-Model,Accuracy,Balanced Accuracy,Macro Precision,Macro Recall,Macro F1,Weighted Precision,Weighted Recall,Weighted F1,Matthews Correlation Coefficient,Cohen's Kappa,Evaluation Status,Test Samples,Classes
-Random Forest,0.9418,0.9154,0.9547,0.9154,0.9310,0.9424,0.9418,0.9400,0.9138,0.9129,Latest Fresh Evaluation — No Retraining,28404,Navigation; Clicking; Dragging; Idle
-K-Nearest Neighbors (KNN),0.8006,0.7329,0.7632,0.7329,0.7361,0.7817,0.8006,0.7822,0.7047,0.6969,Latest Fresh Evaluation — No Retraining,28404,Navigation; Clicking; Dragging; Idle
-Logistic Regression,0.9280,0.8937,0.9425,0.8937,0.9116,0.9287,0.9280,0.9249,0.8934,0.8919,Latest Fresh Evaluation — No Retraining,28404,Navigation; Clicking; Dragging; Idle
-Support Vector Machine (SVM),0.9041,0.8354,0.9331,0.8354,0.8546,0.9092,0.9041,0.8913,0.8594,0.8540,Latest Fresh Evaluation — No Retraining,28404,Navigation; Clicking; Dragging; Idle

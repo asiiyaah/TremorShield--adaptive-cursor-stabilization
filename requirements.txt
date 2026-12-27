@@ -1,0 +1,2 @@
+# Convenient root entry point for the unified project environment.
+-r requirements/all.txt
