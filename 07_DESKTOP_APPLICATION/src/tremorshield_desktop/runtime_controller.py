@@ -49,6 +49,7 @@ class RuntimeController:
         self._operation_lock = Lock()
         self._activation_gate = Lock()
         self._generation = 0
+        self._shutdown_pending = False
 
     @property
     def snapshot(self) -> RuntimeSnapshot:
@@ -145,6 +146,8 @@ class RuntimeController:
             raise RuntimeError("Another runtime lifecycle action is already in progress.")
         try:
             with self._lock:
+                if self._shutdown_pending:
+                    raise RuntimeError("Complete the previous runtime shutdown before activating again.")
                 if self._snapshot.status == RuntimeStatus.ON:
                     return self._snapshot
                 if self._snapshot.status == RuntimeStatus.STARTING:
@@ -301,11 +304,14 @@ class RuntimeController:
         except Exception as exc:
             self._stop_safely(runtime)
             with self._lock:
-                self._runtime = None
+                # Retain ownership so an incomplete shutdown can be retried.
+                self._runtime = runtime
+                self._shutdown_pending = True
                 self._snapshot = RuntimeSnapshot(RuntimeStatus.ERROR, f"{type(exc).__name__}: {exc}")
                 return self._snapshot
         with self._lock:
             self._runtime = None
+            self._shutdown_pending = False
             self._snapshot = RuntimeSnapshot(RuntimeStatus.OFF)
             return self._snapshot
 

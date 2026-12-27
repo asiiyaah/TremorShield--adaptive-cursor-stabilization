@@ -80,6 +80,7 @@ class PredictionAdapter:
                 observed_at_s=prediction.observed_at_s,
                 valid_until_s=prediction.valid_until_s,
                 prediction_sequence=prediction.prediction_sequence,
+                confidence_score=prediction.confidence,
             )
             # Advance the sequence watermark even for stale results. A delayed
             # older result must not displace this newer inference window.

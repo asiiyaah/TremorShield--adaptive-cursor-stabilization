@@ -58,18 +58,21 @@ def parameters_for_settings(settings: AppSettings) -> FilterParameters:
 class DesktopFilterPipeline:
     """Desktop mode boundary over existing Phase 06 filter implementations."""
 
-    def __init__(self, mode: str):
+    def __init__(self, mode: str, *, context_provider=None):
         if mode not in {"context_aware", "adaptive_kalman", "kalman", "ema"}:
             raise ValueError(f"Unsupported desktop filter mode: {mode!r}.")
         self.mode = mode
+        self._context_provider = context_provider
         self._personalized = None
         self._filter = self._create_filter()
         self.last_context_source = "fallback" if mode == "context_aware" else "unavailable"
+        self.last_context_decision = None
 
     def _create_filter(self):
         if self.mode == "context_aware":
             # Scripted empty contexts produce fallback status; they are not ML predictions.
-            return ContextAwareAdaptiveFilter(ScriptedContextProvider(()), ParameterPolicy())
+            return ContextAwareAdaptiveFilter(
+                self._context_provider or ScriptedContextProvider(()), ParameterPolicy())
         if self.mode == "adaptive_kalman":
             if self._personalized is None:
                 return AdaptiveKalmanFilter()
@@ -92,6 +95,12 @@ class DesktopFilterPipeline:
             effective = self._personalized.filter_parameters(parameters)
         result = self._filter.update(sample, effective)
         self.last_context_source = result.interaction_source or "fallback"
+        if self.mode == "context_aware":
+            self.last_context_decision = (
+                result.interaction_label, result.interaction_source, result.confidence_score,
+                self._filter.policy.active_label, result.parameters.process_noise,
+                result.parameters.measurement_noise_px2,
+            )
         return result
 
     def reset(self, reason: DiscontinuityReason = DiscontinuityReason.MANUAL_RESET) -> None:
@@ -114,17 +123,22 @@ class DesktopFilterPipeline:
             self._filter = self._create_filter()
 
 
-def create_default_runtime(settings: AppSettings | None = None, *, raw_event_sink=None):
+def create_default_runtime(settings: AppSettings | None = None, *, raw_event_sink=None, ml_manager=None):
     """Create native runtime on demand; importing this module installs nothing."""
     from tremorshield_filter.windows_io.win32 import create_win32_runtime
 
     settings = settings or AppSettings()
-    pipeline = DesktopFilterPipeline("context_aware")
+    bridge = None
+    if ml_manager is not None:
+        from .services.live_context import LiveContextBridge, ContextRuntime
+        bridge = LiveContextBridge(ml_manager)
+    pipeline = DesktopFilterPipeline("context_aware", context_provider=bridge)
     # The application owns a separate always-on keyboard-only hook for global
     # shortcuts, so the runtime must not install a second keyboard hook.
-    return create_win32_runtime(
+    runtime = create_win32_runtime(
         pipeline,
         parameters_for_settings(settings),
         hotkey_enabled=False,
-        raw_event_sink=raw_event_sink,
+        raw_event_sink=bridge if bridge is not None else raw_event_sink,
     )
+    return ContextRuntime(runtime, bridge) if bridge is not None else runtime

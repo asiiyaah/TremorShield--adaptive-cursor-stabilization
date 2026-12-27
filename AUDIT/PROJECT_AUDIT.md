@@ -803,3 +803,57 @@ the stylesheet in application construction. Tests progressed and completed.
 The final focused run passed 53 tests including actual model checks.
 The filter suite passed 136 tests. Native hook removal and the revised live
 performance still require a manual Windows run. Phase 4 remains pending.
+
+## Phase 4 integration
+
+The two guided native diagnostics passed the observed runtime reliability
+checks. Normal movement produced 414 completed and published predictions in
+120.08 s with 5.359 s readiness, 90.75 ms mean latency, 201.77 ms p95 and
+276.90 ms maximum. Maximum published age was 489.92 ms. Tremor-like movement
+produced 429 completed and published predictions in 120.04 s with 5.527 s
+readiness, 96.96 ms mean latency, 211.89 ms p95 and 295.12 ms maximum.
+Maximum published age was 479.73 ms. Pending replacements were zero and one
+respectively. Both logs reported no errors or warnings and all four shutdown
+components succeeded.
+
+Sampled context availability ranged from 65.8% to 97.3% for normal movement
+and 73.3% to 97.9% for tremor-like movement. Clicking and dragging predictions
+sometimes disagreed with the announced activity. Guided activities are not
+ground truth and these results do not measure tremor suppression.
+
+The experimental bridge reuses the physical input hook, feature worker,
+Random Forest worker and prediction adapter. A coordinator publishes an
+immutable context snapshot. The filter reads that snapshot with a freshness
+check and never waits for inference. Injected events are excluded by the
+existing input boundary. A failed or unavailable context selects the
+existing fallback policy. Disabling the opt-in clears the snapshot.
+
+The existing policy selects process and measurement noise multipliers of
+1.00 and 1.00 for Navigation, 1.15 and 0.90 for Clicking, 1.40 and 0.75 for
+Dragging, and 1.00 and 1.00 for Idle. The existing speed adjustment, bounds,
+three confirmations and 10% rate limit still apply. The residual adaptation
+continues inside RSA-KF after base parameters are selected. Missing context
+selects the bounded base targets and the rate limiter returns to them.
+The policy has no numeric confidence threshold. The bridge requires a valid
+model probability and the policy counts each ML sequence once. The maximum
+prediction age remains 500 ms. Inactivity Idle carries its own source and no
+confidence. During complete silence the filter receives no mouse samples;
+physical resumption clears the inactivity context before processing resumes.
+
+The desktop opt-in is off on each application launch. The selected setting
+applies when stabilization starts. Turning it off clears context immediately.
+The bridge keeps startup and inference on background workers and retains
+ownership during shutdown. Policy history is bounded to 4096 entries and the
+filter reads the most recent decision without copying the history.
+
+Manual integration validation remains pending. Launch with
+.\scripts\run_desktop.ps1 from the repository root.
+Open ML Assistance, select
+Enable experimental ML driven stabilization, then start stabilization.
+Use one monitor and exercise movement, clicking, dragging and idle periods.
+The ML Assistance page shows context state and confidence. Check
+%APPDATA%\TREMORSHIELD\logs\tremorshield.log for ML context entries containing
+the policy source, active label and selected Q/R. Context gaps should show
+fallback. Clear the checkbox to restore fallback, or use Ctrl+Alt+D or
+Emergency bypass to stop stabilization immediately. Restart stabilization
+after enabling the option. Capture the log for review. Phase 5 remains pending.

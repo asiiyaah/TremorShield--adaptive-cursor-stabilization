@@ -678,3 +678,27 @@ shown to the operator and do not provide ground truth.
 Native validation of the updated diagnostic remains pending. Check the
 shutdown fields, warnings, availability during idle and held button
 behavior. Phase 4 requires separate review.
+
+## Phase 4 experimental integration
+
+The guided native reliability checks passed with 414 normal and 429 tremor-like
+published predictions. Mean latency was 90.75 ms and 96.96 ms respectively.
+Availability varied by activity and guided labels do not establish accuracy.
+The updated audit records the native evidence and remaining limitations.
+
+The desktop offers a session-only opt-in on ML Assistance. Starting
+stabilization with the option selected connects the existing asynchronous
+inference service through a snapshot bridge to ContextAwareAdaptiveFilter.
+The existing ParameterPolicy selects bounded base Q/R values before RSA-KF
+residual adaptation. Missing, expired, unhealthy or invalid context uses the
+existing fallback. The 500 ms freshness limit and three distinct ML
+confirmations remain in force. Inactivity Idle has no model confidence.
+
+Run the desktop with .\scripts\run_desktop.ps1. Enable the option, start
+stabilization and inspect the ML Assistance status and the application log
+at %APPDATA%\TREMORSHIELD\logs\tremorshield.log. The log records policy
+source, active label and selected Q/R when context changes. Exercise each
+activity and allow context gaps. Clear the option to return to fallback or
+use Ctrl+Alt+D and Emergency bypass to stop filtering. Native integrated
+stabilization and tremor suppression effectiveness remain unverified.
+Phase 5 remains pending.

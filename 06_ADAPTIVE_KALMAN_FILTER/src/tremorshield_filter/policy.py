@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections import deque
 import math
 from typing import Mapping, Optional
 from types import MappingProxyType
@@ -99,6 +100,10 @@ class ParameterPolicy:
         return tuple(self._history)
 
     @property
+    def last_decision(self) -> Optional[ParameterHistoryEntry]:
+        return self._history[-1] if self._history else None
+
+    @property
     def active_label(self) -> Optional[InteractionLabel]:
         return self._active_label
 
@@ -113,7 +118,7 @@ class ParameterPolicy:
         if clear_prediction_history:
             self._last_ml_context: Optional[InteractionContext] = None
             self._last_ml_counted_sequence: Optional[int] = None
-        self._history: list[ParameterHistoryEntry] = []
+        self._history = deque(maxlen=4096)
 
     def configure_personalization(
         self,

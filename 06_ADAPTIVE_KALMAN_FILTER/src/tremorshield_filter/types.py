@@ -13,8 +13,8 @@ CANONICAL_INTERACTION_LABELS: Tuple[InteractionLabel, ...] = (
     "navigation", "clicking", "dragging", "idle",
 )
 VALID_INTERACTION_LABELS = frozenset(CANONICAL_INTERACTION_LABELS)
-InteractionSource = Literal["simulated", "manual", "ml", "fallback"]
-VALID_INTERACTION_SOURCES = frozenset({"simulated", "manual", "ml", "fallback"})
+InteractionSource = Literal["simulated", "manual", "ml", "inactivity", "fallback"]
+VALID_INTERACTION_SOURCES = frozenset({"simulated", "manual", "ml", "inactivity", "fallback"})
 ButtonName = Literal["left", "right", "middle"]
 VALID_BUTTONS = frozenset({"left", "right", "middle"})
 NoiseMatrix = Tuple[Tuple[float, ...], ...]
@@ -99,6 +99,7 @@ class InteractionContext:
     observed_at_s: float
     valid_until_s: Optional[float] = None
     prediction_sequence: Optional[int] = None
+    confidence_score: Optional[float] = None
 
     def __post_init__(self) -> None:
         if self.label is not None and (
@@ -121,6 +122,12 @@ class InteractionContext:
                 raise ValidationError("ML contexts require an explicit expiry after observed_at_s.")
         elif self.prediction_sequence is not None:
             raise ValidationError("prediction_sequence is reserved for ML-sourced contexts.")
+        if self.confidence_score is not None:
+            _finite("confidence_score", self.confidence_score)
+            if self.source != "ml" or not 0 <= self.confidence_score <= 1:
+                raise ValidationError("Only ML contexts may carry a probability in [0, 1].")
+        if self.source == "inactivity" and (self.label != "idle" or self.valid_until_s is None):
+            raise ValidationError("Inactivity contexts require an expiring idle label.")
 
 
 @dataclass(frozen=True)

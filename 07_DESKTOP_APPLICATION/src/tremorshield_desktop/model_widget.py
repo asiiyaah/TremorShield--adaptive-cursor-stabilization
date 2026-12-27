@@ -4,7 +4,7 @@ from __future__ import annotations
 from threading import Event
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
-from PySide6.QtWidgets import QFrame, QLabel, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QFrame, QLabel, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget
 from .services.local_model import LocalRFManager
 from .services.experimental_inference import PassiveObservation
 
@@ -25,6 +25,7 @@ class ModelInstallWorker(QThread):
 
 class ModelWidget(QWidget):
     statusChanged = Signal(str)
+    drivenRequested = Signal(bool)
     idle = Signal()
 
     def __init__(self, manager, parent=None):
@@ -84,6 +85,14 @@ class ModelWidget(QWidget):
         fallback.setWordWrap(True)
         fallback.setObjectName("mutedText")
         layout.addWidget(fallback)
+        self.driven = QCheckBox("Enable experimental ML driven stabilization", content)
+        self.driven.setToolTip("Applies on the next stabilization start. Turning it off restores fallback immediately.")
+        self.driven.toggled.connect(self.drivenRequested.emit)
+        self.driven_status = QLabel("ML assistance disabled. Fallback stabilization is available.", content)
+        self.driven_status.setWordWrap(True)
+        self.driven_status.setObjectName("mutedText")
+        layout.addWidget(self.driven)
+        layout.addWidget(self.driven_status)
         self.observation_detail = QLabel("Experimental observation is off. Stabilization does not use these predictions.", content)
         self.observation_detail.setObjectName("mutedText")
         self.observation_detail.setWordWrap(True)
@@ -101,6 +110,10 @@ class ModelWidget(QWidget):
         self.observation_detail.setVisible(self.observation is not None)
         self.observe_button.setVisible(self.observation is not None and manager.path.is_file())
         self.refresh()
+
+    def set_driven_status(self, text):
+        self.driven_status.setText(text)
+        self.observe_button.setEnabled(not self.driven.isChecked())
 
     def refresh(self):
         snap = self.manager.snapshot
@@ -176,7 +189,7 @@ class ModelWidget(QWidget):
         if not self.observation_active:
             self.observation_timer.stop()
             self.observe_button.setText("Start experimental observation")
-            self.observe_button.setEnabled(True)
+            self.observe_button.setEnabled(not self.driven.isChecked())
             self.idle.emit()
 
     def start_install(self):

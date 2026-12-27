@@ -132,7 +132,7 @@ class ContextAwareAdaptiveFilter:
                 measurement_noise_px2=self._personalized_parameters.measurement_noise_px2,
             )
         selected = self.policy.choose(metrics, context, policy_base, now_s=sample.timestamp_s)
-        context_decision = self.policy.history[-1]
+        context_decision = self.policy.last_decision
         self.last_context_status = (
             self.last_context_status
             if context is None and self.last_context_status in {"invalid", "expired", "missing"}
@@ -143,4 +143,5 @@ class ContextAwareAdaptiveFilter:
             result,
             interaction_label=context_decision.context_label,
             interaction_source=context_decision.context_source,
+            confidence_score=None if context is None else context.confidence_score,
         )

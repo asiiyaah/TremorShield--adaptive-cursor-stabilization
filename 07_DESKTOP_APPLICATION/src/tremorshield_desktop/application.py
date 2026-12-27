@@ -72,8 +72,11 @@ class DesktopApplication(QObject):
                 # Keep the last persisted preference visible if the registry is unavailable.
                 pass
         self.startup_registration = startup_registration
+        self.experimental_ml_enabled = False
+        self._last_ml_context_status = None
         if runtime_factory is None:
-            runtime_factory = lambda: create_default_runtime(self.settings)
+            runtime_factory = lambda: create_default_runtime(self.settings,
+                ml_manager=self.model_manager if self.experimental_ml_enabled else None)
         self.logger = logging.getLogger("tremorshield.desktop")
         self.logger.setLevel(logging.INFO)
         self.logger.propagate = False
@@ -134,8 +137,10 @@ class DesktopApplication(QObject):
         self.dashboard.set_strength_controls(self.settings_widget)
         self.dashboard.strengthSaveRequested.connect(self.save_strength)
         self.model_widget = ModelWidget(self.model_manager)
+        self.model_widget.drivenRequested.connect(self.set_experimental_ml)
         self.model_widget.statusChanged.connect(lambda status: self.dashboard.set_ml_status(status))
         self.model_widget.idle.connect(self._finish_exit_after_install)
+        self.model_widget.idle.connect(self._update_overview_diagnostics)
         self.dashboard.set_settings_widget(self.settings_widget)
         self.dashboard.set_model_widget(self.model_widget)
         self.dashboard.set_developer_mode(self.developer_mode)
@@ -197,6 +202,10 @@ class DesktopApplication(QObject):
         self._log_handler = None
 
     def activate(self, *, from_shortcut: bool = False) -> bool:
+        if self.experimental_ml_enabled and self.model_widget.observation_active:
+            self.model_widget.stop_observation()
+            self.model_widget.set_driven_status("Stopping observation. Start stabilization after it stops.")
+            return False
         acknowledge_output_recovery = False
         if self.runtime_controller.snapshot.recovery_required:
             answer = QMessageBox.question(
@@ -220,6 +229,17 @@ class DesktopApplication(QObject):
             shortcut_notification=from_shortcut,
             shortcut_target=True if from_shortcut else None,
         )
+
+    def set_experimental_ml(self, enabled):
+        self.experimental_ml_enabled = bool(enabled)
+        runtime = self.runtime_controller.runtime
+        if not enabled:
+            disable = getattr(runtime, "disable_ml_context", None)
+            if callable(disable):
+                disable()
+        elif self.model_widget.observation_active:
+            self.model_widget.stop_observation()
+        self._update_overview_diagnostics()
 
     def deactivate(self, *, from_shortcut: bool = False) -> bool:
         if from_shortcut:
@@ -649,6 +669,37 @@ class DesktopApplication(QObject):
         if isinstance(self.model_manager, LocalRFManager) and model_status == "not_available" and self.model_manager.path.is_file():
             model_status = "local_available"
         self.dashboard.set_ml_status(model_status, context_source)
+        bridge = getattr(runtime, "bridge", None) if runtime is not None else None
+        if not self.experimental_ml_enabled:
+            detail = "ML assistance disabled. Fallback stabilization is available."
+        elif bridge is None:
+            detail = ("Experimental ML selected. Start stabilization to apply." if runtime is None
+                      else "Experimental ML selected. Restart stabilization to apply.")
+        else:
+            status = bridge.status
+            decision = getattr(pipeline, "last_context_decision", None)
+            active = decision[3] if decision else None
+            if status.state == "disabled":
+                detail = "Experimental ML selected. Restart stabilization to apply."
+            elif status.state == "failed":
+                detail = f"ML runtime failed. Fallback active. {status.error}"
+            elif status.source == "inactivity":
+                detail = "Inactivity Idle available. No model confidence."
+            elif status.source == "ml":
+                score = f"{status.confidence:.1%}" if status.confidence is not None else "unavailable"
+                detail = (f"Experimental ML {'active' if active else 'awaiting confirmation'}"
+                          f" · {active or 'fallback'} · Confidence {score}")
+            else:
+                detail = f"ML {status.state}. Fallback stabilization active."
+        self.model_widget.set_driven_status(detail)
+        decision = getattr(pipeline, "last_context_decision", None)
+        signature = (self.experimental_ml_enabled, getattr(bridge.status, "state", None) if bridge else None,
+                     decision[:2] + (decision[3],) if decision else None)
+        if signature != self._last_ml_context_status:
+            self._last_ml_context_status = signature
+            self.logger.info("ML context enabled=%s state=%s policy=%s",
+                self.experimental_ml_enabled, getattr(bridge.status, "state", None) if bridge else "disabled",
+                decision)
 
     def _log_runtime_diagnostics(self, snapshot: RuntimeSnapshot, *, force: bool = False) -> None:
         """Log coarse runtime health without recording mouse coordinates/events."""
