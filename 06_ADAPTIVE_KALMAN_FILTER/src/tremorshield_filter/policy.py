@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from collections import deque
+from collections import Counter, deque
 import math
 from typing import Mapping, Optional
 from types import MappingProxyType
@@ -93,6 +93,8 @@ class ParameterPolicy:
         self.config = config
         self._default_config = config
         self.profiles = MappingProxyType(dict(profiles))
+        self.confirmation_resets = 0
+        self.confirmation_reset_reasons = Counter()
         self.reset()
 
     @property
@@ -110,6 +112,9 @@ class ParameterPolicy:
     def reset(self, *, clear_prediction_history: bool = True) -> None:
         if not isinstance(clear_prediction_history, bool):
             raise ValidationError("clear_prediction_history must be bool.")
+        if getattr(self, "_candidate_label", None) is not None:
+            self.confirmation_resets += 1
+            self.confirmation_reset_reasons["policy_reset"] += 1
         self._active_label: Optional[InteractionLabel] = None
         self._candidate_label: Optional[InteractionLabel] = None
         self._candidate_count = 0
@@ -206,7 +211,7 @@ class ParameterPolicy:
                 self._last_ml_counted_sequence = context.prediction_sequence
         context_label = None if context is None else context.label
         context_source = "fallback" if context is None else context.source
-        self._advance_hysteresis(context_label, count_confirmation=count_confirmation)
+        self._advance_hysteresis(context_label, count_confirmation=count_confirmation, reset_reason=status)
 
         speed_ratio = min(metrics.speed_px_s / self.config.speed_reference_px_s, 2.0)
         q_base = _bounded(base.process_noise, self.config.min_process_noise, self.config.max_process_noise)
@@ -250,16 +255,22 @@ class ParameterPolicy:
         return selected
 
     def _advance_hysteresis(
-        self, label: Optional[InteractionLabel], *, count_confirmation: bool = True
+        self, label: Optional[InteractionLabel], *, count_confirmation: bool = True, reset_reason="missing"
     ) -> None:
         if label is None:
             # Missing/stale context immediately selects the base profile target;
             # the numeric rate limiter still prevents an abrupt parameter jump.
+            if self._candidate_label is not None:
+                self.confirmation_resets += 1
+                self.confirmation_reset_reasons[reset_reason] += 1
             self._active_label = None
             self._candidate_label = None
             self._candidate_count = 0
             return
         if label == self._active_label:
+            if self._candidate_label is not None:
+                self.confirmation_resets += 1
+                self.confirmation_reset_reasons["returned_to_active"] += 1
             self._candidate_label = None
             self._candidate_count = 0
             return
@@ -269,6 +280,9 @@ class ParameterPolicy:
         else:
             if not count_confirmation:
                 return
+            if self._candidate_label is not None:
+                self.confirmation_resets += 1
+                self.confirmation_reset_reasons["label_changed"] += 1
             self._candidate_label = label
             self._candidate_count = 1
         if self._candidate_count >= self.config.switch_confirmations:

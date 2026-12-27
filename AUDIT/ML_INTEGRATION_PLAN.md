@@ -860,3 +860,74 @@ retention now freezes at a processing-delay bypass. See PROJECT_AUDIT.md.
 
 Benchmarks and optional operation-level timing were added. Native CPU versus
 scheduling attribution remains pending. See PROJECT_AUDIT.md for results.
+
+### Phase 4.1 native gate follow-up
+
+Snapshot conversion overhead was reduced and benchmarked. A simulated run
+still exceeded the safety limit. Native Phase 4.1 retesting remains pending
+before Phase 4.2 ML-assisted validation. See PROJECT_AUDIT.md.
+
+### Phase 4.1 status and next gate
+
+Functionally implemented with unresolved runtime reliability limitations.
+Full pass is withheld. Complete native single-click, double-click and drag
+tests before supervised Phase 4.2 validation of actual inference and policy
+adaptation. The 17:49 trace confirms a processing-delay bypass at sequence
+1890. See PROJECT_AUDIT.md for timings and limitations. Packaging remains
+pending native functional validation.
+
+### Phase 4.1 reliability correction
+
+Removed an intermediate diagnostic snapshot and made detailed timing opt-in.
+Native reliability remains unverified. Verify basic movement and click
+reliability before drag and supervised Phase 4.2 ML tests. See PROJECT_AUDIT.md.
+
+### Phase 4.2 final functional verification
+
+Integrated inference and Q/R selection were observed in native logs.
+Background bridge diagnostics and clearer model/context status are now
+implemented. The 500 ms expiry and three-prediction confirmation policy
+remain in force. See PROJECT_AUDIT.md for diagnostic scope and limitations.
+
+Run scripts/run_desktop.ps1 from the repository root. Enable experimental ML
+and start stabilization, then supervise navigation, clicks, dragging, idle,
+context transitions, ML off/on and emergency bypass. Restart stabilization
+when enabling ML. Review the session summary after stopping stabilization.
+Check active Q/R and fallback reasons alongside observed cursor control.
+
+Native verification of the revised status and movement-time estimates is
+pending. Prototype packaging requires approval and a successful supervised
+functional check. No EXE rebuild or push was performed.
+
+### Phase 4.2 delivery follow-up
+
+Prediction publication now wakes the background bridge. Periodic capture
+checks remain in place, and overlapping input no longer discards a valid
+health update. Idle confirmation still requires a matching position and
+released buttons. Session reset clears the cached policy decision.
+
+Run .\scripts\run_desktop.ps1 from the repository root for supervised
+verification. Enable experimental ML, start Balanced stabilization, and
+check navigation, clicking, dragging, idle and transitions. Stop
+stabilization to record the session summary in the application log.
+Compare steady_active_s and steady_fallback_s against steady_movement_s,
+alongside delivery age, queue wait, inference latency and reset reasons.
+Observe cursor control and any safety bypass. The old session lacks a
+steady-state split, so a matched before/after session is needed for a
+strict comparison. Do not package until native verification is reviewed.
+
+### Phase 4.2 prototype closeout
+
+Native ML-enabled testing on the documented machine supports functional
+prototype verification. The 19:00 session estimated 81.20% steady
+movement with active ML and 18.80% fallback. A later session had a safe
+processing-delay bypass. See PROJECT_AUDIT.md for session boundaries,
+ML-off evidence limits and outstanding validation.
+
+Packaging is not ready for a standalone release. The current spec lacks
+explicit live-feature dynamic imports, schema data and a frozen-safe
+model location. Select a verified model distribution, include dependencies
+and metadata, then obtain approval to build on Windows. Test on a clean
+machine with no source tree, including missing/corrupt model fallback,
+startup defaults, tray, shortcuts, cursor control and emergency bypass.
+No EXE was rebuilt or pushed.

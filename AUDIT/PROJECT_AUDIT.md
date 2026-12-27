@@ -1121,3 +1121,222 @@ running, ready and waiting intervals. ETW may contain process and path
 information. It was not recorded during this investigation. References
 https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-querythreadcycletime
 https://learn.microsoft.com/en-us/windows-hardware/test/wpt/cpu-analysis
+
+### Phase 4.1 allocation optimization follow-up
+
+The 17:29 trace retained 5182 active updates. Median processing was 2.109 ms,
+p95 4.625 ms, p99 6.211 ms, p99.9 8.793 ms and maximum 23.764 ms. No
+retained update exceeded 25 ms. The log recorded a stale-sample bypass at
+17:32:29, followed by reactivation at 17:35:52. The later activation ended
+without another logged bypass. The exact source of the stale age is unknown.
+This session does not establish the Phase 4.1 gate.
+
+Snapshot conversion of float64 matrices now uses NumPy tolist followed by
+tuple conversion. Other dtypes retain the original conversion. This changes
+representation only. Microbenchmarks measured 4x4 conversion at 15.37 us
+original and 2.34 us candidate, and 2x2 at 7.62 us and 1.04 us.
+500 paired updates matched exactly including adaptation snapshots. Two
+10,000-update, four-BLAS-thread filter runs measured p99.9 of 22.847 and
+18.253 ms original, and 12.047 and 13.771 ms candidate. Counts over 25 ms
+were 10 and 3 original, and 3 and 3 candidate. The runs were not controlled
+for external system load, so tail improvements require further confirmation.
+
+A post-change traced runtime benchmark bypassed at 37.028 ms after 4135
+updates. The process-adaptation/snapshot stage took 31.503 ms with no
+observed GC overlap. This does not establish the source of that delay.
+Safety limits, filter equations and runtime synchronization remain unchanged.
+156 filter tests and 28 focused desktop tests passed, with 3 desktop skips.
+Native retesting is pending. Phase 4.2 remains gated on Phase 4.1.
+
+### Phase 4.1 functional baseline and native test gate
+
+Phase 4.1 is functionally implemented with unresolved runtime reliability
+limitations. It is not fully passed. Essential click, double-click and drag
+validation remains pending before supervised Phase 4.2 native ML validation.
+
+The saved 17:49 trace froze at sequence 1890. Processing took 31.952 ms
+against the 25 ms limit. Kalman update took 31.705 ms, including 28.762 ms
+in process adaptation and snapshot work. Queue wait was 0.115 ms. The
+reported CPU time was 0 ms at the available clock granularity. No process
+GC overlap was observed. No queue overflow, stale sample or output failure
+was reported. The precise cause of the wall-time spike remains unverified.
+
+Across 1012 physical move records before the failure, the observed rate
+was 85.4 Hz. Median interval was 8.002 ms and p95 was 15.962 ms. These
+are hook arrival times, including pauses, and do not measure hardware poll
+rate. The last 500 sequence numbers yielded 89.2 Hz and an 8.004 ms median.
+The final 100 yielded 69.4 Hz and an 8.025 ms median. No sustained rate
+increase is evident in these windows. The trace cannot establish causation
+from movement intensity. Display boundary passthrough occurred in the
+session and did not trigger the recorded bypass.
+
+The last 500 sequence numbers had median processing 2.078 ms, p95 4.955 ms
+and p99 8.104 ms. No changes to safety limits, filter equations or ML
+contracts were made for this validation gate.
+
+### Phase 4.1 reliability correction follow-up
+
+Native logs recorded processing-delay bypasses at 17:55:04 (91.321 ms),
+17:56:27 (28.064 ms), 17:56:48 (33.118 ms) and 17:57:03 (34.843 ms).
+The first overlapped 86.806 ms of process GC. The other three reported
+no GC overlap. No queue overflow, stale sample or output failure was
+reported in their bypass snapshots. The earlier 17:49 event was 31.952 ms
+and the 17:32 incident was a stale-sample bypass. The 17:55 trace was
+saved. The later session had no saved trace at inspection.
+
+The filter built an intermediate adaptation snapshot inside its step and
+replaced it immediately after Q adaptation. The step now returns the three
+scalars used by the final snapshot. Covariance validation, equations and
+final snapshot fields remain in place. Detailed stage and CPU timing now
+run only with opt-in tracing. The 25 ms wall guard and bypass logging remain
+always active. No global GC or BLAS settings changed.
+
+1,500 paired updates including gaps and changing positions matched exactly
+for output and final snapshots against the prior implementation. Two
+10,000-update filter runs measured p99.9 of 12.207 and 13.056 ms before,
+and 8.997 and 10.118 ms after. Counts above 25 ms were 3 and 2 before,
+and 1 and 1 after. These runs were not controlled for system load.
+A separate untraced Qt/runtime comparison completed 10,000 updates both
+before and after with zero bypasses. Its p99.9 was 3.390 ms before and
+8.269 ms after. This does not establish improved native reliability.
+
+156 filter tests and 28 focused desktop tests completed with 3 desktop
+skips. An additional regression test checks the untraced update path.
+Native reliability and drag/ML validation remain pending. Phase 4.1 stays
+functionally implemented with reliability limitations.
+
+### Phase 4.2 functional integration follow-up
+
+Prior native logs showed real Random Forest predictions and selected Q/R
+values for clicking and dragging. The ML page previously described a missing
+fresh context as ML unavailable and mixed raw predictions with accepted
+policy context. It now shows model readiness, raw prediction, confirmation,
+active context, inactivity and fallback reason separately.
+
+The existing bridge samples diagnostics in its background thread. Its bounded
+summary records prediction age, inference latency, publication-to-bridge
+delay, poll interval, feature eligibility and rejections, replacements, expiry,
+confirmation resets and selected Q/R. A session summary is logged on bridge
+shutdown. Movement and active/fallback durations are estimates from bridge
+samples and recent physical activity, with intervals capped at 200 ms. They
+can miss short transitions and cannot establish continuous assistance.
+Rejection counters and the latest reason describe observed pipeline state;
+they do not establish the cause of every native prediction gap.
+
+The 500 ms freshness limit and three-distinct-prediction confirmation remain
+unchanged. No filter equations, model, feature schema or safety thresholds
+changed. Native supervised verification of the revised status and duration
+summary remains pending. No EXE has been rebuilt.
+
+Verification for this follow-up
+- Context diagnostics, live context integration, inference reliability, live
+  features and Phase 06 adaptive-context tests passed. Two native-dependent
+  tests were skipped across the focused desktop suites.
+- The desktop application suite ran 29 tests with one outdated status-text
+  assertion failing. The assertion was updated and its isolated rerun passed.
+- Native verification of this revision and active/fallback duration remains
+  pending. The prior native session establishes intermittent functional
+  integration, with continuous availability still unverified.
+
+### Phase 4.2 context availability follow-up
+
+The reported session estimated 2.463 s active of 13.956 s movement
+(17.65%), with 14 confirmation resets and 16 expiry samples. Its P95
+inference, publication-to-bridge and first-delivery ages were 226.667,
+168.584 and 350.744 ms respectively. The existing 100 ms wait occurs after
+capture probing and bridge work, so it is not a fixed 100 ms period.
+Scheduling can also extend the wait. These measurements do not separate
+those contributions.
+
+The saved log also contained a distinct session ending at 18:43:19. Its
+estimated active movement was 13.495 of 21.748 s. The logs did not separate
+startup from steady movement. Its preceding bypass at sequence 4380 took
+25.961 ms of filter wall time, with 13.337 ms queue wait. No CPU or stage
+timing was recorded for that event. ML contention is unproven.
+
+Code inspection identified a capture-health update discarded whenever a
+physical event arrived during a probe. Repeated overlaps can expire health
+even with an alive input hook. Health is now updated for a completed probe;
+overlapping events still invalidate idle position/button confirmation.
+Actual failed probes and expired health still cause fallback. New counters
+separate overlapping probes from failures and report probe wall time.
+
+Published predictions now signal the bridge. A timed wait remains for
+capture, inactivity and geometry checks. The latest prediction is reread
+after clearing the signal. Model cadence, 500 ms expiry and three distinct
+confirmations remain unchanged. The desktop clears its cached policy
+decision on filter reset, preventing a previous session from appearing
+active during model loading.
+
+Session summaries now split startup, model-ready movement and steady
+movement. Steady starts with the first fresh ML prediction and includes
+confirmation and later gaps. Durations remain sampled estimates with
+intervals capped at 200 ms. Confirmation reset reasons, queue wait and
+capture probe timing are also reported. Native before/after comparison and
+cursor controllability remain pending. Packaging readiness is unverified.
+
+### Phase 4.2 prototype functional closeout and packaging audit
+
+The 19:00-19:02 ML session logged 41.931 s active of 60.300 s
+estimated movement, 41.931 s of 52.470 s model-ready movement and
+41.931 s of 51.637 s steady movement (69.54%, 79.91%, 81.20%).
+Publication-to-bridge P95 was 15.486 ms and first delivery age P95
+235.789 ms. Health snapshots during this session showed zero processing
+delays, overflows, dropped moves, stale samples and output failures.
+The summary recorded zero queue replacements and probe failures, one
+expired window and 40 invalid raw positions in runtime health. Context
+expiry and fallback remain observable. Deactivation completed at 19:02:22.
+The user reported smooth control, clicking and dragging.
+
+A separate later 19:07 session logged a 26.924 ms processing delay and
+safe bypass at sequence 1314. Subsequent cumulative invalid raw position
+counts reached 122. Its deactivation completed at 19:08:09. These events
+must not be attributed to the earlier successful session. Their cause
+and extended reliability remain unresolved.
+
+The log contains an ML-disabled status at 19:00:40 with no policy, but
+no paired activation and health snapshot identifying a standalone
+ML-disabled test. The user reports smooth ML-disabled Balanced operation.
+Independent native ML-off health attribution remains unverified. Automated
+tests verify expired/unavailable contexts fall back and reset clears the
+cached decision and policy. ML off takes effect immediately; enabling
+while stabilization is running requires restarting stabilization.
+
+Phase 4.2 is functionally verified for prototype use on the tested
+machine with the limitations above. Continuous availability, high-intensity
+tremor, tremor-aware clicking versus dragging, quantitative stabilization
+effectiveness, extended runtime reliability, cross-device and real-patient
+validation remain unverified. Manual tremor simulation is not clinical
+validation.
+
+Packaging audit
+- build_desktop.ps1 invokes the one-file Windows PyInstaller spec using
+  the root .venv. The spec includes the SVG, ICO and Phase 06 submodules.
+  No build was run during this audit.
+- Python 3.12.10, NumPy 2.5.3, SciPy 1.18.1, pandas 3.0.5,
+  scikit-learn 1.9.1, joblib 1.6.0, PySide6 Essentials 6.12.1 and
+  PyInstaller 6.22.3 are installed. pip check passed.
+- The local RF is 221854034 bytes, SHA-256
+  072a70b25278044b60437ac13327b2f2c42679ba50f6ffe0b19ccdcd3d89fed8.
+  It is Git-ignored and absent from the spec. The local model path assumes
+  the source tree. The Hub deployment configuration is unset.
+- Live feature modules use dynamic imports of 05_ML_MODELS.common and
+  03_SYNTHETIC_TREMOR_GENERATION.src. The spec does not explicitly bundle
+  these modules or the required models/ml_schema.json and
+  models/feature_columns.json. Desktop startup imports this code through
+  the model widget, so missing modules or data may prevent startup even
+  with ML off. Frozen execution is unverified.
+- Settings and logs use the per-user APPDATA/TREMORSHIELD directory.
+  Stabilization and ML default off. Windows hooks use ctypes and require
+  native Windows testing, including DPI, secure desktop and privilege
+  boundaries. Installer source targets x64 and optional per-user startup.
+
+Before an approved build, explicitly include dynamic modules and schema
+data, required sklearn/joblib imports and distribution metadata. Choose
+a verified per-user model installation path or an approved immutable
+distribution with SHA-256 verification. Keep loading opt-in. Then build
+on Windows from the pinned environment and test on a clean Windows VM
+without the repository or Python. Exercise startup, tray, shortcuts,
+model absent/present, hash failure, ML transitions, fallback and emergency
+bypass. Check Qt plugins, numeric DLLs, logs and one-file extraction.
+No EXE rebuild or push was performed.

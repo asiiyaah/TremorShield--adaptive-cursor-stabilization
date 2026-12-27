@@ -50,6 +50,12 @@ class ExperimentalInference:
             self.inference.stop()
             raise
 
+    def set_prediction_notifier(self, notify):
+        """Signal the background bridge after publication, before session start."""
+        if self._thread is not None:
+            raise RuntimeError("Configure notification before starting.")
+        self.inference.on_publish = notify
+
     def offer(self, event):
         # Hook callback only enqueues; never consumes native input.
         if self.inference.ready:
@@ -62,14 +68,17 @@ class ExperimentalInference:
 
     def poll_capture(self, source, *, probe=probe_windows_capture):
         checked = perf_counter()
+        reason = None
         try:
             healthy, buttons, position = probe(source)
             if position is not None:
                 self.features.buffer.frame.normalize(*position)
-        except (OSError, AttributeError, ValueError):
+        except (OSError, AttributeError, ValueError) as exc:
             healthy, buttons, position = False, None, None
+            reason = "capture_invalid_position" if isinstance(exc, ValueError) else "capture_probe_error"
         self.inactivity.check(healthy=healthy, buttons_down=buttons,
-                              position=position, checked_at=checked)
+                              position=position, checked_at=checked, reason=reason)
+        return perf_counter() - checked
 
     def _forward(self):
         while not self._stop.wait(0.01):
@@ -99,6 +108,28 @@ class ExperimentalInference:
         if prediction is not None and not self.inactivity.accepts(prediction.observed_at_s):
             return replace(state, last_confidence=None, last_latency_s=None), None, self.error
         return state, prediction, self.error
+
+    def diagnostic_reason(self, state, prediction, now):
+        """Called by the background bridge, never by the input hook."""
+        if state.state.value != "ready":
+            return "model_" + state.state.value
+        if prediction is not None:
+            return "inactivity" if isinstance(prediction, InactivityContext) else "fresh_prediction"
+        if self.inactivity.capture_available(now) is False:
+            return self.inactivity.health_reason(now)
+        if self.predictions.status == "stale":
+            return "prediction_expired"
+        rejection = getattr(state, "last_rejection_reason", None)
+        if rejection:
+            return rejection
+        end = self.features.last_window_end_s
+        if end is None or now - end >= .5:
+            reason = self.features.buffer.last_rejection_reason
+            return "no_fresh_feature_window" + ("_" + reason if reason else "")
+        return "waiting_for_prediction"
+
+    def capture_diagnostics(self):
+        return self.inactivity.diagnostic_health()
 
     def shutdown_status(self):
         return dict(feature=not self.features.alive,

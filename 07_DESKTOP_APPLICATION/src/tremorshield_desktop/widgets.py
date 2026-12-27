@@ -431,7 +431,8 @@ class DashboardWindow(QMainWindow, _StatusView):
             "verification_failed": "Verification failed",
             "error": "Setup error",
         }.get(status, "Unavailable")
-        self.ml_summary.setText(f"ML model: {display} · Basic stabilization available · ML assistance inactive")
+        assistance = "ML context active" if context_source == "ml" else "Basic stabilization available"
+        self.ml_summary.setText(f"ML model: {display} · {assistance}")
 
     def _toggle(self) -> None:
         if self._snapshot.status == RuntimeStatus.ON:

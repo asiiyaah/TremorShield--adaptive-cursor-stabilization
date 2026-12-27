@@ -29,6 +29,8 @@ class InactivityMonitor:
         self._position_matches = False
         self._idle = False
         self._cutoff = 0.0
+        self._probe_failures = self._overlapping_probes = 0
+        self._health_reason = "not_checked"
 
     def activity(self, event):
         if event.injected:
@@ -36,6 +38,7 @@ class InactivityMonitor:
         with self._lock:
             if self._last_activity is not None and event.timestamp_s < self._last_activity:
                 self._healthy = False
+                self._health_reason = "capture_event_out_of_order"
                 return
             self._last_activity = event.timestamp_s
             self._position = (event.x_px, event.y_px)
@@ -47,17 +50,41 @@ class InactivityMonitor:
                 self._cutoff = event.timestamp_s
                 if self.metrics: self.metrics.count("inactivity_resumed")
 
-    def check(self, *, healthy, buttons_down, position, checked_at):
+    def check(self, *, healthy, buttons_down, position, checked_at, reason=None):
         with self._lock:
-            # A probe started before a newer hook event cannot confirm its state.
-            if self._last_activity is not None and checked_at < self._last_activity:
+            if self._checked is not None and checked_at < self._checked:
                 return
             if self._healthy and not healthy:
                 self._cutoff = checked_at
             self._healthy = bool(healthy)
+            self._health_reason = "healthy" if healthy else (reason or "native_probe_failed")
+            self._checked = checked_at
+            if not healthy:
+                self._probe_failures += 1
+            # A newer hook event invalidates idle confirmation only. The probe
+            # still established desktop/capture health at checked_at.
+            if self._last_activity is not None and checked_at < self._last_activity:
+                self._overlapping_probes += 1
+                self._position_matches = False
+                self._buttons = None
+                return
             self._position_matches = position is not None and position == self._position
             self._buttons = buttons_down if isinstance(buttons_down, bool) else None
-            self._checked = checked_at
+
+    def diagnostic_health(self):
+        with self._lock:
+            return dict(probe_failures=self._probe_failures,
+                        probes_overlapping_input=self._overlapping_probes)
+
+    def health_reason(self, now):
+        with self._lock:
+            if self._checked is None:
+                return "capture_not_checked"
+            if not self._healthy:
+                return self._health_reason
+            if not 0 <= now - self._checked < self.health_ttl_s:
+                return "capture_probe_expired"
+            return "healthy"
 
     def current(self, now):
         with self._lock:

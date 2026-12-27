@@ -187,14 +187,14 @@ class AdaptiveKalmanFilter:
                 step = self._step(sample, parameters, dt)
             else:
                 step = self._step(sample, parameters, dt, timing_details)
-            result_state, result_covariance, residual, gain, q_base = step
+            (result_state, result_covariance, residual, gain, q_base,
+             omega, innovation_norm, measurement_sigma) = step
             adaptation_start = perf_counter_ns() if timing_details is not None else None
             q_candidate = self._q_scale * q_base
             # Eq. (32): Q_k = Omega Q_{k-1} + (1-Omega) K_k mu_k mu_k' K_k'.
             # The candidate is projected to a scalar scale of the CV Q(dt)
             # template to retain a physically consistent variable-dt model.
             if gain is not None and residual is not None:
-                omega = self._last_snapshot.adaptive_factor
                 adaptive_component = gain @ np.outer(residual, residual) @ gain.T
                 candidate = omega * q_candidate + (1.0 - omega) * adaptive_component
                 self._validate_covariance(candidate, (4, 4), "adapted process covariance")
@@ -212,9 +212,9 @@ class AdaptiveKalmanFilter:
             process_covariance = self._q_scale * q_base
             self._validate_covariance(process_covariance, (4, 4), "process covariance")
             self._last_snapshot = AdaptationSnapshot(
-                adaptive_factor=self._last_snapshot.adaptive_factor,
-                innovation_norm_px=self._last_snapshot.innovation_norm_px,
-                measurement_sigma_px=self._last_snapshot.measurement_sigma_px,
+                adaptive_factor=omega,
+                innovation_norm_px=innovation_norm,
+                measurement_sigma_px=measurement_sigma,
                 q_scale=self._q_scale,
                 process_covariance=_as_tuple(process_covariance),
                 measurement_covariance=_as_tuple(self._r_covariance),
@@ -351,20 +351,12 @@ class AdaptiveKalmanFilter:
             stage_start = _timing_mark(timing_details, 'state_correction_and_validation_ms', stage_start)
         self._r_covariance = r_new
         self._previous_base_r = parameters.measurement_noise_px2
-        self._last_snapshot = AdaptationSnapshot(
-            adaptive_factor=omega,
-            innovation_norm_px=innovation_norm,
-            measurement_sigma_px=measurement_sigma,
-            q_scale=self._q_scale,
-            process_covariance=_as_tuple(q_used),
-            measurement_covariance=_as_tuple(r_new),
-            state_covariance_min_eigenvalue=float(np.linalg.eigvalsh(corrected_covariance).min()),
-            process_covariance_min_eigenvalue=float(np.linalg.eigvalsh(q_used).min()),
-            measurement_covariance_min_eigenvalue=float(np.linalg.eigvalsh(r_new).min()),
-        )
+        # The caller publishes the final snapshot after Q adaptation. Passing
+        # these scalars avoids constructing a second, immediately replaced one.
         if timing_details is not None:
-            _timing_mark(timing_details, 'measurement_snapshot_ms', stage_start)
-        return corrected_state, corrected_covariance, posterior_residual, gain, q_base
+            _timing_mark(timing_details, 'measurement_metadata_ms', stage_start)
+        return (corrected_state, corrected_covariance, posterior_residual, gain, q_base,
+                omega, innovation_norm, measurement_sigma)
 
     def _validate_covariance(self, matrix, shape, name):
         if matrix.shape != shape or not np.isfinite(matrix).all():
@@ -419,4 +411,8 @@ def _clamp(value, low, high):
 
 
 def _as_tuple(matrix):
+    # NumPy converts float64 elements directly to Python floats in tolist().
+    # Avoid iterating NumPy scalar objects for every diagnostic snapshot.
+    if matrix.dtype == np.dtype(float):
+        return tuple(map(tuple, matrix.tolist()))
     return tuple(tuple(float(value) for value in row) for row in matrix)

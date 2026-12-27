@@ -676,21 +676,8 @@ class DesktopApplication(QObject):
             detail = ("Experimental ML selected. Start stabilization to apply." if runtime is None
                       else "Experimental ML selected. Restart stabilization to apply.")
         else:
-            status = bridge.status
-            decision = getattr(pipeline, "last_context_decision", None)
-            active = decision[3] if decision else None
-            if status.state == "disabled":
-                detail = "Experimental ML selected. Restart stabilization to apply."
-            elif status.state == "failed":
-                detail = f"ML runtime failed. Fallback active. {status.error}"
-            elif status.source == "inactivity":
-                detail = "Inactivity Idle available. No model confidence."
-            elif status.source == "ml":
-                score = f"{status.confidence:.1%}" if status.confidence is not None else "unavailable"
-                detail = (f"Experimental ML {'active' if active else 'awaiting confirmation'}"
-                          f" · {active or 'fallback'} · Confidence {score}")
-            else:
-                detail = f"ML {status.state}. Fallback stabilization active."
+            from .services.context_diagnostics import format_live_status
+            detail = format_live_status(bridge.status, getattr(pipeline, "last_context_decision", None))
         self.model_widget.set_driven_status(detail)
         decision = getattr(pipeline, "last_context_decision", None)
         signature = (self.experimental_ml_enabled, getattr(bridge.status, "state", None) if bridge else None,

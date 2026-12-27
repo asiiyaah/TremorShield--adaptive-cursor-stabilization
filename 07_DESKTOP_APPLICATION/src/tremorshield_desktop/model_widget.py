@@ -1,4 +1,4 @@
-"""Optional, explicit model installation. This view never enables inference."""
+"""Model installation and explicit experimental assistance controls."""
 from __future__ import annotations
 
 from threading import Event
@@ -48,7 +48,7 @@ class ModelWidget(QWidget):
         layout.setSpacing(12)
         title = QLabel("ML Assistance", content)
         title.setObjectName("pageTitle")
-        intro = QLabel("Optional model support for future interaction-aware assistance.", content)
+        intro = QLabel("Optional interaction-aware stabilization and model observation.", content)
         intro.setObjectName("mutedText")
         intro.setWordWrap(True)
         layout.addWidget(title)
@@ -129,7 +129,7 @@ class ModelWidget(QWidget):
             label = "Installation canceled"
         self.status.setText(label)
         self.detail.setText(self.last_message or snap.error or
-            ("The authorized local model is used only for experimental observation."
+            ("The authorized local model supports experimental ML-assisted stabilization and observation."
              if isinstance(self.manager, LocalRFManager) else
              "Installation is unavailable until an approved deployment is configured."
              if self.manager.deployment is None else "Model installation is optional."))

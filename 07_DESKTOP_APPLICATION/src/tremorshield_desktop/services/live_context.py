@@ -1,11 +1,13 @@
 """Connect experimental inference to the existing filter context policy."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import logging
 from threading import Event, Lock, Thread
 from time import perf_counter
 
 from .experimental_inference import ExperimentalInference
 from .live_features import ViewportFrame
 from .inactivity import InactivityContext
+from .context_diagnostics import ContextDiagnostics
 
 from ..runtime_factory import ensure_phase06_importable
 
@@ -19,6 +21,9 @@ class LiveContextStatus:
     source: str = "fallback"
     confidence: float | None = None
     error: str | None = None
+    model_state: str = "not_available"
+    reason: str = "disabled"
+    raw_label: str | None = None
 
 
 class LiveContextBridge:
@@ -39,6 +44,8 @@ class LiveContextBridge:
         self._thread = None
         self._source = None
         self._status = LiveContextStatus("disabled")
+        self._diagnostics = ContextDiagnostics()
+        self.policy_reader = None
 
     def start(self, source, is_enabled=lambda: True):
         if self._thread is not None:
@@ -55,7 +62,8 @@ class LiveContextBridge:
             self._cutoff = perf_counter()
             self._last_physical_s = None
             self._context = None
-            self._status = LiveContextStatus("loading")
+            self._status = LiveContextStatus("loading", model_state="loading", reason="model_loading")
+            self._diagnostics = ContextDiagnostics()
         self._wake.set()
 
     def disable(self):
@@ -76,8 +84,13 @@ class LiveContextBridge:
     def status(self):
         with self._lock:
             if self._context is not None and perf_counter() >= self._context.valid_until_s:
-                return LiveContextStatus("unavailable")
+                return replace(self._status, state="unavailable", source="fallback",
+                               confidence=None, raw_label=None, reason="prediction_expired")
             return self._status
+
+    def diagnostic_summary(self):
+        with self._lock:
+            return self._diagnostics.summary()
 
     def latest(self, now_s):
         with self._lock:
@@ -97,7 +110,8 @@ class LiveContextBridge:
             if self._context is not None and self._context.source == "inactivity":
                 self._context = None
                 self._cutoff = event.timestamp_s
-                self._status = LiveContextStatus("unavailable")
+                self._status = replace(self._status, state="unavailable", source="fallback",
+                                       confidence=None, raw_label=None, reason="waiting_for_prediction")
             session = self._session
         if session is not None:
             session.offer(event)
@@ -133,6 +147,8 @@ class LiveContextBridge:
             handled = generation
             session = None
             error = None
+            with self._lock:
+                diagnostics = self._diagnostics
             try:
                 geometry = read_geometry()
                 if len(geometry.topology.monitors) != 1:
@@ -140,9 +156,16 @@ class LiveContextBridge:
                 r = geometry.topology.virtual
                 session = self.session_factory(self.manager, ViewportFrame(
                     r.left, r.top, r.width, r.height, r.width, r.height))
+                set_notifier = getattr(session, "set_prediction_notifier", None)
+                if set_notifier is not None:
+                    set_notifier(self._wake.set)
                 session.start(allow_download=False)
                 next_geometry = perf_counter() + 2
+                next_capture = 0.0
                 while not self._closing.is_set():
+                    # Clear before reading the latest prediction so a concurrent
+                    # publication either appears in this read or wakes the wait.
+                    self._wake.clear()
                     with self._lock:
                         if not self._enabled or generation != self._generation:
                             break
@@ -150,7 +173,11 @@ class LiveContextBridge:
                     if not self._runtime_enabled():
                         self.disable()
                         break
-                    session.poll_capture(self._source)
+                    if perf_counter() >= next_capture:
+                        probe_duration = session.poll_capture(self._source)
+                        if probe_duration is not None:
+                            diagnostics.sample("capture_probe_wall_s", probe_duration)
+                        next_capture = perf_counter() + .1
                     state, prediction, failure = session.snapshot()
                     if failure or state.error or not self._source.input_alive:
                         raise RuntimeError(failure or state.error or "Physical capture stopped.")
@@ -159,6 +186,11 @@ class LiveContextBridge:
                             raise RuntimeError("Display geometry changed.")
                         next_geometry = perf_counter() + 2
                     context = None
+                    now = perf_counter()
+                    reason_reader = getattr(session, "diagnostic_reason", None)
+                    reason = (reason_reader(state, prediction, now) if reason_reader
+                              else "fresh_prediction" if prediction else "waiting_for_prediction")
+                    decision, resets = self.policy_reader() if self.policy_reader else (None, 0)
                     if isinstance(prediction, InactivityContext):
                         context = InteractionContext("idle", "inactivity", prediction.observed_at_s,
                                                      prediction.valid_until_s)
@@ -170,18 +202,30 @@ class LiveContextBridge:
                         if self._enabled and generation == self._generation:
                             if context is not None and context.observed_at_s < self._cutoff:
                                 context = None
+                                reason = "before_session_cutoff"
                             if (context is not None and context.source == "inactivity"
                                     and self._last_physical_s is not None
                                     and context.observed_at_s <= self._last_physical_s):
                                 context = None
+                                reason = "inactivity_precedes_activity"
                             self._context = context
                             source = context.source if context else "fallback"
                             phase = ("idle" if source == "inactivity" else "available" if context else
                                      "loading" if state.state.value != "ready" else "unavailable")
                             self._status = LiveContextStatus(phase, source,
-                                context.confidence_score if context else None)
-                    self._wake.wait(.1)
-                    self._wake.clear()
+                                context.confidence_score if context else None,
+                                model_state=state.state.value, reason=reason,
+                                raw_label=context.label if context else None)
+                            moving = (self._last_physical_s is not None
+                                      and 0 <= now - self._last_physical_s < .5)
+                            diagnostics.observe(now, reason=reason, context=context,
+                                moving=moving, decision=decision, policy_resets=resets, state=state,
+                                features=getattr(session, "features", None) if reason_reader else None,
+                                published_at=session.predictions.diagnostic_published_at()
+                                if reason_reader else None)
+                # Publication wakes the bridge immediately. The timeout also
+                # services capture health, idle expiry and geometry checks.
+                    self._wake.wait(max(0, next_capture - perf_counter()))
             except Exception as exc:
                 error = f"{type(exc).__name__}: {exc}"
             finally:
@@ -189,11 +233,18 @@ class LiveContextBridge:
                     self._session = None
                     self._context = None
                     if error and self._enabled and generation == self._generation:
-                        self._status = LiveContextStatus("failed", error=error)
+                        self._status = LiveContextStatus("failed", error=error,
+                            model_state="error", reason=error)
                 if session is not None:
                     # Keep ownership until workers finish. The filter never waits here.
                     while not session.stop(timeout_s=1):
                         pass
+                    summary = diagnostics.summary()
+                    health_reader = getattr(session, "capture_diagnostics", None)
+                    if health_reader:
+                        summary["capture_health"] = health_reader()
+                    logging.getLogger("tremorshield.desktop").info(
+                        "ML context session summary: %s", summary)
 
 
 class ContextRuntime:
@@ -201,6 +252,8 @@ class ContextRuntime:
     def __init__(self, runtime, bridge):
         self._runtime = runtime
         self.bridge = bridge
+        pipeline = getattr(runtime, "pipeline", None)
+        self.bridge.policy_reader = getattr(pipeline, "context_diagnostics", None)
 
     def __getattr__(self, name):
         return getattr(self._runtime, name)

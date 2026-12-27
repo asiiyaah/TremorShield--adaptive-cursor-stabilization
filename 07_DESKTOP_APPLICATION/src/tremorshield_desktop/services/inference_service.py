@@ -49,6 +49,9 @@ class InferenceSnapshot:
     inference_failures: int = 0
     last_latency_s: Optional[float] = None
     last_confidence: Optional[float] = None
+    replaced_requests: int = 0
+    last_rejection_reason: Optional[str] = None
+    last_queue_wait_s: Optional[float] = None
 
 
 class _BackendFactory(Protocol):
@@ -72,6 +75,7 @@ class AsyncInferenceService:
         clock: Callable[[], float] = perf_counter,
         max_window_age_s: float | None = None,
         metrics=None,
+        on_publish=None,
     ) -> None:
         if not isinstance(model_manager, ModelManager):
             raise TypeError("model_manager must be ModelManager.")
@@ -89,6 +93,7 @@ class AsyncInferenceService:
         self.max_window_age_s = max_window_age_s
         self.clock = clock
         self.metrics = metrics
+        self.on_publish = on_publish
         self._queue = Queue(maxsize=1)
         self._lock = Lock()
         self._stopping = Event()
@@ -102,6 +107,9 @@ class AsyncInferenceService:
         self._error: Optional[str] = None
         self._dropped_features = 0
         self._invalid_windows = self._expired_windows = self._failures = 0
+        self._replaced_requests = 0
+        self._last_rejection_reason = None
+        self._queue_wait = None
         self._latency = self._confidence = None
 
     @property
@@ -126,6 +134,9 @@ class AsyncInferenceService:
                 invalid_windows=self._invalid_windows, expired_windows=self._expired_windows,
                 inference_failures=self._failures, last_latency_s=self._latency,
                 last_confidence=self._confidence,
+                replaced_requests=self._replaced_requests,
+                last_rejection_reason=self._last_rejection_reason,
+                last_queue_wait_s=self._queue_wait,
             )
 
     def start(self, *, allow_download: bool = False) -> None:
@@ -138,6 +149,9 @@ class AsyncInferenceService:
             self._ready.clear()
             self._error = None
             self._dropped_features = self._invalid_windows = self._expired_windows = self._failures = 0
+            self._replaced_requests = 0
+            self._last_rejection_reason = None
+            self._queue_wait = None
             self._latency = self._confidence = None
             self.prediction_adapter.reset()
             self._state = InferenceState.LOADING
@@ -178,6 +192,7 @@ class AsyncInferenceService:
                 return False
             if replaced:
                 self._dropped_features += 1
+                self._replaced_requests += 1
                 if self.metrics: self.metrics.count("pending_requests_replaced")
             return True
 
@@ -264,6 +279,7 @@ class AsyncInferenceService:
                     )
                     break
                 now = self.clock()
+                queue_wait = max(0.0, now - queued_at)
                 if self.metrics:
                     self.metrics.sample("queue_wait", max(0, now - queued_at))
                     self.metrics.sample("window_age_at_inference_start", now - features.window_end_s)
@@ -271,11 +287,13 @@ class AsyncInferenceService:
                     if features.window_end_s > now or not any(math.isfinite(v) for v in features.values):
                         with self._lock:
                             self._invalid_windows += 1
+                            self._last_rejection_reason = "invalid_timing_or_values"
                         if self.metrics: self.metrics.count("invalid_timing_or_values")
                         continue
                     if now - features.window_end_s >= self.max_window_age_s:
                         with self._lock:
                             self._expired_windows += 1
+                            self._last_rejection_reason = "expired_before_inference"
                         if self.metrics: self.metrics.count("expired_before_inference")
                         continue
                 try:
@@ -304,11 +322,14 @@ class AsyncInferenceService:
                     if self._stopping.is_set():
                         break
                     self._latency = max(0.0, finished - now)
+                    self._queue_wait = queue_wait
                     if self.max_window_age_s is not None and finished - features.window_end_s >= self.max_window_age_s:
                         self._expired_windows += 1
+                        self._last_rejection_reason = "expired_after_inference"
                         if self.metrics: self.metrics.count("expired_after_inference")
                         continue
                     accepted = self.prediction_adapter.publish(prediction, now_s=finished)
+                    self._last_rejection_reason = None if accepted else "publication_rejected"
                     self._confidence = getattr(prediction, "confidence", None) if accepted else None
                     if self.metrics:
                         if accepted:
@@ -322,6 +343,9 @@ class AsyncInferenceService:
                     if not accepted:
                         self._invalid_windows += 1
                         self._error = self.prediction_adapter.last_error
+                # Wake the background consumer after releasing the service lock.
+                if accepted and self.on_publish is not None:
+                    self.on_publish()
         except Exception as exc:
             failed = True
             if isinstance(exc, ModelIntegrityError):

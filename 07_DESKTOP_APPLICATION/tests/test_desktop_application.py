@@ -161,7 +161,7 @@ class DesktopApplicationTests(unittest.TestCase):
         self.assertTrue(all(not make_status_icon(state).isNull() for state in RuntimeStatus))
         self.assertTrue(self.shortcut_sources[0].started)
         self.assertIn("ML model: Not configured", self.desktop.dashboard.ml_summary.text())
-        self.assertIn("ML assistance inactive", self.desktop.dashboard.ml_summary.text())
+        self.assertIn("Basic stabilization available", self.desktop.dashboard.ml_summary.text())
 
     def test_first_launch_welcome_persists_continue_and_skips_on_next_launch(self):
         temp = tempfile.TemporaryDirectory()

@@ -92,6 +92,13 @@ class DesktopFilterPipeline:
     def update(self, sample: MouseSample, parameters: FilterParameters):
         return self._update(sample, parameters)
 
+    def context_diagnostics(self):
+        """Read-only background snapshot of the last policy decision."""
+        if self.mode != "context_aware":
+            return None, 0
+        policy = self._filter.policy
+        return self.last_context_decision, (policy.confirmation_resets, dict.copy(policy.confirmation_reset_reasons))
+
     def update_timed(self, sample, parameters, timings):
         return self._update(sample, parameters, timings)
 
@@ -121,6 +128,8 @@ class DesktopFilterPipeline:
 
     def reset(self, reason: DiscontinuityReason = DiscontinuityReason.MANUAL_RESET) -> None:
         self._filter.reset(reason)
+        self.last_context_decision = None
+        self.last_context_source = "fallback" if self.mode == "context_aware" else "unavailable"
 
     def motion_debug_state(self):
         """Copy the existing state only when an opt-in trace requests it."""

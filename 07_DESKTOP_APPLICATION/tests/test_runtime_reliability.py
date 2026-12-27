@@ -18,6 +18,17 @@ from tremorshield_desktop.services.inference_metrics import InferenceMetrics
 
 
 class RuntimeReliabilityTests(unittest.TestCase):
+    def test_probe_overlapping_motion_keeps_health_without_confirming_idle(self):
+        monitor = InactivityMonitor()
+        monitor.activity(MouseIoEvent(10.1, 5, 6, 1, "move"))
+        monitor.check(healthy=True, buttons_down=False, position=(5, 6), checked_at=10)
+        self.assertTrue(monitor.capture_available(10.2))
+        self.assertIsNone(monitor.current(11.2))
+        self.assertEqual(monitor.diagnostic_health()["probes_overlapping_input"], 1)
+        monitor.check(healthy=False, buttons_down=None, position=None, checked_at=11.2)
+        self.assertFalse(monitor.capture_available(11.3))
+        self.assertEqual(monitor.health_reason(11.3), "native_probe_failed")
+
     def test_activity_windows_and_outside_frame_counts(self):
         metrics = InferenceMetrics()
         metrics.set_activity(10, 40)

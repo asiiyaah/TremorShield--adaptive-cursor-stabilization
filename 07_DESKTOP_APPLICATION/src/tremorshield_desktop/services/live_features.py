@@ -86,12 +86,14 @@ class LiveFeatureBuffer:
         self.max_events = max_events
         self.rejected_windows = 0
         self.rejection_reasons = Counter()
+        self.last_rejection_reason = None
         self.metrics = metrics
         self.reset()
 
     def reject(self, reason, amount=1):
         self.rejected_windows += amount
         self.rejection_reasons[reason] += amount
+        self.last_rejection_reason = reason
         if self.metrics: self.metrics.count("window_rejected_" + reason, amount)
 
     def discard_event(self, reason):
@@ -252,9 +254,11 @@ class LiveFeatureWorker:
         self._generation = 0
         self._generation_lock = Lock()
         self.dropped_events = 0
+        self.generated_windows = 0
         self.metrics = buffer.metrics
         self.error = None
         self.dropped_events = 0
+        self.last_window_end_s = None
 
     def start(self):
         if self._thread is not None and self._thread.is_alive():
@@ -262,6 +266,9 @@ class LiveFeatureWorker:
         self.buffer.reset()
         self._stop.clear()
         self.error = None
+        self.generated_windows = 0
+        self.last_window_end_s = None
+        self.dropped_events = 0
         self._input = Queue(maxsize=self._input.maxsize)
         self._output = Queue(maxsize=1)
         self.discontinuity()
@@ -336,6 +343,8 @@ class LiveFeatureWorker:
                 for window in windows:
                     if current != self._current_generation():
                         break
+                    self.generated_windows += 1
+                    self.last_window_end_s = window.end_s
                     if self.metrics: self.metrics.count("feature_windows_generated")
                     try:
                         self._output.put_nowait((current, window))

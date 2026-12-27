@@ -28,6 +28,7 @@ class PredictionAdapter:
         self._last_observed_at_s: Optional[float] = None
         self._status = "missing"
         self._last_error: Optional[str] = None
+        self._published_at_s = None
 
     @property
     def status(self) -> str:
@@ -38,6 +39,11 @@ class PredictionAdapter:
     def last_error(self) -> Optional[str]:
         with self._lock:
             return self._last_error
+
+    def diagnostic_published_at(self):
+        """Background diagnostics only, including the last expired publication."""
+        with self._lock:
+            return self._published_at_s
 
     def publish(self, prediction: InferencePrediction, *, now_s: float) -> bool:
         """Validate and publish one result; false means rejected or duplicate."""
@@ -87,6 +93,7 @@ class PredictionAdapter:
             self._last_sequence = prediction.prediction_sequence
             self._last_observed_at_s = prediction.observed_at_s
             self._latest = context
+            self._published_at_s = now_s
             self._last_error = None
             if now_s >= prediction.valid_until_s:
                 self._status = "stale"
@@ -116,6 +123,7 @@ class PredictionAdapter:
 
     def reset(self) -> None:
         with self._lock:
+            self._published_at_s = None
             self._latest = None
             self._last_sequence = None
             self._last_observed_at_s = None

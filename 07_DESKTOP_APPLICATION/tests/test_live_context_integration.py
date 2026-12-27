@@ -90,6 +90,16 @@ class ContextIntegrationTests(unittest.TestCase):
         self.assertEqual(result.interaction_source, "fallback")
         self.assertIsNone(self.pipeline.last_context_decision[3])
 
+    def test_reset_clears_previous_display_decision_and_policy(self):
+        for sequence in range(1, 4):
+            self.publish("navigation", sequence)
+            self.update()
+        self.assertEqual(self.pipeline.last_context_decision[3], "navigation")
+        self.pipeline.reset()
+        self.assertIsNone(self.pipeline.last_context_decision)
+        self.assertIsNone(self.pipeline._filter.policy.active_label)
+        self.assertEqual(self.pipeline.last_context_source, "fallback")
+
     def test_display_boundary_passthrough_with_ml_context(self):
         from tremorshield_filter.windows_io import MouseIoRuntime
 

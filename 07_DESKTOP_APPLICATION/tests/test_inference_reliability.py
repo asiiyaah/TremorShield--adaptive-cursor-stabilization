@@ -27,6 +27,21 @@ def sequence(mode):
 
 
 class ReliabilityTests(unittest.TestCase):
+    def test_publication_notifies_after_adapter_is_readable(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            service, adapter, _ = fixtures.AsyncInferenceTests().setup_service(directory)
+            notified = Event()
+            service.on_publish = notified.set
+            service.start()
+            try:
+                self.assertTrue(service.wait_until_ready(2))
+                service.submit(fixtures.feature())
+                self.assertTrue(notified.wait(2))
+                self.assertIsNotNone(adapter.latest(10.1))
+            finally:
+                self.assertTrue(service.stop())
+
     def test_latest_pending_request_and_queue_wait_are_counted(self):
         import tempfile
         with tempfile.TemporaryDirectory() as directory:

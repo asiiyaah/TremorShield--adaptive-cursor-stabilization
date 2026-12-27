@@ -12,6 +12,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from tremorshield_filter import FilterParameters
 from tremorshield_filter.filters.adaptive_kalman import AdaptiveKalmanFilter
+from tremorshield_filter.filters.adaptive_kalman import _as_tuple
 from tremorshield_filter.windows_io import MouseIoRuntime, MouseIoEvent, CoordinateOutOfBoundsError
 from tremorshield_filter.windows_io.motion_trace import MotionTrace
 from tremorshield_filter.pipeline import ContextAwareAdaptiveFilter
@@ -46,6 +47,31 @@ def wait_for(predicate):
     return False
 
 class MotionTraceTests(unittest.TestCase):
+    def test_untraced_runtime_uses_plain_update(self):
+        class PlainPipeline(Pipeline):
+            def update_timed(self, *args):
+                raise AssertionError("Detailed timing must remain opt-in")
+
+        source, output = Source(), Output()
+        runtime = MouseIoRuntime(source, output, PlainPipeline(), PARAMS, max_sample_age_s=2)
+        runtime.start()
+        try:
+            runtime.enable()
+            source.callback(MouseIoEvent(perf_counter(), 500, 300, 1, "move"))
+            self.assertTrue(wait_for(lambda: bool(output.moves)))
+            self.assertTrue(runtime.enabled)
+        finally:
+            runtime.stop()
+
+    def test_snapshot_conversion_preserves_float_values(self):
+        import numpy as np
+        matrix = np.array([[0.0, -0.0], [1.25, -1e-200]], dtype=np.float64)
+        expected = tuple(tuple(float(value) for value in row) for row in matrix)
+        self.assertEqual(_as_tuple(matrix), expected)
+        self.assertTrue(all(type(value) is float for row in _as_tuple(matrix) for value in row))
+        self.assertTrue(np.signbit(_as_tuple(matrix)[0][1]))
+        self.assertEqual(_as_tuple(matrix.astype(np.int64))[1], (1.0, 0.0))
+
     def test_latency_probe_unregisters_and_records_gc(self):
         probe = LatencyProbe()
         probe.start()
@@ -101,7 +127,7 @@ class MotionTraceTests(unittest.TestCase):
             if seq:
                 self.assertEqual(set(details), {"prediction_and_covariance_ms", "innovation_ms",
                     "measurement_covariance_ms", "gain_solve_ms", "state_correction_and_validation_ms",
-                    "measurement_snapshot_ms", "process_adaptation_and_snapshot_ms"})
+                    "measurement_metadata_ms", "process_adaptation_and_snapshot_ms"})
             self.assertEqual(set(timings), {"motion_analysis_ms", "context_and_reset_ms",
                                             "parameter_policy_ms", "kalman_update_ms"})
             self.assertTrue(all(value >= 0 for value in timings.values()))

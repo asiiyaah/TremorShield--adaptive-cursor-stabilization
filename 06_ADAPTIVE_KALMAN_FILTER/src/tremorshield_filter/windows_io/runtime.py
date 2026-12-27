@@ -513,7 +513,7 @@ class MouseIoRuntime:
             cpu_ns = None
             cycle_delta = None
             gc_overlap_ms = None
-            stage_times = {}
+            stage_times = {} if self.motion_trace is not None else None
             kalman_details = {} if self.motion_trace is not None else None
             delay_bypassed = False
             trace = self.motion_trace
@@ -531,7 +531,7 @@ class MouseIoRuntime:
             if active and not stale and not sequence_error and not too_close:
                 try:
                     filter_started = perf_counter_ns()
-                    cpu_started = thread_time_ns()
+                    cpu_started = thread_time_ns() if trace is not None else None
                     probe = self._latency_probe
                     cycle_start = probe.cycles() if probe is not None else None
                     reset = getattr(self.pipeline, "resynchronize_motion", None)
@@ -539,13 +539,14 @@ class MouseIoRuntime:
                         reset = getattr(self.pipeline, "reset", None)
                     if reset_boundary and callable(reset):
                         reset()
-                    stage_times["motion_reset_ms"] = (perf_counter_ns() - filter_started) / 1e6
+                    if stage_times is not None:
+                        stage_times["motion_reset_ms"] = (perf_counter_ns() - filter_started) / 1e6
                     sample = event.as_sample()
                     timed_update = getattr(self.pipeline, "update_timed", None)
                     detailed_update = getattr(self.pipeline, "update_detailed", None)
                     if kalman_details is not None and callable(detailed_update):
                         processed = detailed_update(sample, self.parameters, stage_times, kalman_details)
-                    elif callable(timed_update):
+                    elif stage_times is not None and callable(timed_update):
                         processed = timed_update(sample, self.parameters, stage_times)
                     else:
                         processed = self.pipeline.update(sample, self.parameters)
@@ -558,7 +559,8 @@ class MouseIoRuntime:
                             cycle_delta = cycle_end - cycle_start
                         if processing_ns > 5_000_000:
                             gc_overlap_ms = probe.overlap(filter_started, filter_ended)
-                    cpu_ns = thread_time_ns() - cpu_started
+                    if cpu_started is not None:
+                        cpu_ns = thread_time_ns() - cpu_started
                 except Exception:
                     _LOG.exception("Mouse pipeline failed for sequence=%s kind=%s timestamp=%s",
                                    event.sequence, event.kind, event.timestamp_s)
@@ -579,7 +581,7 @@ class MouseIoRuntime:
                 _LOG.warning("Filter processing delay sequence=%s wall_ms=%.3f thread_cpu_ms=%s limit_ms=%.3f queue_wait_ms=%.3f stages_ms=%s kalman_details_ms=%s thread_cycles=%s gc_overlap_ms=%s",
                              event.sequence, processing_ns / 1e6,
                              None if cpu_ns is None else round(cpu_ns / 1e6, 3), self.max_processing_s * 1000,
-                             queue_wait_ns / 1e6, {key: round(value, 3) for key, value in stage_times.items()},
+                             queue_wait_ns / 1e6, {key: round(value, 3) for key, value in (stage_times or {}).items()},
                              None if kalman_details is None else {k: round(v, 3) for k, v in kalman_details.items()},
                              cycle_delta, gc_overlap_ms)
             with self._lock:
