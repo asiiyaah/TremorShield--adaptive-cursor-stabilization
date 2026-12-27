@@ -84,6 +84,39 @@ class ContextIntegrationTests(unittest.TestCase):
         self.assertEqual(result.interaction_source, "fallback")
         self.assertIsNone(self.pipeline.last_context_decision[3])
 
+    def test_display_boundary_passthrough_with_ml_context(self):
+        from tremorshield_filter.windows_io import MouseIoRuntime
+
+        class Source:
+            def start(self, callback): self.callback = callback
+            def stop(self): pass
+            def position_in_desktop(self, x, y): return 0 <= x < 1366 and 0 <= y < 768
+
+        class Output:
+            def __init__(self): self.moves = []
+            def move_to(self, x, y): self.moves.append((x, y))
+            def move_filtered_to(self, x, y, raw_x, raw_y):
+                self.assert_valid(raw_x, raw_y)
+                self.moves.append((x, y))
+            def assert_valid(self, x, y):
+                if not (0 <= x < 1366 and 0 <= y < 768):
+                    raise AssertionError("invalid raw position reached output")
+            def button_event(self, kind): pass
+
+        source, output = Source(), Output()
+        runtime = MouseIoRuntime(source, output, self.pipeline, DEFAULT_FILTER_PARAMETERS)
+        runtime.start()
+        self.addCleanup(runtime.stop)
+        runtime.enable()
+        for seq in range(1, 4):
+            self.publish("dragging", seq)
+            self.assertTrue(source.callback(MouseIoEvent(perf_counter(), 400, 760, seq, "move")))
+            self.assertTrue(wait_for(lambda: len(output.moves) >= seq))
+        self.assertEqual(self.pipeline.last_context_decision[3], "dragging")
+        self.assertFalse(source.callback(MouseIoEvent(perf_counter(), 412, 777, 4, "move")))
+        self.assertTrue(runtime.enabled)
+        self.assertEqual(runtime.diagnostics().invalid_raw_count, 1)
+
     def test_inactivity_resume_disable_and_injected_events(self):
         now = perf_counter()
         self.session.context = InactivityContext(now, now + .5)

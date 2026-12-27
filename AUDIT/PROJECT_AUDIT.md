@@ -857,3 +857,76 @@ the policy source, active label and selected Q/R. Context gaps should show
 fallback. Clear the checkbox to restore fallback, or use Ctrl+Alt+D or
 Emergency bypass to stop stabilization immediately. Restart stabilization
 after enabling the option. Capture the log for review. Phase 5 remains pending.
+
+## Phase 4.1 recovery investigation
+
+The native phase 4 log and application log record an output failure at
+2026-12-27 12:29:09.804. The error is CoordinateOutOfBoundsError, followed
+by failed raw restoration. The runtime latched output_faulted and disabled
+filtering. Queue overflows, stale samples and processing delays were zero.
+The preceding policy entry was fallback with Q=600 and R=4. The same bounds
+error is present in the 2026-12-25 log, before Phase 4. The available logs
+do not identify the rejected coordinates or establish the underlying cause
+of the invalid raw position. Fault messages now include position and desktop
+bounds, and distinguish rejected filtered and raw positions where applicable.
+No bounds checks or filter mathematics changed. Portable Windows I/O tests
+passed (31). Native integrated testing remains in progress.
+
+
+## Phase 4.1 native boundary and timing correction
+
+The application log at 12:41:16 records pipeline_failure with ML disabled.
+The original handler discarded the exception, so its exact cause is unknown.
+MotionAnalyzer rejects intervals below the configured 1 ms minimum. Native
+hook timestamps use perf_counter for every event, making tightly spaced
+button/move events a reproducible candidate. The runtime now skips filter
+updates for subminimum intervals and preserves button transitions. Exceptions
+are logged with traceback and event metadata.
+
+At 12:41:24.598 the log records filtered (408,768), raw (412,777) and desktop
+(0,0,1366,768). Both positions exceed the valid y range 0-767. The hook
+copies MSLLHOOKSTRUCT.pt directly after requesting per-monitor v2 awareness.
+Microsoft documents pt as per-monitor-aware screen coordinates. The output
+adapter independently reads virtual screen metrics under PMv2 and validates
+before SendInput. No scaling or rounding is applied to the integer raw point.
+The cause of the out-of-range native point is still unverified. Geometry
+changes, coordinate-space discrepancies or hook input before clipping remain
+possibilities requiring native evidence.
+
+The runtime now validates raw hook positions against refreshed virtual screen
+metrics, passes invalid events through to Windows, discards older queued
+positions and resets the filter segment on resumption. Held gestures remain
+native through release. Valid raw positions remain the fallback for rejected
+filtered positions. Invalid raw positions are never intentionally injected.
+Boundary warnings are rate limited and include the observed point and bounds.
+Output failures and existing safety protections remain active.
+
+Portable regression tests cover the reported coordinates, screen edges,
+negative origins, rapid direction changes, short double clicks and bypass.
+Native verification with ML disabled remains pending. No clinical or
+quantitative effectiveness has been established.
+
+Automated validation passed: 143 filter tests and 19 focused desktop/ML
+integration tests, including the authorized local model. Native retesting
+remains pending. Begin with normal movement, ML disabled and Balanced
+smoothing. Stop on recovery and collect the application log.
+
+
+## Phase 4.1 display-aware protection
+
+The shared reader enumerates physical monitor bounds, virtual geometry and
+effective DPI. A background cache refreshes layout every two seconds and DPI
+every fifteen seconds, with earlier refresh after invalidation. Hook checks use
+cached monitor membership. Output checks live virtual metrics and monitor
+membership before sending input. DPI metadata does not rescale physical pixels.
+
+Invalid filtered positions use valid raw input. Invalid raw input, monitor gaps
+and unavailable geometry skip injection. Held gestures pass through until
+release. Existing output fault protection remains active. Filter mathematics
+and the ML schema are unchanged.
+
+Read-only Windows geometry discovery and cache refresh succeeded on the
+available 1366 by 768 single-monitor desktop at 96 DPI. Simulated tests cover
+other resolutions, negative origins, gaps, scaling metadata, layout changes,
+rapid movement, button sequences and ML context. Native interactive testing
+of the corrected pipeline, mixed DPI and multiple monitors remains pending.

@@ -15,6 +15,7 @@ from typing import Callable, Optional
 
 from ..types import FilterParameters, ValidationError
 from .coordinates import VirtualDesktop, screen_to_virtual_absolute
+from .display_geometry import DisplayGeometryUnavailable, DisplayTopologyCache
 from .events import MouseIoEvent
 from .runtime import INJECTION_TAG, MouseIoRuntime
 
@@ -74,6 +75,7 @@ class Win32MouseInputSource:
         hotkey_enabled: bool = False,
         mouse_hook_enabled: bool = True,
         shortcut_callback: Optional[Callable[[str], None]] = None,
+        display_cache=None,
     ) -> None:
         _require_windows()
         if startup_timeout_s <= 0:
@@ -107,6 +109,16 @@ class Win32MouseInputSource:
         self._pressed: set[str] = set()
         self._held_keys: set[int] = set()
         self.dpi_awareness_applied: Optional[bool] = None
+        self.display_cache = display_cache
+
+    def position_in_desktop(self, x: int, y: int) -> bool:
+        """Check the immutable monitor snapshot without native calls on the hook."""
+        topology = self.display_cache.snapshot if self.display_cache else None
+        return topology is not None and topology.contains(x, y)
+
+    @property
+    def desktop_bounds(self):
+        return self.display_cache.snapshot if self.display_cache else None
 
     @property
     def native_callback_durations_ns(self) -> tuple[int, ...]:
@@ -471,8 +483,9 @@ class Win32GlobalKeyboardShortcutSource:
 class Win32CursorOutput:
     """SendInput writer targeting signed virtual-screen physical pixels."""
 
-    def __init__(self) -> None:
+    def __init__(self, display_cache=None) -> None:
         _require_windows()
+        self.display_cache = display_cache
         class MOUSEINPUT(ctypes.Structure):
             _fields_ = [
                 ("dx", ctypes.c_long), ("dy", ctypes.c_long), ("mouseData", ctypes.c_uint32),
@@ -489,6 +502,11 @@ class Win32CursorOutput:
         self._user32.SendInput.restype = ctypes.c_uint
         self._user32.GetSystemMetrics.argtypes = (ctypes.c_int,)
         self._user32.GetSystemMetrics.restype = ctypes.c_int
+        class POINT(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+        self._point_type = POINT
+        self._user32.MonitorFromPoint.argtypes = [POINT, ctypes.c_uint32]
+        self._user32.MonitorFromPoint.restype = ctypes.c_void_p
         self._set_thread_dpi = getattr(self._user32, "SetThreadDpiAwarenessContext", None)
         if self._set_thread_dpi is None:
             raise OSError("Per-monitor DPI awareness API is unavailable; refusing ambiguous output coordinates.")
@@ -497,9 +515,31 @@ class Win32CursorOutput:
             self._set_thread_dpi.restype = ctypes.c_void_p
 
     def move_to(self, x_px: int, y_px: int) -> None:
+        self._move_to(x_px, y_px)
+
+    def move_filtered_to(self, x_px: int, y_px: int, raw_x: int, raw_y: int) -> None:
+        self._move_to(x_px, y_px, raw=(raw_x, raw_y))
+
+    def _move_to(self, x_px: int, y_px: int, raw=None) -> None:
         previous = _enter_per_monitor_v2(self._set_thread_dpi)
         try:
+            topology = self.display_cache.snapshot if self.display_cache else None
+            if topology is None:
+                raise DisplayGeometryUnavailable("Display geometry is unavailable.")
             desktop = self._virtual_desktop()
+            if desktop != topology.virtual:
+                self.display_cache.invalidate()
+                raise DisplayGeometryUnavailable("Virtual desktop changed before output.")
+            if raw is not None and (not topology.contains(*raw) or not self._user32.MonitorFromPoint(
+                    self._point_type(*raw), 0)):
+                self.display_cache.invalidate()
+                raise DisplayGeometryUnavailable("Raw position no longer belongs to an active monitor.")
+            topology.require_point(x_px, y_px)
+            # Cheap live check also catches monitor rearrangements with the same
+            # virtual rectangle between background topology refreshes.
+            if not self._user32.MonitorFromPoint(self._point_type(x_px, y_px), 0):
+                self.display_cache.invalidate()
+                raise DisplayGeometryUnavailable("Monitor layout changed before output.")
             x_abs, y_abs = screen_to_virtual_absolute(x_px, y_px, desktop)
             self._send(x_abs, y_abs, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK)
         finally:
@@ -541,11 +581,28 @@ class Win32CursorOutput:
             raise ctypes.WinError(ctypes.get_last_error())
 
 
+class _DisplayAwareMouseSource(Win32MouseInputSource):
+    def start(self, callback):
+        self.display_cache.start()
+        try:
+            super().start(callback)
+        except BaseException:
+            self.display_cache.stop()
+            raise
+
+    def stop(self):
+        try:
+            super().stop()
+        finally:
+            self.display_cache.stop()
+
+
 def create_win32_runtime(pipeline, parameters: FilterParameters, **runtime_options) -> MouseIoRuntime:
     """Assemble the optional native capture/output around the existing pipeline."""
+    cache = DisplayTopologyCache()
     return MouseIoRuntime(
-        Win32MouseInputSource(hotkey_enabled=runtime_options.pop("hotkey_enabled", False)),
-        Win32CursorOutput(),
+        _DisplayAwareMouseSource(hotkey_enabled=runtime_options.pop("hotkey_enabled", False), display_cache=cache),
+        Win32CursorOutput(cache),
         pipeline,
         parameters,
         **runtime_options,

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 import math
+import logging
 from threading import Event, Lock, Thread
 from time import perf_counter, perf_counter_ns
 from typing import Optional, Protocol
@@ -13,9 +14,11 @@ from ..types import FilterParameters, ValidationError
 from .events import MouseIoEvent
 from .queue import BoundedMouseEventQueue
 from .coordinates import CoordinateOutOfBoundsError
+from .display_geometry import DisplayGeometryUnavailable
 
 
 INJECTION_TAG = 0x54534849454C4401
+_LOG = logging.getLogger("tremorshield.desktop")
 
 
 class MouseInputSource(Protocol):
@@ -59,6 +62,7 @@ class MouseIoDiagnostics:
     processing_delay_count: int
     output_failure_count: int
     coordinate_fallback_count: int
+    invalid_raw_count: int
     output_faulted: bool
     last_output_error: Optional[str]
     raw_restoration_success_count: int
@@ -129,6 +133,14 @@ class MouseIoRuntime:
         self._native = self._intercepted = self._injected = 0
         self._stale = self._slow = self._output_failures = 0
         self._coordinate_fallbacks = 0
+        self._invalid_raw_count = 0
+        self._boundary_sequence = -1
+        self._boundary_reset_pending = False
+        self._boundary_passthrough = False
+        self._boundary_cleanup_event = None
+        self._boundary_log_event = None
+        self._boundary_reason = "raw position outside active monitors"
+        self._last_boundary_log_s = 0.0
         self._output_faulted = False
         self._last_output_error: Optional[str] = None
         self._raw_restore_success = self._raw_restore_failure = 0
@@ -268,6 +280,26 @@ class MouseIoRuntime:
                 # never let its possibly stale coordinates become a worker
                 # restore target.
                 self._latest_buttons = set(event.buttons)
+            validator = getattr(self.input_source, "position_in_desktop", None)
+            invalid_position = callable(validator) and not validator(event.x_px, event.y_px)
+            if not order_error and (invalid_position or self._boundary_passthrough):
+                if invalid_position:
+                    self._invalid_raw_count += 1
+                    self._boundary_log_event = event
+                    self._boundary_reason = "raw position outside active monitors or geometry unavailable"
+                # Keep a held gesture native until its release. A button-up
+                # passed to Windows also releases any corresponding output down.
+                self._boundary_passthrough = bool(event.buttons)
+                if event.is_transition and event.kind.endswith("_up"):
+                    self._output_buttons.discard(event.kind.rsplit("_", 1)[0])
+                self._latest_position = None
+                self._boundary_sequence = event.sequence
+                self._boundary_reset_pending = True
+                self._boundary_cleanup_event = event
+                self._notify_raw_discontinuity()
+                self._callback_ns.append(perf_counter_ns() - started_ns)
+                # Let Windows handle this event and its button transition directly.
+                return False
             if order_error or not self._enabled or self._output_faulted:
                 self._callback_ns.append(perf_counter_ns() - started_ns)
             else:
@@ -333,6 +365,7 @@ class MouseIoRuntime:
                 processing_delay_count=self._slow,
                 output_failure_count=self._output_failures,
                 coordinate_fallback_count=self._coordinate_fallbacks,
+                invalid_raw_count=self._invalid_raw_count,
                 output_faulted=self._output_faulted,
                 last_output_error=self._last_output_error,
                 raw_restoration_success_count=self._raw_restore_success,
@@ -378,7 +411,11 @@ class MouseIoRuntime:
             worker.join(timeout=max(0.0, timeout_s))
 
     def _worker_main(self) -> None:
+        last_filter_time = None
+        last_enable_time = None
         while True:
+            self._log_boundary_event()
+            self._release_boundary_buttons()
             item = self.queue.get(timeout_s=0.05)
             if item is None:
                 if self._stopping.is_set():
@@ -388,6 +425,11 @@ class MouseIoRuntime:
             started = perf_counter()
             queue_wait_ns = int((started - enqueued_at) * 1e9)
             with self._lock:
+                if event.sequence <= self._boundary_sequence:
+                    continue
+                reset_boundary = self._boundary_reset_pending
+                self._boundary_reset_pending = False
+                enable_time = self._enabled_since_s
                 self._worker_busy = True
                 self._queue_wait_ns.append(queue_wait_ns)
                 if self._output_faulted:
@@ -395,6 +437,7 @@ class MouseIoRuntime:
                     if event.is_transition:
                         self._cancelled_transitions += 1
                     self._worker_busy = False
+
                     continue
                 sequence_error = (
                     self._last_processed_sequence is not None
@@ -413,15 +456,28 @@ class MouseIoRuntime:
                     self._bypass_reason = "input_order_error"
             if sequence_error:
                 active = False
+            if reset_boundary or enable_time != last_enable_time:
+                last_filter_time = None
+                last_enable_time = enable_time
             stale = started - event.timestamp_s > self.max_sample_age_s
             processed = None
             processing_ns = 0
-            if active and not stale and not sequence_error:
+            # Preserve native transitions without feeding intervals below the
+            # filter's existing minimum into its strictly timed motion analyzer.
+            too_close = (last_filter_time is not None and
+                         event.timestamp_s - last_filter_time < self.parameters.min_dt_s)
+            if active and not stale and not sequence_error and not too_close:
                 try:
                     filter_started = perf_counter_ns()
+                    reset = getattr(self.pipeline, "reset", None)
+                    if reset_boundary and callable(reset):
+                        reset()
                     processed = self.pipeline.update(event.as_sample(), self.parameters)
+                    last_filter_time = event.timestamp_s
                     processing_ns = perf_counter_ns() - filter_started
                 except Exception:
+                    _LOG.exception("Mouse pipeline failed for sequence=%s kind=%s timestamp=%s",
+                                   event.sequence, event.kind, event.timestamp_s)
                     self.emergency_bypass("pipeline_failure")
             # A sample can become stale while a slow filter update is running.
             # Recheck immediately before it can reach output.
@@ -453,8 +509,14 @@ class MouseIoRuntime:
                 # may finish later, but cannot emit filtered output afterwards.
                 with self._output_gate:
                     with self._lock:
+                        if event.sequence <= self._boundary_sequence:
+                            continue
                         use_filtered = (
                             use_filtered and self._enabled and not self._output_faulted
+                        )
+                        replay_transition = use_filtered or (
+                            too_close and active and self._enabled and not self._output_faulted
+                            and not stale and not sequence_error
                         )
                         latest_position = self._latest_position
                         desired_buttons = set(self._latest_buttons)
@@ -462,23 +524,31 @@ class MouseIoRuntime:
                     if event.kind == "move" or event.is_transition:
                         if use_filtered:
                             try:
-                                self.output.move_to(
-                                    _round_coordinate(processed.x_px),
-                                    _round_coordinate(processed.y_px),
-                                )
-                            except CoordinateOutOfBoundsError:
+                                x, y = _round_coordinate(processed.x_px), _round_coordinate(processed.y_px)
+                                guarded_move = getattr(self.output, "move_filtered_to", None)
+                                if callable(guarded_move):
+                                    guarded_move(x, y, restore_x, restore_y)
+                                else:
+                                    self.output.move_to(x, y)
+                            except CoordinateOutOfBoundsError as prediction_error:
                                 # A prediction can exceed a desktop edge even
                                 # when its captured raw point is valid. Retry
                                 # the latest raw point through normal bounds
                                 # validation; never clamp the prediction.
-                                self.output.move_to(restore_x, restore_y)
+                                try:
+                                    self.output.move_to(restore_x, restore_y)
+                                except CoordinateOutOfBoundsError as raw_error:
+                                    raise CoordinateOutOfBoundsError(
+                                        f"Filtered position rejected ({prediction_error}); "
+                                        f"latest raw position rejected ({raw_error})"
+                                    ) from raw_error
                                 with self._lock:
                                     self._coordinate_fallbacks += 1
                         else:
                             self.output.move_to(restore_x, restore_y)
                         position_output_succeeded = True
                     if event.is_transition:
-                        if use_filtered:
+                        if replay_transition:
                             self.output.button_event(event.kind)
                             self._record_output_button(event.kind)
                         else:
@@ -487,6 +557,21 @@ class MouseIoRuntime:
                             # newer raw input has already passed through.
                             self._cancelled_transitions += 1
                             self._reconcile_buttons(desired_buttons)
+            except (DisplayGeometryUnavailable, CoordinateOutOfBoundsError) as exc:
+                if isinstance(exc, DisplayGeometryUnavailable) or getattr(self.output, "display_cache", None) is not None:
+                    # No valid output mapping exists for this sample. Drop queued
+                    # positions and keep held gestures native until release.
+                    with self._lock:
+                        self._boundary_sequence = max(event.sequence, self._last_input_sequence or 0)
+                        self._boundary_reset_pending = True
+                        self._boundary_passthrough = bool(self._latest_buttons)
+                        self._boundary_cleanup_event = event
+                        self._latest_position = None
+                        self._boundary_log_event = event
+                        self._boundary_reason = str(exc)
+                else:
+                    self._handle_output_failure(event, exc, attempt_raw_restore=use_filtered,
+                                                raw_move_failed=not use_filtered and not position_output_succeeded)
             except Exception as exc:
                 self._handle_output_failure(
                     event,
@@ -498,6 +583,48 @@ class MouseIoRuntime:
                 with self._lock:
                     self._latency_ns.append(max(0, int((perf_counter() - event.timestamp_s) * 1e9)))
                     self._worker_busy = False
+
+    def _log_boundary_event(self) -> None:
+        now = perf_counter()
+        with self._lock:
+            event = self._boundary_log_event
+            if event is None or now - self._last_boundary_log_s < 1:
+                return
+            self._boundary_log_event = None
+            self._last_boundary_log_s = now
+            reason = self._boundary_reason
+        _LOG.warning("Display boundary protection: %s; "
+                     "position=(%s, %s) sequence=%s kind=%s desktop=%s", reason,
+                     event.x_px, event.y_px, event.sequence, event.kind,
+                     getattr(self.input_source, "desktop_bounds", None))
+
+    def _release_boundary_buttons(self) -> None:
+        """Release synthetic downs whose physical ups passed through at an edge."""
+        with self._lock:
+            if self._boundary_cleanup_event is None:
+                return
+            if self._output_faulted:
+                self._boundary_cleanup_event = None
+                return
+        with self._output_gate:
+            with self._lock:
+                event = self._boundary_cleanup_event
+                if event is None:
+                    return
+                release = self._output_buttons - self._latest_buttons
+                if not self._boundary_passthrough:
+                    self._boundary_cleanup_event = None
+            for button in sorted(release):
+                try:
+                    self.output.button_event(f"{button}_up")
+                    self._output_buttons.discard(button)
+                except Exception as exc:
+                    # The failure handler also takes the output gate.
+                    failure = exc
+                    break
+            else:
+                return
+        self._handle_output_failure(event, failure, attempt_raw_restore=False, raw_move_failed=False)
 
     def _handle_output_failure(
         self,

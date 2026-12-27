@@ -758,6 +758,7 @@ class DesktopApplication(QObject):
             "processing_delays": getattr(diagnostics, "processing_delay_count", None),
             "output_failures": getattr(diagnostics, "output_failure_count", None),
             "coordinate_fallbacks": getattr(diagnostics, "coordinate_fallback_count", None),
+            "invalid_raw_positions": getattr(diagnostics, "invalid_raw_count", None),
             "output_faulted": getattr(diagnostics, "output_faulted", None),
             "last_output_error": getattr(diagnostics, "last_output_error", None),
             "context_status": context_status,

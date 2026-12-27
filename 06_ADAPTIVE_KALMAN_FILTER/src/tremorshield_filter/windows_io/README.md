@@ -17,17 +17,25 @@ No external Windows package is added. `win32.py` is imported/constructed explici
 
 ## Coordinates
 
-The native hook's signed `MSLLHOOKSTRUCT.pt` coordinates are treated as per-monitor-aware physical screen pixels. The hook and output worker request `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2` using `SetThreadDpiAwarenessContext`; startup refuses to proceed when the API/context is unavailable. `Win32CursorOutput` queries the current virtual-screen bounding rectangle with `GetSystemMetrics(SM_X/Y/CX/CYVIRTUALSCREEN)` on every movement output, rather than storing the current laptop/display dimensions. The rectangle spans displays left of/above the primary display (negative origins) and may include empty gaps between monitors. `SendInput` receives absolute virtual-desktop coordinates:
+The hook and output use per-monitor-v2 awareness and signed screen pixels.
+A shared reader enumerates monitor rectangles and the virtual desktop.
+A background cache refreshes layout every two seconds and effective DPI
+metadata every fifteen seconds, or sooner after invalidation or layout change.
+DPI is metadata and does not multiply physical coordinates.
 
-```text
-round_half_up((screen_coordinate - virtual_origin) * 65535 / (extent - 1))
-```
+The hook checks cached monitor membership. Before SendInput, output checks
+live virtual metrics and MonitorFromPoint, including gaps inside the virtual
+bounding rectangle. The existing absolute conversion uses inclusive endpoints.
+The cursor hotspot can reach every valid edge pixel, even when the visible
+cursor image extends beyond the edge.
 
-Values outside the virtual rectangle raise an error and cause runtime bypass; they are not clamped. Browser `clientX/clientY` are never converted implicitly. The current adapter does not enumerate individual monitor rectangles, query which monitor is primary, query each monitor's scale factor, or subscribe to display-change notifications. Its transform only needs the overall virtual rectangle. Windows provides [EnumDisplayMonitors](https://learn.microsoft.com/en-us/windows/desktop/api/winuser/nf-winuser-enumdisplaymonitors) and [GetMonitorInfo](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getmonitorinfo) for per-monitor bounds/primary metadata; [GetSystemMetrics virtual-screen values](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getsystemmetrics) are the current bounding-rectangle source. Metrics refresh on each output movement, but a topology change between input capture and output can still make an in-range coordinate refer to a different layout. Mixed-DPI, rotation, hot-plug, RDP and unusual monitor arrangements have not been verified natively; per-monitor-v2 awareness is a requested thread mode, not evidence that every driver/Windows topology yields the assumed physical coordinates.
-
-The portable tests use synthetic virtual rectangles for single-size, negative-origin, left/above/right/stacked-style layout bounds and mock `GetSystemMetrics` changing between calls. These exercise transform arithmetic and refresh behavior, not real monitor enumeration or DPI scaling.
-
-The current desktop runtime uses a `ContextAwareAdaptiveFilter`, but its provider is an empty scripted provider. When no valid context arrives, the policy falls back to motion-feature analysis. There is no live ML context prediction or Windows UI Automation semantic provider wired into the mouse worker. Adding UI Automation would require a separately bounded asynchronous provider; neither hook callback nor worker may wait on app UI or inference. Available input-only signals cannot reliably determine whether motion is navigation, precision selection, or dragging in every third-party application.
+Invalid filtered positions fall back to valid raw input. Invalid raw positions
+and unavailable geometry skip injection. Held gestures pass through until
+release. Native output faults retain the existing recovery protection.
+Enumeration and DPI queries run off the hook thread. Layout changes and
+SendInput cannot be made atomic. Mixed DPI, hot-plug, rotation, remote sessions
+and perceptual smoothness require native interactive verification. Experimental
+ML currently requires a single monitor.
 
 ## Lifecycle and controlled activation
 

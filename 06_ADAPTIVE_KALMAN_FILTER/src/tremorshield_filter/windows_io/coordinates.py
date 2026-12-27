@@ -46,7 +46,10 @@ def normalize_virtual_coordinate(value: int, origin: int, extent: int) -> int:
         raise ValidationError("extent must be at least 2 pixels.")
     offset = value - origin
     if offset < 0 or offset >= extent:
-        raise CoordinateOutOfBoundsError("Coordinate is outside the virtual desktop; it is not clamped.")
+        raise CoordinateOutOfBoundsError(
+            f"Coordinate is outside the virtual desktop; it is not clamped. "
+            f"value={value}, origin={origin}, extent={extent}."
+        )
     # Round half up, avoiding Python's ties-to-even rounding behavior.
     return int(math.floor(offset * 65535.0 / (extent - 1) + 0.5))
 
@@ -54,7 +57,13 @@ def normalize_virtual_coordinate(value: int, origin: int, extent: int) -> int:
 def screen_to_virtual_absolute(x_px: int, y_px: int, desktop: VirtualDesktop) -> tuple[int, int]:
     if not isinstance(desktop, VirtualDesktop):
         raise ValidationError("desktop must be VirtualDesktop.")
-    return (
-        normalize_virtual_coordinate(x_px, desktop.left, desktop.width),
-        normalize_virtual_coordinate(y_px, desktop.top, desktop.height),
-    )
+    try:
+        return (
+            normalize_virtual_coordinate(x_px, desktop.left, desktop.width),
+            normalize_virtual_coordinate(y_px, desktop.top, desktop.height),
+        )
+    except CoordinateOutOfBoundsError as exc:
+        raise CoordinateOutOfBoundsError(
+            f"{exc} position=({x_px}, {y_px}), "
+            f"desktop=({desktop.left}, {desktop.top}, {desktop.width}, {desktop.height})."
+        ) from exc

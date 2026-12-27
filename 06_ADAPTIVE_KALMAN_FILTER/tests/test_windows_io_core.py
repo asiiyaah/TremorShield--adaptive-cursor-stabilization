@@ -81,6 +81,34 @@ def wait_for(predicate, timeout=1.0):
 
 
 class CoordinateTests(unittest.TestCase):
+    def test_hook_geometry_uses_cached_monitor_bounds(self):
+        from tremorshield_filter.windows_io.win32 import Win32MouseInputSource
+        from tremorshield_filter.windows_io.display_geometry import DisplayMonitor, DisplayTopology
+        source = Win32MouseInputSource.__new__(Win32MouseInputSource)
+        topology = DisplayTopology(VirtualDesktop(-1920, -200, 4480, 1640), (
+            DisplayMonitor("left", VirtualDesktop(-1920, -200, 1920, 1440), 144),
+            DisplayMonitor("main", VirtualDesktop(0, 0, 2560, 1440), 96),
+        ))
+        source.display_cache = type("Cache", (), {"snapshot": topology})()
+        self.assertTrue(source.position_in_desktop(-1920, -200))
+        self.assertTrue(source.position_in_desktop(2559, 1439))
+        self.assertFalse(source.position_in_desktop(2560, 1439))
+        self.assertFalse(source.position_in_desktop(-1, 1439))  # gap inside virtual bounds
+
+    def test_all_edges_and_one_pixel_outside(self):
+        desktop = VirtualDesktop(-100, -50, 201, 101)
+        for x, y in ((-100, -50), (100, 50), (-100, 50), (100, -50)):
+            screen_to_virtual_absolute(x, y, desktop)
+        for x, y in ((-101, 0), (101, 0), (0, -51), (0, 51)):
+            with self.assertRaises(CoordinateOutOfBoundsError):
+                screen_to_virtual_absolute(x, y, desktop)
+
+    def test_rejected_position_reports_desktop_bounds(self):
+        with self.assertRaises(CoordinateOutOfBoundsError) as caught:
+            screen_to_virtual_absolute(-101, 20, VirtualDesktop(-100, 0, 201, 101))
+        self.assertIn("position=(-101, 20)", str(caught.exception))
+        self.assertIn("desktop=(-100, 0, 201, 101)", str(caught.exception))
+
     def test_verified_single_display_mapping_1366_by_768(self):
         desktop = VirtualDesktop(left=0, top=0, width=1366, height=768)
 
@@ -187,6 +215,89 @@ class QueueTests(unittest.TestCase):
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_reported_boundary_case_keeps_held_gesture_native_until_release(self):
+        class BoundedInput(MockInput):
+            def position_in_desktop(self, x, y):
+                return 0 <= x < 1366 and 0 <= y < 768
+
+        class BeyondEdge(MockPipeline):
+            def update(self, sample, parameters):
+                return type("Position", (), {"x_px": 408, "y_px": 768})()
+
+        source, output = BoundedInput(), MockOutput()
+        runtime = MouseIoRuntime(source, output, BeyondEdge(), PARAMS)
+        runtime.start()
+        self.addCleanup(runtime.stop)
+        runtime.enable()
+        self.assertFalse(source.callback(event("left_down", 1, x=412, y=777,
+                                               buttons=frozenset({"left"}))))
+        self.assertFalse(source.callback(event("move", 2, x=412, y=767,
+                                               buttons=frozenset({"left"}))))
+        self.assertFalse(source.callback(event("left_up", 3, x=412, y=767)))
+        self.assertEqual(output.events, [])
+        self.assertTrue(source.callback(event("move", 4, x=412, y=767)))
+        self.assertTrue(wait_for(lambda: bool(output.events)))
+        self.assertTrue(runtime.enabled)
+
+    def test_invalid_raw_is_native_passthrough_and_worker_resumes(self):
+        class BoundedInput(MockInput):
+            def position_in_desktop(self, x, y):
+                return 0 <= x < 1366 and 0 <= y < 768
+
+        source, output, pipeline = BoundedInput(), MockOutput(), MockPipeline()
+        runtime = MouseIoRuntime(source, output, pipeline, PARAMS)
+        runtime.start()
+        self.addCleanup(runtime.stop)
+        runtime.enable()
+        self.assertFalse(source.callback(event(sequence=1, x=412, y=777)))
+        self.assertEqual(runtime.diagnostics().invalid_raw_count, 1)
+        self.assertTrue(source.callback(event(sequence=2, x=412, y=767)))
+        self.assertTrue(wait_for(lambda: bool(output.events)))
+        self.assertTrue(runtime.enabled)
+        self.assertTrue(all(e[2] != 777 for e in output.events if e[0] == "move"))
+        runtime.emergency_bypass()
+        self.assertFalse(runtime.enabled)
+
+    def test_subminimum_double_click_with_real_filter(self):
+        from tremorshield_filter.filters.adaptive_kalman import AdaptiveKalmanFilter
+        source, output = MockInput(), MockOutput()
+        runtime = MouseIoRuntime(source, output, AdaptiveKalmanFilter(), PARAMS)
+        runtime.start()
+        self.addCleanup(runtime.stop)
+        runtime.enable()
+        start = perf_counter()
+        for seq, kind in enumerate(("left_down", "left_up", "left_down", "left_up"), 1):
+            sample = MouseIoEvent(start + seq * .0001, 50, 50, seq, kind,
+                                  frozenset({"left"}) if kind == "left_down" else frozenset())
+            self.assertTrue(source.callback(sample))
+        self.assertTrue(wait_for(lambda: len([e for e in output.events if e[0] == "button"]) == 4))
+        self.assertTrue(runtime.enabled)
+        self.assertEqual(runtime.diagnostics().bypass_reason, None)
+
+    def test_rapid_direction_changes_and_edges_with_real_filter(self):
+        from tremorshield_filter.filters.adaptive_kalman import AdaptiveKalmanFilter
+
+        class BoundedInput(MockInput):
+            def position_in_desktop(self, x, y):
+                return -100 <= x <= 100 and -50 <= y <= 50
+
+        class BoundedOutput(MockOutput):
+            def move_to(self, x, y):
+                screen_to_virtual_absolute(x, y, VirtualDesktop(-100, -50, 201, 101))
+                super().move_to(x, y)
+
+        source, output = BoundedInput(), BoundedOutput()
+        runtime = MouseIoRuntime(source, output, AdaptiveKalmanFilter(), PARAMS)
+        runtime.start()
+        self.addCleanup(runtime.stop)
+        runtime.enable()
+        for seq, (x, y) in enumerate(((-100, 0), (100, 0), (0, -50), (0, 50), (0, 0)), 1):
+            source.callback(event(sequence=seq, x=x, y=y))
+            sleep(.003)
+        self.assertTrue(wait_for(lambda: bool(output.events)))
+        self.assertTrue(runtime.enabled)
+        self.assertEqual(runtime.diagnostics().output_failure_count, 0)
+
     def setUp(self):
         self.input = MockInput()
         self.output = MockOutput()
@@ -261,7 +372,9 @@ class RuntimeTests(unittest.TestCase):
     def test_button_transitions_are_replayed_in_fifo_order(self):
         self.runtime.enable()
         self.assertTrue(self.input.callback(event("left_down", 0, buttons=frozenset({"left"}))))
+        sleep(.002)
         self.assertTrue(self.input.callback(event("move", 1, x=30, buttons=frozenset({"left"}))))
+        sleep(.002)
         self.assertTrue(self.input.callback(event("left_up", 2, x=30)))
         self.assertTrue(wait_for(lambda: len(self.output.events) >= 5))
         kinds = [item[0] if item[0] == "move" else item[1] for item in self.output.events]

@@ -142,90 +142,38 @@ class WindowsGeometry:
 
 
 def read_windows_geometry():
-    """Read monitor geometry on a temporary PMv2 thread context. No output APIs."""
+    """Read the same physical display topology used by cursor protection."""
     if os.name != "nt":
         raise OSError("Windows is required for native geometry.")
+    from ..runtime_factory import ensure_phase06_importable
+    ensure_phase06_importable()
+    from tremorshield_filter.windows_io.display_geometry import read_display_topology
     from ctypes import wintypes as w
+
+    native = read_display_topology(include_dpi=True)
+    virtual = native.virtual
+    monitors = tuple(Monitor(m.name, Rect(m.bounds.left, m.bounds.top, m.bounds.width,
+        m.bounds.height), m.dpi, m.dpi, m.primary) for m in native.monitors)
     user = ctypes.WinDLL("user32", use_last_error=True)
-    setter = getattr(user, "SetThreadDpiAwarenessContext", None)
-    if setter is None:
-        raise OSError("Per-monitor-v2 DPI awareness is unavailable.")
-    setter.argtypes = [ctypes.c_void_p]
-    setter.restype = ctypes.c_void_p
+    setter = user.SetThreadDpiAwarenessContext
+    setter.argtypes, setter.restype = [ctypes.c_void_p], ctypes.c_void_p
     previous = setter(ctypes.c_void_p(-4))
     if not previous:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
-        class INFO(ctypes.Structure):
-            _fields_ = [("cbSize", w.DWORD), ("rcMonitor", w.RECT),
-                        ("rcWork", w.RECT), ("dwFlags", w.DWORD), ("szDevice", w.WCHAR * 32)]
-        user.GetMonitorInfoW.argtypes = [w.HANDLE, ctypes.POINTER(INFO)]
-        user.GetMonitorInfoW.restype = w.BOOL
-        shcore = ctypes.WinDLL("shcore", use_last_error=True)
-        # GetDpiForMonitor is not appropriate for a per-monitor-aware thread.
-        # Query a temporary invisible window on each monitor instead.
-        create = user.CreateWindowExW
-        create.argtypes = [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, ctypes.c_int,
-                           ctypes.c_int, ctypes.c_int, ctypes.c_int, w.HWND,
-                           w.HMENU, w.HINSTANCE, w.LPVOID]
-        create.restype = w.HWND
-        destroy = user.DestroyWindow
-        destroy.argtypes, destroy.restype = [w.HWND], w.BOOL
-        get_dpi = getattr(user, "GetDpiForWindow", None)
-        if get_dpi is None:
-            raise OSError("GetDpiForWindow is unavailable.")
-        get_dpi.argtypes, get_dpi.restype = [w.HWND], w.UINT
-        monitors, errors = [], []
-        callback_type = ctypes.WINFUNCTYPE(w.BOOL, w.HANDLE, w.HDC, ctypes.POINTER(w.RECT), w.LPARAM)
-
-        @callback_type
-        def collect(handle, dc, rect, data):
-            try:
-                info = INFO()
-                info.cbSize = ctypes.sizeof(info)
-                if not user.GetMonitorInfoW(handle, ctypes.byref(info)):
-                    raise ctypes.WinError(ctypes.get_last_error())
-                r = info.rcMonitor
-                window = create(0, "STATIC", "", 0x80000000,
-                    (r.left+r.right)//2, (r.top+r.bottom)//2, 1, 1,
-                    None, None, None, None)  # WS_POPUP without WS_VISIBLE
-                if not window:
-                    raise ctypes.WinError(ctypes.get_last_error())
-                try:
-                    dpi = get_dpi(window)
-                    if not dpi:
-                        raise OSError("GetDpiForWindow failed.")
-                finally:
-                    if not destroy(window):
-                        raise ctypes.WinError(ctypes.get_last_error())
-                monitors.append(Monitor(info.szDevice, Rect(r.left, r.top, r.right-r.left,
-                    r.bottom-r.top), dpi, dpi, bool(info.dwFlags & 1)))
-                return True
-            except Exception as exc:
-                errors.append(exc)
-                return False
-
-        user.EnumDisplayMonitors.argtypes = [w.HDC, ctypes.POINTER(w.RECT), callback_type, w.LPARAM]
-        user.EnumDisplayMonitors.restype = w.BOOL
-        ok = user.EnumDisplayMonitors(None, None, collect, 0)
-        if errors:
-            raise errors[0]
-        if not ok or not monitors:
-            raise OSError("Monitor enumeration failed.")
-        user.GetSystemMetrics.argtypes = [ctypes.c_int]
-        user.GetSystemMetrics.restype = ctypes.c_int
+        user.GetSystemMetrics.argtypes, user.GetSystemMetrics.restype = [ctypes.c_int], ctypes.c_int
         user.GetDoubleClickTime.restype = w.UINT
-        metric = user.GetSystemMetrics
-        virtual = Rect(metric(76), metric(77), metric(78), metric(79))
         awareness = ctypes.c_int()
-        get_awareness = getattr(shcore, "GetProcessDpiAwareness", None)
         process_awareness = None
+        shcore = ctypes.WinDLL("shcore", use_last_error=True)
+        get_awareness = getattr(shcore, "GetProcessDpiAwareness", None)
         if get_awareness is not None:
             get_awareness.argtypes = [w.HANDLE, ctypes.POINTER(ctypes.c_int)]
             get_awareness.restype = ctypes.c_long
             if get_awareness(None, ctypes.byref(awareness)) == 0:
                 process_awareness = awareness.value
-        return WindowsGeometry(Topology(virtual, tuple(sorted(monitors, key=lambda m: m.name))),
-            process_awareness, user.GetDoubleClickTime(), metric(36), metric(37))
+        return WindowsGeometry(Topology(Rect(virtual.left, virtual.top, virtual.width, virtual.height),
+            monitors), process_awareness, user.GetDoubleClickTime(), user.GetSystemMetrics(36),
+            user.GetSystemMetrics(37))
     finally:
         setter(previous)

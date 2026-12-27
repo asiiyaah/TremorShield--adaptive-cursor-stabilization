@@ -702,3 +702,52 @@ activity and allow context gaps. Clear the option to return to fallback or
 use Ctrl+Alt+D and Emergency bypass to stop filtering. Native integrated
 stabilization and tremor suppression effectiveness remain unverified.
 Phase 5 remains pending.
+
+## Phase 4.1 guided validation
+
+The observed native recovery was an output coordinate bounds fault. The
+preceding logged context was fallback. The error predates Phase 4, and
+available logs do not establish why the raw coordinate was outside bounds.
+Fault-only coordinate detail was added for the next occurrence. Begin
+guided testing with startup and stabilization disabled. Native integrated
+validation and quantitative effectiveness remain unverified.
+
+
+## Phase 4.1 native retest
+
+The 12:41:16 pipeline exception was not recorded, so its cause remains
+unconfirmed. Subminimum event intervals can reproduce a filter validation
+error in portable tests. The runtime now handles these intervals without
+changing filter mathematics and logs unexpected exceptions with tracebacks.
+
+The 12:41:24 output fault involved both filtered and raw positions outside
+the reported desktop. The underlying source of the invalid raw point is
+unconfirmed. Raw boundary checks now pass such input through natively and
+record rate-limited diagnostic evidence. Valid raw points remain available
+for filtered-position fallback. Test independent stabilization with ML off
+and Balanced smoothing before any ML-assisted testing. Phase 5 remains pending.
+
+Automated validation passed: 143 filter tests and 19 focused desktop/ML
+integration tests, including the authorized local model. Native retesting
+remains pending. Begin with normal movement, ML disabled and Balanced
+smoothing. Stop on recovery and collect the application log.
+
+
+## Phase 4.1 display-aware protection
+
+The shared reader enumerates physical monitor bounds, virtual geometry and
+effective DPI. A background cache refreshes layout every two seconds and DPI
+every fifteen seconds, with earlier refresh after invalidation. Hook checks use
+cached monitor membership. Output checks live virtual metrics and monitor
+membership before sending input. DPI metadata does not rescale physical pixels.
+
+Invalid filtered positions use valid raw input. Invalid raw input, monitor gaps
+and unavailable geometry skip injection. Held gestures pass through until
+release. Existing output fault protection remains active. Filter mathematics
+and the ML schema are unchanged.
+
+Read-only Windows geometry discovery and cache refresh succeeded on the
+available 1366 by 768 single-monitor desktop at 96 DPI. Simulated tests cover
+other resolutions, negative origins, gaps, scaling metadata, layout changes,
+rapid movement, button sequences and ML context. Native interactive testing
+of the corrected pipeline, mixed DPI and multiple monitors remains pending.
