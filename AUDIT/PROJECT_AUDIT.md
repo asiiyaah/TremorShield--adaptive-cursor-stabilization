@@ -1340,3 +1340,48 @@ without the repository or Python. Exercise startup, tray, shortcuts,
 model absent/present, hash failure, ML transitions, fallback and emergency
 bypass. Check Qt plugins, numeric DLLs, logs and one-file extraction.
 No EXE rebuild or push was performed.
+
+### Standalone Windows prototype build
+
+The reviewed pre-packaging changes were committed locally as 44b0efc.
+The packaging build uses PyInstaller one-directory mode. The approved
+model stays in _internal/models without per-launch extraction. Distribute
+the entire TREMORSHIELD directory. One-file mode would simplify copying
+but would extract the model and runtime on launch.
+
+Build from the repository root with .\scripts\build_desktop.ps1.
+The Windows build took 302.118 s. Output is
+07_DESKTOP_APPLICATION/dist/standalone/TREMORSHIELD/TREMORSHIELD.exe.
+The executable is 21110744 bytes, SHA-256
+6dc9b07c22df41c7173277c1328eeef77a22132f3348460ea6921cd2fcc876b5.
+The directory contains 1671 files totaling 496111553 bytes.
+The bundled model is 221854034 bytes and matches the approved SHA-256
+072a70b25278044b60437ac13327b2f2c42679ba50f6ffe0b19ccdcd3d89fed8.
+The spec verifies it before building and the backend verifies it before
+loading. Schema files, dynamic feature modules, Qt assets and dependency
+metadata are bundled.
+
+pip check passed. The 157 filter tests passed. Focused desktop integration,
+diagnostic, packaging, preflight and settings tests passed with one
+native-dependent skip. The frozen model check passed with a real model
+prediction on a synthetic zero vector and verified the 46-feature schema.
+The offscreen GUI smoke check exited successfully with runtime off and
+created a log in an isolated APPDATA profile. Both checks ran from TEMP
+with a system-only PATH and Python/Qt path overrides removed. This
+verifies local startup and model loading. Settings persistence through the
+packaged UI and native cursor operation remain for supervised testing.
+
+PyInstaller reported a missing hidden import scipy.special._cdflib.
+The warning file also lists conditional platform and optional imports.
+The tested model and GUI paths passed. Review
+build/standalone/TREMORSHIELD/warn-TREMORSHIELD.txt if other paths fail.
+Build output is in build/standalone-build.log.
+
+Clean-machine compatibility remains unverified. Copy the full directory
+to an independent Windows machine without Python or the repository.
+Check GUI and icons, settings save/reload, tray, shortcuts and shutdown.
+Supervise Balanced stabilization with ML off first, then enable ML and
+restart stabilization. Check clicks, dragging, fallback and emergency
+bypass. Review APPDATA/TREMORSHIELD/logs/tremorshield.log. Check missing
+or corrupted model fallback using a disposable copy of the distribution.
+No public release or push was performed.

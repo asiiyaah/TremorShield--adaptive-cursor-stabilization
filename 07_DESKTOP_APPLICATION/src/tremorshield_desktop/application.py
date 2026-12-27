@@ -99,7 +99,8 @@ class DesktopApplication(QObject):
         self.runtime_controller = RuntimeController(create_runtime_with_profile)
         # The unconfigured manager reads status only; construction creates no
         # directory, starts no worker, and never requests a model download.
-        self.model_manager = (LocalRFManager() if MODEL_DEPLOYMENT_CONFIG is None and local_rf_path().is_file()
+        self.model_manager = (LocalRFManager() if MODEL_DEPLOYMENT_CONFIG is None and
+                              (getattr(sys, "frozen", False) or local_rf_path().is_file())
                               else ModelManager(MODEL_DEPLOYMENT_CONFIG))
         self._snapshot = self.runtime_controller.snapshot
         self._workers: set[RuntimeActionWorker] = set()

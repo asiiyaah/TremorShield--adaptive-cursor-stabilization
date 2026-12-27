@@ -18,7 +18,7 @@ from threading import Event, Lock, Thread
 from .ml_contract import FEATURE_COLUMNS_V1, FeatureVector
 
 # Source-tree integration. Frozen distribution needs an explicit packaging plan.
-_root = Path(__file__).resolve().parents[4]
+_root = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[4]
 if str(_root) not in sys.path:
     sys.path.insert(0, str(_root))
 _features = import_module("05_ML_MODELS.common.feature_extraction")

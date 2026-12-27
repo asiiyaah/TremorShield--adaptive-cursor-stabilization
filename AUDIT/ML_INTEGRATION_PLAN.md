@@ -931,3 +931,14 @@ and metadata, then obtain approval to build on Windows. Test on a clean
 machine with no source tree, including missing/corrupt model fallback,
 startup defaults, tray, shortcuts, cursor control and emergency bypass.
 No EXE was rebuilt or pushed.
+
+### Standalone prototype packaging
+
+The one-directory Windows build succeeded using
+.\scripts\build_desktop.ps1. Copy the complete
+07_DESKTOP_APPLICATION/dist/standalone/TREMORSHIELD directory.
+The bundled model was verified before build and before frozen loading.
+Local isolated model and offscreen GUI smoke checks passed. See
+PROJECT_AUDIT.md for sizes, hashes, warnings and exact verification scope.
+Independent Windows testing and supervised native cursor validation remain
+pending. No installer was built. No public distribution was performed.

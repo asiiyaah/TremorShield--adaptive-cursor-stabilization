@@ -28,7 +28,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Name: "startup"; Description: "Launch TREMORSHIELD when I sign in (stabilization remains off)"; GroupDescription: "Optional startup:"; Flags: unchecked
 
 [Files]
-Source: "..\dist\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\standalone\TREMORSHIELD\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\TREMORSHIELD"; Filename: "{app}\{#AppExeName}"

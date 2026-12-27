@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import hashlib
 from pathlib import Path
+import sys
 
 from .ml_contract import CANONICAL_CLASS_LABELS, ModelIntegrityError, VerifiedModelBundle
 from .model_manager import ModelManager, ModelManagerSnapshot, ModelStatus
@@ -22,6 +23,8 @@ class LocalRFConfig:
 
 
 def local_rf_path():
+    if getattr(sys, "frozen", False):
+        return Path(sys._MEIPASS) / "models" / "random_forest.joblib"
     return (Path(__file__).resolve().parents[4] /
             "05_ML_MODELS/models/random_forest/random_forest.joblib")
 

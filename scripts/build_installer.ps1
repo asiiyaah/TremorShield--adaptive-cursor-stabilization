@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$exe = Join-Path $repoRoot '07_DESKTOP_APPLICATION\dist\TREMORSHIELD.exe'
+$exe = Join-Path $repoRoot '07_DESKTOP_APPLICATION\dist\standalone\TREMORSHIELD\TREMORSHIELD.exe'
 $script = Join-Path $repoRoot '07_DESKTOP_APPLICATION\packaging\TREMORSHIELD.iss'
 $output = Join-Path $repoRoot '07_DESKTOP_APPLICATION\packaging\output'
 
