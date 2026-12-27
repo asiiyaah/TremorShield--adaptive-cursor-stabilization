@@ -2,7 +2,7 @@
 
 ## Scope and reference choice
 
-Phase 04 checks whether the persisted synthetic perturbations have expected internal properties and compares four broad trajectory-geometry summaries with point sequences in the RobustPDX mouse-tracing data. RobustPDX is present as a Parkinson’s disease / non-PD / suspected-PD assessment dataset, with straight, sine-wave, and spiral mouse tracing. It is an external movement-task reference; the available data does not provide a per-point timestamped physiological tremor signal or known tremor amplitude/frequency ground truth. It is not a clinical ground truth for TremorShield's injected signals.
+Phase 04 checks whether the persisted synthetic perturbations have expected internal signal and trajectory properties. RobustPDX is no longer part of the active methodology. Future external comparisons should use a suitable human tremor reference only after its timing, task, coordinate and provenance contracts are documented. No such dataset is claimed to be integrated here.
 
 The separate pre-extracted RobustPDX CSV is not used. The code parses raw `r1points`, `r2points`, and `r3points` strings because it needs the recorded coordinates. Its field dictionary identifies each token as mouse X/Y, in-target flag, and (for r1) centerline distance. The dictionary does not establish a shared screen scale or a time base for every point.
 
@@ -29,7 +29,9 @@ For each tremor metadata row, the validator now selects the matching participant
 
 For move-event coordinates, normalized coordinates are converted to pixels with per-row screen dimensions. Path length is `Σ sqrt((Δx)²+(Δy)²)`. Deviation is the Euclidean observed-vs-ground-truth distance per point; reported summaries include mean, median, RMS, p95, and maximum. X/Y spread uses population standard deviation (`ddof=0`). Bounding-box area is `(max(x)-min(x))*(max(y)-min(y))`. Direction changes count consecutive heading changes greater than 15 degrees after wrapping angle differences into `[-π, π]`. Path-length/bounding-box percentage changes compare observed trajectory with that trial's ground-truth trajectory. These are within-trial perturbation summaries, not comparisons between a clean and an independent tremor trial.
 
-## RobustPDX extraction and mapped features
+## Historical RobustPDX extraction (not active)
+
+The following RobustPDX extraction and comparison notes describe preserved historical work only. They are not executed by `scripts/run_validation.py` and are not part of the current validation claim.
 
 The parser splits each encoded point field on `NEXT`, reads X/Y and an optional Boolean, and parses r1 centerline distance when available. It groups each session by round. Non-finite coordinates are dropped; traces with fewer than three points are skipped. The code calculates path length, X/Y population SD, bounding width/height/area, direction changes, and percent-in-target. Centerline deviation is available only for r1. No timestamps are used in these four comparisons.
 

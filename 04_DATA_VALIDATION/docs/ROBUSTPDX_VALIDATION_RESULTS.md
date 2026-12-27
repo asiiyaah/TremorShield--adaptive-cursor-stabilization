@@ -30,9 +30,9 @@ The corrected parser yielded 8,072 finite-coordinate points across 783 possible 
 
 The initial follow-up runs `robustpdx_full_20261216T1/T2` and module-only `robustpdx_module_only_20261216T1` are preserved as pre-fix evidence. After confirming the false-flag bug, the corrected parser was executed in fresh folders:
 
-- [`robustpdx_full_20261216T3`](../data/results/robustpdx_full_20261216T3/) — first corrected full run; about 41 seconds.
-- [`robustpdx_full_20261216T4`](../data/results/robustpdx_full_20261216T4/) — corrected repeat; about 39 seconds; use this as the current execution reference.
-- [`robustpdx_module_only_20261216T2`](../data/results/robustpdx_module_only_20261216T2/) — isolated corrected module call; about 3 seconds.
+- `robustpdx_full_20261216T3` (archive reference: ../data/results/robustpdx_full_20261216T3/; run output not included in this checkout) — first corrected full run; about 41 seconds.
+- `robustpdx_full_20261216T4` (archive reference: ../data/results/robustpdx_full_20261216T4/; run output not included in this checkout) — corrected repeat; about 39 seconds; use this as the current execution reference.
+- `robustpdx_module_only_20261216T2` (archive reference: ../data/results/robustpdx_module_only_20261216T2/; run output not included in this checkout) — isolated corrected module call; about 3 seconds.
 
 The corrected full runs produced 18 files each. SHA-256 matched for **all 18/18**: 9 CSVs, 8 PNGs, and `validation_report.md`. The corrected module-only run's three output CSV hashes matched the corresponding full-run outputs. The four distribution-comparison metrics and `robustpdx_comparison.csv` hash (`f0ca0de9a9a301b7e29aa87bd7e2f4459b7b10aa6d4c2771d13b10a7b22513cf`) are unchanged from pre-fix runs because they use only coordinate geometry; the RobustPDX feature-summary and standardized-point hashes changed because Boolean flags and r1 centerline data are now preserved. Corrected mean `percent_inside_target` by round: r1 89.326%, r2 58.624%, r3 79.500%. Per-run input/source/output hashes are in local manifests; the corrected second run's evidence is in [`ROBUSTPDX_EXECUTION_MANIFEST.json`](ROBUSTPDX_EXECUTION_MANIFEST.json), SHA-256 `ea90ba95be6538f052091d2712f2bdc42bbb7516ec2fd275523feba1511d517d`. The corrected full runs each emitted pandas `DtypeWarning` for the synthetic train CSV `drag` column. That field is not used by these calculations; no warning was suppressed and no input was changed.
 

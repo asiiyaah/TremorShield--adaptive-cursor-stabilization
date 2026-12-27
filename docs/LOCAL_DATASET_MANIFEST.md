@@ -1,7 +1,11 @@
 # Local ML Input Dataset Manifest
 
-Manifest format version: `1.0.0`  
-Manifest created: 2026-12-13  
+> **Phase 2 update (2026-12-17):** The former snapshot below predates extraction of the participant archive into `02_DATA_CLEANING/data/raw/` and the reported cleaner run. Current Phase 2 input/output identities and the record-level comparison are documented in [`PHASE_2_CLEANING_AUDIT.md`](PHASE_2_CLEANING_AUDIT.md). Statements below that say the archive was not extracted or the cleaner input was empty describe the earlier snapshot, not the current checkout. The current Phase 2 output hash is `fd12f6bce777a5ef2b11fb3d6d6f570e733cf9ca0dda37a33c7be29dcd406cdc`.
+
+> Snapshot scope: this manifest records files inspected in a prior local checkout. Several paths described below are absent in integration/ml-adaptive-kalman. Retain these identities as historical evidence; do not interpret them as currently available bytes. See AUDIT/PROJECT_AUDIT.md.
+
+Manifest format version: `1.0.0`
+Manifest created: 2026-12-13
 Status: **combined cleaned archive imported locally; source records cross-match the local cleaned candidate; original raw source, consent, and canonical approval remain unverified**
 
 The cleaned CSV is present in this local checkout but ignored by Git. Its size, SHA-256, row/participant/task counts, and schema were rechecked on 2026-12-13 and match the previous workspace record. These facts do not establish source provenance, consent, or approval as canonical. The full candidate generation pipeline completed successfully with 555,321 source rows, 709,849 rows after synthetic idle insertion (154,528 added), and a manifest declaring seconds. The imported archive and local cleaned candidate both parse source `drag` values as Boolean without a warning. The earlier warning is from generated idle rows writing blank `drag` values into that Boolean field before a default-inference reload; see the second audit. The newly supplied archive is an anonymized cleaned combined dataset, not original participant recordings. Its core observation rows match the local cleaned candidate after participant-ID normalization and sorting; this supports data identity but does not establish collection provenance, consent, or the historical transformation chain. The archive was imported under `01_DATA_COLLECTION/data/imported_combined/`, not into the collector/cleaner raw input folder. The initial combined archive did not contain one-file-per-participant CSVs. A separate `raw data.zip` was supplied and inspected on 2026-12-14; it contains 66 collector-shaped CSVs, but exact event-level reconciliation is incomplete and the files were not extracted to `02_DATA_CLEANING/data/raw/`. RobustPDX reference files under `04_DATA_VALIDATION/data/robustpdx/` are separate.
@@ -59,7 +63,7 @@ Treat the root pair as owner-designated canonical for the existing-model evaluat
 
 ## Supplied archive import and inspection — 2026-12-13
 
-Source file: `C:\Users\HP\Downloads\combined data (2).zip`. Inspection/import date: 2026-12-13. Owner-selected local destination: `01_DATA_COLLECTION/data/imported_combined/`. The original ZIP was copied without alteration and its three safe, CRC-checked members were extracted. The folder is ignored by the root `.gitignore` so participant behavior data cannot appear as commit-ready changes. No original raw recording files were present inside the archive; the folder name and reports therefore call this an imported combined/cleaned evidence package.
+Source file: `[local path removed] data (2).zip`. Inspection/import date: 2026-12-13. Owner-selected local destination: `01_DATA_COLLECTION/data/imported_combined/`. The original ZIP was copied without alteration and its three safe, CRC-checked members were extracted. The folder is ignored by the root `.gitignore` so participant behavior data cannot appear as commit-ready changes. No original raw recording files were present inside the archive; the folder name and reports therefore call this an imported combined/cleaned evidence package.
 
 | Supplied / extracted file | Bytes | SHA-256 | Content |
 | --- | ---: | --- | --- |
@@ -68,7 +72,7 @@ Source file: `C:\Users\HP\Downloads\combined data (2).zip`. Inspection/import da
 | `combined_dataset_audit_anonymized.csv` | 11,631 | `09eec006cf2bcf5ccafd695c63351f5070375b7e63d44403a591b9b077193441` | 66 participant summary rows × 11 columns |
 | `combined_dataset_summary_anonymized.txt` | 1,300 | `45b550ec1fa9f60c6b39339667697c89a480fd5657f6dd76f8ebe4acbfeffe33` | Summary states 66 files, 555,321 rows, 43 columns, and no exact duplicate master rows |
 
-The ZIP has no nested directories. It contains no original participant CSVs, notebook, script, model, image, or documentation beyond the summary text. The audit CSV names anonymized `participant_001.csv` through `participant_066.csv` and reports their row/task totals, but those participant files are not included. The summary includes an unverified source path `/home/cer/TREMORSHIELD/data cleaning/data/combined_new/`; this is metadata, not provenance proof.
+The ZIP has no nested directories. It contains no original participant CSVs, notebook, script, model, image, or documentation beyond the summary text. The audit CSV names anonymized `participant_001.csv` through `participant_066.csv` and reports their row/task totals, but those participant files are not included. The summary includes an unverified source path `[local path removed] cleaning/data/combined_new/`; this is metadata, not provenance proof.
 
 ### Dataset contents and quality observations
 
@@ -108,7 +112,7 @@ The separate `drag` flag has 105,251 true rows, while the `task == drag` label h
 
 ### Screenshot evidence received
 
-Four unchanged screenshots are recorded with exact hashes and extracted metrics in `SECOND_REPOSITORY_AUDIT.md`. Their test support totals (28,404) and per-class support exactly match the local four-label test table, but the screenshots do not show the input file, split membership, model hash, feature count, or run manifest. They are historical evidence, not reproducible evaluation provenance.
+Four reported screenshots and their exact hashes and displayed metrics are preserved in the [historical model provenance audit](../05_ML_MODELS/experiments/historical_training_provenance_audit.md). Their test support totals (28,404) and per-class support exactly match the local four-label test table, but the screenshots do not show the input file, split membership, model hash, feature count, or run manifest. The image files are not in this checkout; the metrics are historical evidence, not reproducible evaluation provenance.
 
 ### Data handling and Git
 
@@ -136,7 +140,7 @@ The existing four-class train/test feature CSVs remain historical local inputs: 
 
 The extractor currently emits the ordered 46 features recorded in `05_ML_MODELS/models/feature_columns.json`. Review found no target, original task, `drag`, participant/session/trial identifiers, window bounds, split or tremor-status field in that feature list. Features summarize events and kinematics within the 500 ms window; button state looks backward within the window. The 100 ms stride gives 400 ms overlap. Participant assignment occurs upstream of windowing, and the available train/test sets have no participant overlap; their original split lineage still needs a run manifest. Synthetic perturbation direction filling was made causal: leading undefined directions use a fixed fallback instead of future backfill.
 
-The `drag` parser issue is addressed without editing source CSVs: readers explicitly use pandas nullable Boolean, and idle reconstruction writes missing values as nullable missing. Focused round-trip tests confirm True, False, missingness, and row count are preserved without a parser warning. See the finalization addendum in `SECOND_REPOSITORY_AUDIT.md` for evidence limits and remaining gates.
+The `drag` parser issue is addressed without editing source CSVs: readers explicitly use pandas nullable Boolean, and idle reconstruction writes missing values as nullable missing. Focused round-trip tests confirm True, False, missingness, and row count are preserved without a parser warning. The current audit summarizes the remaining provenance and reproduction gates; the historical test is `tests/test_data_ml_contracts.py`.
 
 ## Full pipeline verification — 2026-12-13
 
@@ -223,7 +227,7 @@ One diagnostic load/predict pass over 2,000 rows of the existing condition-separ
 
 ## Dataset provenance and exact-path follow-up — 2026-12-14
 
-The supplied `C:\Users\HP\Downloads\raw data.zip` was inspected without extraction or modification: 66 CSV members, 555,321 rows total, a consistent 25-column collector-like schema, and safe archive paths. Its aggregate core field distributions agree with the local cleaned candidate for session/trial/task/action/event/button/drag/coordinates/screen/target values, but timestamp and elapsed-time distributions differ (59,971 and 91,913 unmatched marginal occurrences). Exact 14-field row-multiset reconciliation fails. This makes the archive relevant source-shaped evidence, not a verified exact reconstruction of the cleaned candidate. No participant identifiers are recorded here.
+The supplied `[local path removed] data.zip` was inspected without extraction or modification: 66 CSV members, 555,321 rows total, a consistent 25-column collector-like schema, and safe archive paths. Its aggregate core field distributions agree with the local cleaned candidate for session/trial/task/action/event/button/drag/coordinates/screen/target values, but timestamp and elapsed-time distributions differ (59,971 and 91,913 unmatched marginal occurrences). Exact 14-field row-multiset reconciliation fails. This makes the archive relevant source-shaped evidence, not a verified exact reconstruction of the cleaned candidate. No participant identifiers are recorded here.
 
 This preceding 2026-12-14 note used the wrong singular path spelling and is superseded by the corrected verification below. The canonical files are in plural `05_ML_MODELS/data/windows/`; both were evaluated diagnostically. Do not mistake those results for provenance-verified model-run metrics.
 
@@ -456,3 +460,12 @@ The owner's Colab figures remain `EXTERNAL_COLAB_REFERENCE_RESULTS`, not locally
 Artifacts, preprocessing values, metrics, 15 plots, external-reference values, per-model manifests, and the report are under the ignored local-only directory `05_ML_MODELS/data/training_runs/local_corrected_20261215T175528Z/`. Model artifact SHA-256 values: RF `3c662e82f9cac026230c2ce7ff86c24e8d400b6b29f78a8f465dff18e20885c3`; KNN `8b2b48aeaa302ce8b929ef842dda17f547062cbe834908e4cc865c0ee9a7fe84`; Logistic Regression `ace702510bfcd004afe8b01485f19b8064d44e5bdae03f717972f2289701f2d8`; SVM `78de70372e4debf4b41921f76615df2476ef6bdddb978ebb7daec655f040bdf4`. Independent reload/evaluation reproduced every aggregate metric and confusion matrix exactly. The unchanged inference gate rejected the new RF on `approval_status=UNVERIFIED`, as intended.
 
 Five focused unittest checks passed. The repository's pytest suite could not run: pytest is absent from the ML environment and package installation failed because package-index DNS resolution was unavailable. Full pytest baseline/results therefore remain unverified. The canonical notebook's five standard-Python code cells were executed sequentially in a fresh Python process, and actual metrics and 15 PNG outputs were saved into the notebook; no Jupyter/nbformat package was available to run a kernel.
+# Phase 3 generation audit addendum — 2026-12-17
+
+The owner-reported Phase 3 command generated `03_SYNTHETIC_TREMOR_GENERATION/data/runs/run_20261216/` from the Phase 2 combined dataset. The input SHA-256 is `fd12f6bce777a5ef2b11fb3d6d6f570e733cf9ca0dda37a33c7be29dcd406cdc`, identical to the Phase 2 combined output. The manifest binds the input and combined train/test hashes; it reports a dirty worktree and does not hash every source or intermediate output. Primary output details and limitations are in [PHASE_3_SYNTHETIC_GENERATION_AUDIT.md](PHASE_3_SYNTHETIC_GENERATION_AUDIT.md).
+
+The generated tremor rows include out-of-range normalized coordinates in 510 training rows and 160 test rows. Spectral realization was not checked by the generation runner. This generation is therefore not promoted as a validated canonical dataset. Preserve it as historical/experimental evidence pending owner decision and condition-specific validation. No output was regenerated during this audit.
+
+## Phase 5 ML run addendum — 2026-12-17
+
+The actual Phase 4 window files under `05_ML_MODELS/data/windows/actual_final_windows/` were used by the local four-model run at `05_ML_MODELS/runs/actual_final_windows_4model_actualFinalML/`. Input hashes are train `fd8f705748c55ec6e717bcfba5880eef68ed68efe3bd625c2e5dd198624c5b27` and test `0914b69afdaa5aaf49c9faeec5e06ab6365d483c0831f96e4397ec93c6be7527`. The run manifest records zero participant overlap, the 46-feature schema, four classes, aggregate metrics and model artifact hashes. All artifact hashes match. These are experimental results, not approved models: `approval_status` and `provenance_status` remain `UNVERIFIED`, the worktree was dirty, and the Phase 3 coordinate bounds issue above remains unresolved. See [PHASE_5_ML_MODELS_AUDIT.md](PHASE_5_ML_MODELS_AUDIT.md) for full results, condition-specific rescoring of saved predictions, and remaining blockers.

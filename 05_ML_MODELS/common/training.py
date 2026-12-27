@@ -9,6 +9,7 @@ import platform
 import subprocess
 import sys
 import time
+import warnings
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ import numpy as np
 import pandas as pd
 import sklearn
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.exceptions import ConvergenceWarning
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
@@ -89,7 +91,7 @@ def _hash_and_check(path: Path, expected: str, description: str) -> str:
     return actual
 
 
-def _git_context() -> tuple[str | None, bool | None]:
+def _git_context() -> tuple[str | None, str | None, bool | None, list[str] | None]:
     safe = f"safe.directory={REPO_ROOT.as_posix()}"
     try:
         revision = subprocess.check_output(
@@ -98,13 +100,137 @@ def _git_context() -> tuple[str | None, bool | None]:
         ).strip()
         if len(revision) != 40:
             revision = None
+        branch = subprocess.check_output(
+            ["git", "-c", safe, "branch", "--show-current"], cwd=REPO_ROOT,
+            text=True, stderr=subprocess.DEVNULL,
+        ).strip() or None
         status = subprocess.check_output(
             ["git", "-c", safe, "status", "--porcelain=v1", "--untracked-files=all"],
             cwd=REPO_ROOT, text=True, stderr=subprocess.DEVNULL,
         )
-        return revision, bool(status.strip())
+        entries = [line for line in status.splitlines() if line.strip()]
+        return revision, branch, bool(entries), entries
     except (OSError, subprocess.CalledProcessError):
-        return None, None
+        return None, None, None, None
+
+
+def _identity_text(value: Any) -> str:
+    if pd.isna(value):
+        raise ValueError("Window source identifiers cannot be missing.")
+    if isinstance(value, (float, np.floating)) and float(value).is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _load_source_window_groups(
+    input_path: Path, condition_column: str,
+) -> dict[tuple[str, str, str, int], tuple[np.ndarray, str, list[tuple[int, int, dict[str, Any]]]]]:
+    """Build expected accepted windows from source timestamps without writing output."""
+    from . import windowing as offline_windowing
+
+    key_columns = ["participant_id", "session_id", "trial_id", condition_column]
+    source = pd.read_csv(input_path, usecols=key_columns + ["task", "elapsed_sec"])
+    times = pd.to_numeric(source["elapsed_sec"], errors="coerce").to_numpy(dtype=float)
+    if not np.isfinite(times).all():
+        raise ValueError(f"Non-finite elapsed_sec values in generation input {input_path}.")
+    source["elapsed_sec"] = times
+    source[condition_column] = pd.to_numeric(source[condition_column], errors="coerce")
+    if source[condition_column].isna().any() or not source[condition_column].isin([0, 1]).all():
+        raise ValueError(f"Invalid condition values in generation input {input_path}.")
+    source_groups = {}
+    for key, group in source.groupby(key_columns, sort=False, dropna=False):
+        normalized_key = (
+            _identity_text(key[0]), _identity_text(key[1]), _identity_text(key[2]), int(key[3]),
+        )
+        tasks = group["task"].astype(str).str.strip().str.casefold().unique()
+        if len(tasks) != 1:
+            raise ValueError(f"Source task changes inside trial/condition {normalized_key}.")
+        group_times = np.sort(group["elapsed_sec"].to_numpy(dtype=float), kind="mergesort")
+        bounds = list(offline_windowing._iter_trial_window_bounds(
+            pd.DataFrame({"elapsed_sec": group_times}),
+        ))
+        source_groups[normalized_key] = (group_times, tasks[0], bounds)
+    return source_groups
+
+
+def _validate_window_index(
+    *, index_path: Path, feature_frame: pd.DataFrame, feature_name: str,
+    source_groups: dict[tuple[str, str, str, int], tuple[np.ndarray, str, list[tuple[int, int, dict[str, Any]]]]],
+) -> dict[str, Any]:
+    """Cross-check persisted windows against source-derived trial/condition windows."""
+
+    required_index_columns = [
+        "window_id", "split", "participant_id", "session_id", "trial_id",
+        "original_task", "label", "tremor_status", "window_start_sec", "window_end_sec",
+        "window_duration_sec", "n_events",
+    ]
+    index = pd.read_csv(index_path)
+    if list(index.columns) != required_index_columns:
+        raise ValueError(f"Unexpected window index schema in {index_path}.")
+    if len(index) != len(feature_frame):
+        raise ValueError(f"Window index row count does not match {feature_name}.")
+    if index["window_id"].duplicated().any():
+        raise ValueError(f"Duplicate window IDs in {index_path}.")
+    for column in METADATA_COLUMNS:
+        left = index[column].reset_index(drop=True)
+        right = feature_frame[column].reset_index(drop=True)
+        if column in ("window_start_sec", "window_end_sec"):
+            if not np.allclose(pd.to_numeric(left), pd.to_numeric(right), rtol=0, atol=1e-12):
+                raise ValueError(f"Window index {column} differs from {feature_name}.")
+        elif not left.astype(str).equals(right.astype(str)):
+            raise ValueError(f"Window index {column} differs from {feature_name}.")
+    if not np.array_equal(
+        pd.to_numeric(index["n_events"], errors="coerce").to_numpy(dtype=float),
+        pd.to_numeric(feature_frame["n_events"], errors="coerce").to_numpy(dtype=float),
+    ):
+        raise ValueError(f"Index event counts differ from features in {feature_name}.")
+    if not np.allclose(
+        pd.to_numeric(index["window_duration_sec"], errors="coerce"),
+        pd.to_numeric(feature_frame["window_duration_sec"], errors="coerce"),
+        rtol=0, atol=1e-12,
+    ):
+        raise ValueError(f"Index durations differ from features in {feature_name}.")
+
+    index["_group_key"] = [
+        (
+            _identity_text(row.participant_id), _identity_text(row.session_id),
+            _identity_text(row.trial_id), int(row.tremor_status),
+        )
+        for row in index.itertuples(index=False)
+    ]
+    for key, persisted_group in index.groupby("_group_key", sort=False):
+        if key not in source_groups:
+            raise ValueError(f"Window group {key} has no matching source trial/condition.")
+        source_times, source_task, expected_bounds = source_groups[key]
+        persisted_rows = list(persisted_group.itertuples(index=False))
+        if source_task != str(persisted_rows[0].original_task).strip().casefold():
+            raise ValueError(f"Window group {key} original task does not match source.")
+        if len(persisted_rows) != len(expected_bounds):
+            raise ValueError(f"Window group {key} has a different source-derived window count.")
+        for row, (start_pos, stop_pos, expected) in zip(persisted_rows, expected_bounds):
+            start, end = float(row.window_start_sec), float(row.window_end_sec)
+            if not np.isfinite([start, end]).all() or end < start:
+                raise ValueError(f"Window {row.window_id} has invalid boundaries.")
+            if not np.isclose(start, expected["window_start_sec"], rtol=0, atol=1e-9):
+                raise ValueError(f"Window {row.window_id} start does not match source-derived boundary.")
+            if not np.isclose(end, expected["window_end_sec"], rtol=0, atol=1e-9):
+                raise ValueError(f"Window {row.window_id} end does not match source-derived boundary.")
+            selected = source_times[start_pos:stop_pos]
+            if len(selected) != int(row.n_events) or int(row.n_events) != int(expected["n_events"]):
+                raise ValueError(f"Window {row.window_id} event count differs from source-derived selection.")
+            if len(selected) < 5:
+                raise ValueError(f"Window {row.window_id} has fewer than five source events.")
+            duration = float(selected[-1] - selected[0]) if len(selected) else 0.0
+            if not np.isclose(duration, float(row.window_duration_sec), rtol=0, atol=1e-12):
+                raise ValueError(f"Window {row.window_id} duration differs from source events.")
+            if not np.isclose(duration, float(expected["window_duration_sec"]), rtol=0, atol=1e-12):
+                raise ValueError(f"Window {row.window_id} duration differs from source-derived selection.")
+            if duration + 1e-12 < 0.2 and source_times[-1] - source_times[0] >= 0.2:
+                raise ValueError(f"Window {row.window_id} violates the minimum observed duration.")
+            if end - start > 0.5000000001:
+                raise ValueError(f"Window {row.window_id} exceeds the 500 ms window boundary.")
+
+    return {"result": "PASSED", "window_count": int(len(index)), "index_path": str(index_path)}
 
 
 def _expected_schema() -> tuple[list[str], dict[str, Any], str, str]:
@@ -138,6 +264,13 @@ def validate_generation(generation_dir: Path = DEFAULT_GENERATION) -> dict[str, 
         checked_hashes[f"output:{name}"] = _hash_and_check(
             generation_dir / name, record["sha256"], f"generation output {name}"
         )
+    windowing_path = ML_ROOT / "common" / "windowing.py"
+    recorded_windowing_hash = manifest.get("code", {}).get("windowing_py_sha256")
+    if not recorded_windowing_hash:
+        raise ValueError("Generation manifest does not record the windowing source hash.")
+    checked_hashes["source:windowing.py"] = _hash_and_check(
+        windowing_path, recorded_windowing_hash, "windowing implementation"
+    )
 
     feature_columns, ml_schema, feature_hash, ml_schema_hash = _expected_schema()
     feature_record = manifest.get("feature_schema", {})
@@ -151,10 +284,22 @@ def validate_generation(generation_dir: Path = DEFAULT_GENERATION) -> dict[str, 
         raise ValueError("Generation manifest task mapping differs from the approved mapping.")
     if manifest.get("class_labels") != ml_schema["class_labels"]:
         raise ValueError("Generation manifest class list/order differs from ml_schema.json.")
-    event_validation = manifest.get("validation", {}).get("expanded_event_window_metadata", {})
-    if event_validation.get("result") != "PASSED":
-        raise ValueError("Manifest does not record a passing expanded-event/window validation.")
-
+    window_config = manifest.get("window_configuration", {})
+    expected_window_values = {
+        "window_size_ms": 500,
+        "stride_ms": 100,
+        "minimum_events": 5,
+        "minimum_duration_ms": 200,
+        "time_column": "elapsed_sec",
+        "time_column_unit": "seconds",
+        "condition_column": "tremor_status",
+    }
+    for field, expected in expected_window_values.items():
+        actual = window_config.get(field)
+        if actual != expected and not (
+            isinstance(expected, int) and isinstance(actual, float) and actual == expected
+        ):
+            raise ValueError(f"Generation manifest window setting {field}={actual!r}, expected {expected!r}.")
     names = {
         "train": "train_ml_features.csv",
         "clean": "test_clean_ml_features.csv",
@@ -196,6 +341,36 @@ def validate_generation(generation_dir: Path = DEFAULT_GENERATION) -> dict[str, 
             for label in ml_schema["class_labels"]
         }
         frames[key] = frame
+
+    condition_column = manifest.get("window_configuration", {}).get("condition_column")
+    if condition_column not in {"tremor_status", "tremor_applied"}:
+        raise ValueError("Generation manifest must identify the source condition column.")
+    index_files = {
+        "train": ("train", "train_window_index.csv"),
+        "clean": ("test", "test_clean_window_index.csv"),
+        "tremor": ("test", "test_tremor_window_index.csv"),
+        "combined": ("test", "test_window_index.csv"),
+    }
+    source_group_cache: dict[
+        str,
+        dict[tuple[str, str, str, int], tuple[np.ndarray, str, list[tuple[int, int, dict[str, Any]]]]],
+    ] = {}
+    event_validation: dict[str, Any] = {}
+    for key, (split_name, index_name) in index_files.items():
+        if index_name not in manifest.get("outputs", {}):
+            raise ValueError(f"Generation manifest does not hash required index file {index_name}.")
+        input_path = Path(manifest["inputs"][split_name]["input_path"])
+        cache_key = str(input_path.resolve())
+        groups = source_group_cache.get(cache_key)
+        if groups is None:
+            groups = _load_source_window_groups(input_path, condition_column)
+            source_group_cache[cache_key] = groups
+        checked = _validate_window_index(
+            index_path=generation_dir / index_name,
+            feature_frame=frames[key], feature_name=names[key],
+            source_groups=groups,
+        )
+        event_validation[key] = checked
 
     train, clean, tremor, combined = (frames[k] for k in ("train", "clean", "tremor", "combined"))
     train_participants = set(train["participant_id"].astype(str))
@@ -253,7 +428,7 @@ def validate_generation(generation_dir: Path = DEFAULT_GENERATION) -> dict[str, 
             for key, frame in frames.items()
         },
         "infinite_values": 0,
-        "expanded_event_window_validation": event_validation,
+        "source_event_window_validation": event_validation,
         "manifest_worktree_dirty": manifest.get("code", {}).get("working_tree_dirty", True),
         "frames": frames,
         "manifest": manifest,
@@ -262,7 +437,7 @@ def validate_generation(generation_dir: Path = DEFAULT_GENERATION) -> dict[str, 
 
 
 def model_factories() -> dict[str, Any]:
-    """Return the existing project configurations without hyperparameter changes."""
+    """Return leakage-safe experimental model pipelines."""
     return {
         "Random Forest": lambda: Pipeline([
             ("imputer", SimpleImputer(strategy="median")),
@@ -273,12 +448,15 @@ def model_factories() -> dict[str, Any]:
         ]),
         "KNN": lambda: Pipeline([
             ("imputer", SimpleImputer(strategy="median")),
+            ("scaler", StandardScaler()),
             ("classifier", KNeighborsClassifier(n_neighbors=5, n_jobs=-1)),
         ]),
         "Logistic Regression": lambda: Pipeline([
             ("imputer", SimpleImputer(strategy="median")),
+            ("scaler", StandardScaler()),
             ("classifier", LogisticRegression(
-                max_iter=1000, random_state=42, n_jobs=-1, class_weight="balanced",
+                solver="lbfgs", max_iter=5000, random_state=42,
+                n_jobs=-1, class_weight="balanced",
             )),
         ]),
         "SVM": lambda: Pipeline([
@@ -288,6 +466,66 @@ def model_factories() -> dict[str, Any]:
                 C=0.5, class_weight="balanced", random_state=42, max_iter=5000,
             )),
         ]),
+    }
+
+
+def evaluate_previous_artifacts_on_current_test(
+    combined: pd.DataFrame, feature_columns: list[str], classes: list[str],
+    test_sha256: str,
+) -> dict[str, Any]:
+    """Score preserved historical artifacts on this run's exact test windows."""
+    historical_dir = ML_ROOT / "runs" / "actual_final_windows_4model_actualFinalML"
+    manifest_path = historical_dir / "run_manifest.json"
+    if not manifest_path.is_file():
+        return {"status": "BLOCKED", "reason": "Historical experiment manifest or artifacts are unavailable."}
+    manifest = load_json(manifest_path)
+    model_files = {
+        "Random Forest": "random_forest.joblib",
+        "KNN": "knn.joblib",
+        "Logistic Regression": "logistic_regression.joblib",
+        "SVM": "svm.joblib",
+    }
+    results: dict[str, Any] = {}
+    X = combined.loc[:, feature_columns]
+    masks = {
+        "clean": combined["tremor_status"].to_numpy() == 0,
+        "tremor": combined["tremor_status"].to_numpy() == 1,
+        "combined": np.ones(len(combined), dtype=bool),
+    }
+    for name, filename in model_files.items():
+        print(f"EVALUATING PRESERVED {name} ARTIFACT ON CURRENT TEST WINDOWS", flush=True)
+        record = manifest.get("model_artifacts", {}).get(filename)
+        artifact = historical_dir / filename
+        if record is None:
+            return {"status": "BLOCKED", "reason": f"Historical manifest lacks {filename}."}
+        _hash_and_check(artifact, record["sha256"], f"historical {name} artifact")
+        model = joblib.load(artifact)
+        if list(getattr(model, "feature_names_in_", [])) != feature_columns:
+            raise ValueError(f"Historical {name} artifact has a different feature order.")
+        predictions = model.predict(X)
+        results[name] = {
+            "artifact_sha256": record["sha256"],
+            "historical_training_dataset_sha256": manifest.get("training_sha256"),
+            "metrics_on_current_test": {
+                condition: score_predictions(
+                    combined.loc[mask, "label"], predictions[mask], classes,
+                )
+                for condition, mask in masks.items()
+            },
+        }
+    return {
+        "status": "SCORED_ON_CURRENT_TEST_WINDOWS",
+        "historical_model_run": str(historical_dir.relative_to(REPO_ROOT)),
+        "historical_run_manifest_sha256": sha256_file(manifest_path),
+        "current_test_feature_sha256": test_sha256,
+        "approval_status": "UNVERIFIED",
+        "provenance_status": "UNVERIFIED",
+        "results": results,
+        "comparison_note": (
+            "Historical fitted artifacts are evaluated on the current run's exact test windows. "
+            "Their training data came from the prior generation, so this is a descriptive, "
+            "same-test comparison rather than a controlled retraining comparison."
+        ),
     }
 
 
@@ -441,22 +679,56 @@ def run_training(
         "upstream_provenance_status": "UNVERIFIED",
         "results": REFERENCE_RESULTS,
     })
+    historical_baseline = evaluate_previous_artifacts_on_current_test(
+        combined, features, classes, validation["output_hashes"]["test_ml_features.csv"],
+    )
+    _write_json(run_dir / "historical_artifacts_on_current_test.json", historical_baseline)
 
-    revision, dirty = _git_context()
+    revision, branch, dirty, dirty_files = _git_context()
     if notebook_path is not None and Path(notebook_path).is_file():
         notebook_hash = notebook_source_hash(Path(notebook_path))
+        notebook_file_hash = sha256_file(Path(notebook_path))
         notebook_relpath = Path(notebook_path).resolve().relative_to(REPO_ROOT).as_posix()
     else:
         notebook_hash = None
+        notebook_file_hash = None
         notebook_relpath = None
-    source_files = {
-        "training_module": {"path": str(Path(__file__).resolve().relative_to(REPO_ROOT)), "sha256": sha256_file(Path(__file__))},
+    source_paths = {
+        "training_module": Path(__file__).resolve(),
+        "feature_extraction": ML_ROOT / "common" / "feature_extraction.py",
+        "windowing": ML_ROOT / "common" / "windowing.py",
+        "schema_loader": ML_ROOT / "common" / "schema.py",
+        "feature_schema": ML_ROOT / "models" / "feature_columns.json",
+        "label_schema": ML_ROOT / "models" / "ml_schema.json",
     }
     script_path = ML_ROOT / "scripts" / "train_models.py"
     if script_path.is_file():
-        source_files["training_script"] = {"path": str(script_path.relative_to(REPO_ROOT)), "sha256": sha256_file(script_path)}
+        source_paths["training_script"] = script_path
     if notebook_relpath:
-        source_files["notebook"] = {"path": notebook_relpath, "source_sha256": notebook_hash}
+        source_paths["notebook"] = Path(notebook_path).resolve()
+    source_files = {
+        name: {"path": str(path.relative_to(REPO_ROOT)), "sha256": sha256_file(path)}
+        for name, path in source_paths.items() if path.is_file()
+    }
+    if notebook_relpath:
+        source_files["notebook"]["source_sha256_without_outputs"] = notebook_hash
+    generation_manifest_path = Path(validation["generation_dir"]) / "generation_manifest.json"
+    generation_input_paths = {
+        split: Path(record["input_path"]).resolve()
+        for split, record in validation["manifest"]["inputs"].items()
+    }
+    phase3_manifest_path = generation_input_paths["train"].parent / "pipeline_manifest.json"
+    dataset_manifests = {
+        "window_generation_manifest": {
+            "path": str(generation_manifest_path.relative_to(REPO_ROOT)),
+            "sha256": sha256_file(generation_manifest_path),
+        },
+    }
+    if phase3_manifest_path.is_file():
+        dataset_manifests["phase3_pipeline_manifest"] = {
+            "path": str(phase3_manifest_path.relative_to(REPO_ROOT)),
+            "sha256": sha256_file(phase3_manifest_path),
+        }
 
     result: dict[str, dict[str, Any]] = {}
     model_files = {
@@ -471,7 +743,23 @@ def run_training(
         model_started = time.perf_counter()
         print(f"TRAINING {name}", flush=True)
         estimator = factory()
-        estimator.fit(X_train, y_train)
+        with warnings.catch_warnings(record=True) as caught_warnings:
+            warnings.simplefilter("always", ConvergenceWarning)
+            estimator.fit(X_train, y_train)
+        convergence_messages = [
+            str(item.message) for item in caught_warnings
+            if issubclass(item.category, ConvergenceWarning)
+        ]
+        classifier = estimator.named_steps["classifier"]
+        iteration_values = np.asarray(getattr(classifier, "n_iter_", []), dtype=int)
+        max_iterations = getattr(classifier, "max_iter", None)
+        iteration_limit_reached = bool(
+            max_iterations is not None and iteration_values.size
+            and np.any(iteration_values >= int(max_iterations))
+        )
+        convergence_status = (
+            "NOT_CONVERGED" if convergence_messages or iteration_limit_reached else "CONVERGED"
+        ) if isinstance(classifier, LogisticRegression) else "NOT_APPLICABLE"
         classifier_classes = set(estimator.named_steps["classifier"].classes_)
         if classifier_classes != set(classes):
             raise ValueError(f"Trained model {name} has unexpected classes: {classifier_classes}")
@@ -508,7 +796,32 @@ def run_training(
                 f"macro_f1={metrics['macro_f1']:.6f}; "
                 f"dragging_recall={class_report['Dragging']['recall']:.6f}", flush=True,
             )
-        del predictions
+        prediction_dir = run_dir / "predictions"
+        prediction_dir.mkdir(parents=True, exist_ok=True)
+        prediction_files: dict[str, dict[str, Any]] = {}
+        confusion_files: dict[str, dict[str, Any]] = {}
+        for condition, mask in condition_masks.items():
+            prediction_frame = combined.loc[mask, list(METADATA_COLUMNS)].copy()
+            prediction_frame = prediction_frame.rename(columns={"label": "actual_label"})
+            prediction_frame["predicted_label"] = predictions[mask]
+            prediction_path = prediction_dir / f"{_model_slug(name)}_{condition}_predictions.csv"
+            prediction_frame.to_csv(prediction_path, index=False)
+            prediction_files[condition] = {
+                "path": str(prediction_path.relative_to(run_dir)),
+                "sha256": sha256_file(prediction_path),
+                "rows": int(len(prediction_frame)),
+            }
+            matrix = pd.DataFrame(
+                result[name][condition]["confusion_matrix"], index=classes, columns=classes,
+            )
+            matrix.index.name = "actual_label"
+            confusion_path = run_dir / "confusion_matrices" / f"{_model_slug(name)}_{condition}.csv"
+            confusion_path.parent.mkdir(parents=True, exist_ok=True)
+            matrix.to_csv(confusion_path)
+            confusion_files[condition] = {
+                "path": str(confusion_path.relative_to(run_dir)),
+                "sha256": sha256_file(confusion_path),
+            }
 
         model_dir = run_dir / "models" / model_files[name][0]
         model_dir.mkdir(parents=True, exist_ok=False)
@@ -523,7 +836,26 @@ def run_training(
         _write_json(prep_path, prep)
         artifact_hash = sha256_file(artifact_path)
         prep_hash = sha256_file(prep_path)
-        model_name_params = estimator.named_steps["classifier"].get_params(deep=False)
+        model_name_params = classifier.get_params(deep=False)
+        training_configuration = {
+            "estimator": name,
+            "parameters": model_name_params,
+            "pipeline_steps": [
+                {"name": step_name, "class": type(step).__name__}
+                for step_name, step in estimator.steps
+            ],
+            "preprocessing": "SimpleImputer(strategy=median), fit only on training data" + (
+                "; StandardScaler, fit only on training data" if "scaler" in estimator.named_steps else ""
+            ),
+            "feature_count": len(features), "feature_order": features,
+            "metadata_excluded": list(METADATA_COLUMNS), "target_column": "label",
+            "random_state": 42,
+            "tremor_status_usage": "condition grouping/evaluation only; excluded from model inputs and target",
+            "original_task_preserved": True,
+        }
+        training_configuration_sha256 = canonical_json_hash(training_configuration)
+        model_metrics_path = model_dir / "evaluation_metrics.json"
+        _write_json(model_metrics_path, result[name])
         run_manifest = {
             "manifest_version": "2.0.0",
             "model_name": name,
@@ -534,6 +866,9 @@ def run_training(
             "dataset_integrity_status": "VERIFIED",
             "upstream_provenance_status": "UNVERIFIED",
             "dataset_generation_manifest_sha256": validation["generation_manifest_sha256"],
+            "dataset_manifests": dataset_manifests,
+            "dataset_input_hashes": validation["input_hashes"],
+            "dataset_output_hashes": validation["output_hashes"],
             "training_dataset_sha256": validation["output_hashes"]["train_ml_features.csv"],
             "training_sha256": validation["output_hashes"]["train_ml_features.csv"],
             "test_sha256": validation["output_hashes"]["test_ml_features.csv"],
@@ -543,16 +878,8 @@ def run_training(
             },
             "training_file": "train_ml_features.csv",
             "test_file": "test_ml_features.csv",
-            "training_configuration": {
-                "estimator": name,
-                "parameters": model_name_params,
-                "preprocessing": "SimpleImputer(strategy=median), fit only on training data" + ("; StandardScaler, fit only on training data" if "scaler" in estimator.named_steps else ""),
-                "feature_count": len(features), "feature_order": features,
-                "metadata_excluded": list(METADATA_COLUMNS), "target_column": "label",
-                "random_state": 42,
-                "tremor_status_usage": "condition grouping/evaluation only; excluded from model inputs and target",
-                "original_task_preserved": True,
-            },
+            "training_configuration": training_configuration,
+            "training_configuration_sha256": training_configuration_sha256,
             "evaluation": result[name],
             "package_versions": {
                 "python": platform.python_version(), "numpy": np.__version__,
@@ -569,10 +896,17 @@ def run_training(
             "class_mapping": APPROVED_TASK_MAPPING,
             "created_utc": datetime.now(timezone.utc).isoformat(),
             "source_revision": revision,
+            "source_branch": branch,
             "working_tree_dirty": dirty,
+            "working_tree_status_entries": dirty_files,
             "source_files": source_files,
             "training_notebook_path": notebook_relpath,
+            "training_notebook_file_sha256": notebook_file_hash,
             "training_notebook_source_sha256": notebook_hash,
+            "convergence_status": convergence_status,
+            "convergence_warning_messages": convergence_messages,
+            "iteration_count": iteration_values.tolist(),
+            "iteration_limit_reached": iteration_limit_reached,
             "training_rows": int(len(train)), "test_rows": int(len(combined)),
             "train_participant_count": len(set(train["participant_id"].astype(str))),
             "test_participant_count": len(set(combined["participant_id"].astype(str))),
@@ -583,9 +917,16 @@ def run_training(
             "windowing": validation["ml_schema"]["windowing"],
             "model_artifacts": {artifact_path.name: {"model_name": name, "model_version": run_id, "sha256": artifact_hash, "size_bytes": artifact_path.stat().st_size}},
             "preprocessing_artifacts": {prep_path.name: {"sha256": prep_hash, "size_bytes": prep_path.stat().st_size}},
+            "prediction_files": prediction_files,
+            "confusion_matrix_files": confusion_files,
+            "metrics_file": {
+                "path": str(model_metrics_path.relative_to(run_dir)),
+                "sha256": sha256_file(model_metrics_path),
+            },
             "model_training_seconds": time.perf_counter() - model_started,
         }
         _write_json(model_dir / "run_manifest.json", run_manifest)
+        del predictions
         print(f"  saved {artifact_path.name} ({artifact_path.stat().st_size:,} bytes)", flush=True)
 
     metrics_path = run_dir / "metrics.json"
@@ -610,19 +951,26 @@ def run_training(
         "generation_manifest_sha256": validation["generation_manifest_sha256"],
         "feature_schema_sha256": validation["feature_schema_sha256"],
         "source_revision": revision, "working_tree_dirty": dirty,
+        "source_branch": branch,
+        "working_tree_status_entries": dirty_files,
+        "source_files": source_files,
+        "dataset_manifests": dataset_manifests,
+        "historical_artifacts_on_current_test": historical_baseline,
         "started_utc": started_utc, "completed_utc": datetime.now(timezone.utc).isoformat(),
         "total_training_and_evaluation_seconds": time.perf_counter() - started,
         "class_labels": classes, "feature_order": features,
         "model_names": list(result), "plot_files": plots,
         "results": result,
     }
-    _write_json(run_dir / "experiment_manifest.json", overall)
+    experiment_manifest_path = run_dir / "experiment_manifest.json"
     inventory = {
         str(path.relative_to(run_dir)): {"sha256": sha256_file(path), "size_bytes": path.stat().st_size}
-        for path in sorted(run_dir.rglob("*")) if path.is_file() and path.name != "artifact_hashes.json"
+        for path in sorted(run_dir.rglob("*"))
+        if path.is_file() and path.name not in {"artifact_hashes.json", "experiment_manifest.json"}
     }
     _write_json(run_dir / "artifact_hashes.json", inventory)
     overall["artifact_inventory_sha256"] = sha256_file(run_dir / "artifact_hashes.json")
+    _write_json(experiment_manifest_path, overall)
     return overall
 
 
@@ -635,19 +983,21 @@ def notebook_source_hash(path: Path) -> str:
     return canonical_json_hash(notebook)
 
 
-def evaluate_saved_run(run_dir: Path, output_dir: Path) -> dict[str, Any]:
+def evaluate_saved_run(
+    run_dir: Path, output_dir: Path, generation_dir: Path = DEFAULT_GENERATION,
+) -> dict[str, Any]:
     """Reevaluate only locally generated artifacts after manifest/hash checks."""
     run_dir = Path(run_dir).resolve()
     output_dir = Path(output_dir).resolve()
     if output_dir.exists():
         raise FileExistsError(f"Refusing to overwrite evaluation output: {output_dir}")
     feature_columns, ml_schema, feature_hash, _ = _expected_schema()
-    generation_dir = DEFAULT_GENERATION
     validation = validate_generation(generation_dir)
     classes = validation["class_labels"]
     combined = validation["frames"]["combined"]
     X = combined.loc[:, feature_columns]
     results: dict[str, dict[str, Any]] = {}
+    saved_prediction_validation: dict[str, dict[str, str]] = {}
     for model_dir in sorted((run_dir / "models").iterdir()):
         if not model_dir.is_dir():
             continue
@@ -664,20 +1014,52 @@ def evaluate_saved_run(run_dir: Path, output_dir: Path) -> dict[str, Any]:
         estimator = joblib.load(artifact)
         if list(estimator.feature_names_in_) != feature_columns or estimator.n_features_in_ != 46:
             raise ValueError("Loaded model input interface differs from the authoritative feature schema.")
+        for prep_name, prep_record in manifest.get("preprocessing_artifacts", {}).items():
+            _hash_and_check(model_dir / prep_name, prep_record["sha256"], "saved preprocessing artifact")
         pred = estimator.predict(X)
         results[manifest["model_name"]] = {}
+        saved_prediction_validation[manifest["model_name"]] = {}
         for condition, mask in {
             "clean": combined["tremor_status"].to_numpy() == 0,
             "tremor": combined["tremor_status"].to_numpy() == 1,
             "combined": np.ones(len(combined), dtype=bool),
         }.items():
-            results[manifest["model_name"]][condition] = score_predictions(combined.loc[mask, "label"], pred[mask], classes)
+            current_metrics = score_predictions(combined.loc[mask, "label"], pred[mask], classes)
+            expected_metrics = manifest.get("evaluation", {}).get(condition)
+            if expected_metrics is not None:
+                if (
+                    current_metrics["confusion_matrix"] != expected_metrics.get("confusion_matrix")
+                    or any(
+                        not np.isclose(current_metrics[metric], expected_metrics.get(metric, np.nan), rtol=0, atol=1e-12)
+                        for metric in ("accuracy", "balanced_accuracy", "macro_f1")
+                    )
+                ):
+                    raise ValueError(f"Saved {condition} metrics do not reproduce for {manifest['model_name']}.")
+            results[manifest["model_name"]][condition] = current_metrics
+            prediction_record = manifest.get("prediction_files", {}).get(condition)
+            if prediction_record:
+                prediction_path = run_dir / prediction_record["path"]
+                _hash_and_check(prediction_path, prediction_record["sha256"], "saved prediction file")
+                saved = pd.read_csv(prediction_path)
+                actual = combined.loc[mask, "label"].astype(str).reset_index(drop=True)
+                predicted = pd.Series(pred[mask]).astype(str).reset_index(drop=True)
+                ids = combined.loc[mask, "window_id"].astype(str).reset_index(drop=True)
+                if (
+                    not saved["window_id"].astype(str).reset_index(drop=True).equals(ids)
+                    or not saved["actual_label"].astype(str).reset_index(drop=True).equals(actual)
+                    or not saved["predicted_label"].astype(str).reset_index(drop=True).equals(predicted)
+                ):
+                    raise ValueError(
+                        f"Saved {condition} predictions do not reproduce for {manifest['model_name']}."
+                    )
+                saved_prediction_validation[manifest["model_name"]][condition] = "REPRODUCED"
 
     output_dir.mkdir(parents=True, exist_ok=False)
     _write_json(output_dir / "evaluation.json", {
         "run_id": run_dir.name, "evaluation_created_utc": datetime.now(timezone.utc).isoformat(),
         "dataset_integrity_status": "VERIFIED", "upstream_provenance_status": "UNVERIFIED",
         "approval_status": "UNVERIFIED", "provenance_status": "UNVERIFIED", "results": results,
+        "saved_prediction_validation": saved_prediction_validation,
     })
     print("Saved independent evaluation:", output_dir)
     return {"output_dir": str(output_dir), "results": results}

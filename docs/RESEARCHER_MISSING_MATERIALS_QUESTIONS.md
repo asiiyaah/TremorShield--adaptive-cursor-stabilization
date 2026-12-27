@@ -1,5 +1,7 @@
 # Researcher Missing Materials and Questions
 
+> Snapshot note: this dated researcher request describes prior/local inventories, not the current integration checkout. See AUDIT/PROJECT_AUDIT.md for current availability. Its unavailability here is not evidence that a reported run never existed.
+
 Prepared 2026-12-16 from the repository state. This is a request for clarification and source materials, not a claim that every listed historical file was ever saved. No original evidence register was found at `docs/RESEARCH_EVIDENCE_REGISTER.md`; this document does not replace it.
 
 ## Current inventory snapshot
