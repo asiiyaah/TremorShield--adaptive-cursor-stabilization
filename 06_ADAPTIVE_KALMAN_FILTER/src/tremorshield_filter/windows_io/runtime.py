@@ -7,7 +7,8 @@ from dataclasses import dataclass
 import math
 import logging
 from threading import Event, Lock, Thread
-from time import perf_counter, perf_counter_ns
+from statistics import median
+from time import perf_counter, perf_counter_ns, thread_time_ns
 from typing import Optional, Protocol
 
 from ..types import FilterParameters, ValidationError
@@ -63,6 +64,7 @@ class MouseIoDiagnostics:
     output_failure_count: int
     coordinate_fallback_count: int
     invalid_raw_count: int
+    direction_guard_count: int
     output_faulted: bool
     last_output_error: Optional[str]
     raw_restoration_success_count: int
@@ -98,6 +100,7 @@ class MouseIoRuntime:
         max_processing_s: float = 0.025,
         hotkey_enabled: bool = True,
         raw_event_sink=None,
+        motion_trace=None,
     ) -> None:
         for name, value in (("max_sample_age_s", max_sample_age_s), ("max_processing_s", max_processing_s)):
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
@@ -113,6 +116,8 @@ class MouseIoRuntime:
         self.input_source, self.output, self.pipeline = input_source, output, pipeline
         # Optional opt-in sink must only enqueue without blocking.
         self.raw_event_sink = raw_event_sink
+        self.motion_trace = motion_trace
+        self._latency_probe = None
         self.parameters = parameters
         self.max_sample_age_s = float(max_sample_age_s)
         self.max_processing_s = float(max_processing_s)
@@ -134,6 +139,7 @@ class MouseIoRuntime:
         self._stale = self._slow = self._output_failures = 0
         self._coordinate_fallbacks = 0
         self._invalid_raw_count = 0
+        self._direction_guards = 0
         self._boundary_sequence = -1
         self._boundary_reset_pending = False
         self._boundary_passthrough = False
@@ -174,6 +180,10 @@ class MouseIoRuntime:
             self._shutdown_clean = None
             self._shutdown_error = None
             self.queue = BoundedMouseEventQueue(self.queue.capacity)
+            if self.motion_trace is not None:
+                from .latency_probe import LatencyProbe
+                self._latency_probe = LatencyProbe()
+                self._latency_probe.start()
             self._worker = Thread(target=self._worker_main, name="TremorShieldMouseWorker", daemon=True)
             self._worker.start()
             self._started = True
@@ -187,6 +197,8 @@ class MouseIoRuntime:
             except Exception as exc:
                 cleanup_errors.append(f"input source cleanup: {type(exc).__name__}: {exc}")
             self._shutdown_worker()
+            if self._latency_probe is not None:
+                self._latency_probe.stop()
             with self._lock:
                 self._started = False
                 worker_alive = self._worker is not None and self._worker.is_alive()
@@ -252,6 +264,10 @@ class MouseIoRuntime:
         accepted = False
         with self._lock:
             self._native += 1
+            if self.motion_trace is not None:
+                self.motion_trace.record(stage="hook", kind=event.kind, timestamp_s=event.timestamp_s,
+                    sequence=event.sequence, raw=[event.x_px, event.y_px],
+                    injected=event.injected or event.extra_info == INJECTION_TAG)
             if event.injected or event.extra_info == INJECTION_TAG:
                 self._injected += 1
                 self._callback_ns.append(perf_counter_ns() - started_ns)
@@ -283,6 +299,10 @@ class MouseIoRuntime:
             validator = getattr(self.input_source, "position_in_desktop", None)
             invalid_position = callable(validator) and not validator(event.x_px, event.y_px)
             if not order_error and (invalid_position or self._boundary_passthrough):
+                if self.motion_trace is not None:
+                    self.motion_trace.record(kind=event.kind, timestamp_s=event.timestamp_s,
+                        sequence=event.sequence, raw=[event.x_px, event.y_px], injected=False,
+                        decision="native_boundary_passthrough")
                 if invalid_position:
                     self._invalid_raw_count += 1
                     self._boundary_log_event = event
@@ -366,6 +386,7 @@ class MouseIoRuntime:
                 output_failure_count=self._output_failures,
                 coordinate_fallback_count=self._coordinate_fallbacks,
                 invalid_raw_count=self._invalid_raw_count,
+                direction_guard_count=self._direction_guards,
                 output_faulted=self._output_faulted,
                 last_output_error=self._last_output_error,
                 raw_restoration_success_count=self._raw_restore_success,
@@ -386,6 +407,8 @@ class MouseIoRuntime:
         except Exception as exc:
             stop_error = exc
         self._shutdown_worker(timeout_s)
+        if self._latency_probe is not None:
+            self._latency_probe.stop()
         with self._lock:
             self._started = False
             worker_alive = self._worker is not None and self._worker.is_alive()
@@ -401,6 +424,12 @@ class MouseIoRuntime:
             raise error from stop_error
         if worker_alive:
             raise TimeoutError("Mouse I/O worker did not stop cleanly before timeout.")
+        if self.motion_trace is not None:
+            try:
+                self.motion_trace.dump()
+                _LOG.info("Motion trace saved to %s", self.motion_trace.path)
+            except (OSError, ValueError, TypeError):
+                _LOG.exception("Could not save motion trace to %s", self.motion_trace.path)
         return bool(self._shutdown_clean)
 
     def _shutdown_worker(self, timeout_s: float = 2.0) -> None:
@@ -413,6 +442,11 @@ class MouseIoRuntime:
     def _worker_main(self) -> None:
         last_filter_time = None
         last_enable_time = None
+        reset_after_output = False
+        previous_raw = None
+        last_emitted_position = None
+        last_worker_timestamp = None
+        cadence = deque(maxlen=32)
         while True:
             self._log_boundary_event()
             self._release_boundary_buttons()
@@ -427,8 +461,10 @@ class MouseIoRuntime:
             with self._lock:
                 if event.sequence <= self._boundary_sequence:
                     continue
-                reset_boundary = self._boundary_reset_pending
+                native_boundary_reset = self._boundary_reset_pending
+                reset_boundary = native_boundary_reset or reset_after_output
                 self._boundary_reset_pending = False
+                reset_after_output = False
                 enable_time = self._enabled_since_s
                 self._worker_busy = True
                 self._queue_wait_ns.append(queue_wait_ns)
@@ -456,12 +492,38 @@ class MouseIoRuntime:
                     self._bypass_reason = "input_order_error"
             if sequence_error:
                 active = False
-            if reset_boundary or enable_time != last_enable_time:
+            new_enable = enable_time != last_enable_time
+            if reset_boundary or new_enable:
                 last_filter_time = None
                 last_enable_time = enable_time
+            if native_boundary_reset or new_enable:
+                last_emitted_position = None
+                last_worker_timestamp = None
+                cadence.clear()
+            interval = None if last_worker_timestamp is None else event.timestamp_s - last_worker_timestamp
+            typical_interval = median(cadence) if len(cadence) >= 3 else None
+            cadence_gap = (typical_interval is not None and interval is not None
+                           and interval > 2 * typical_interval)
+            if interval is not None and 0 < interval <= self.parameters.max_dt_s and not cadence_gap:
+                cadence.append(interval)
+            last_worker_timestamp = event.timestamp_s
             stale = started - event.timestamp_s > self.max_sample_age_s
             processed = None
             processing_ns = 0
+            cpu_ns = None
+            cycle_delta = None
+            gc_overlap_ms = None
+            stage_times = {}
+            kalman_details = {} if self.motion_trace is not None else None
+            delay_bypassed = False
+            trace = self.motion_trace
+            debug_state = getattr(self.pipeline, "motion_debug_state", None) if trace else None
+            prior_state = debug_state() if callable(debug_state) and not reset_boundary else None
+            actual_dt = None if last_filter_time is None else event.timestamp_s - last_filter_time
+            raw_delta = None if previous_raw is None else [event.x_px-previous_raw[0], event.y_px-previous_raw[1]]
+            previous_raw = (event.x_px, event.y_px)
+            final_position = None
+            output_decision = "no_output"
             # Preserve native transitions without feeding intervals below the
             # filter's existing minimum into its strictly timed motion analyzer.
             too_close = (last_filter_time is not None and
@@ -469,12 +531,34 @@ class MouseIoRuntime:
             if active and not stale and not sequence_error and not too_close:
                 try:
                     filter_started = perf_counter_ns()
-                    reset = getattr(self.pipeline, "reset", None)
+                    cpu_started = thread_time_ns()
+                    probe = self._latency_probe
+                    cycle_start = probe.cycles() if probe is not None else None
+                    reset = getattr(self.pipeline, "resynchronize_motion", None)
+                    if not callable(reset):
+                        reset = getattr(self.pipeline, "reset", None)
                     if reset_boundary and callable(reset):
                         reset()
-                    processed = self.pipeline.update(event.as_sample(), self.parameters)
+                    stage_times["motion_reset_ms"] = (perf_counter_ns() - filter_started) / 1e6
+                    sample = event.as_sample()
+                    timed_update = getattr(self.pipeline, "update_timed", None)
+                    detailed_update = getattr(self.pipeline, "update_detailed", None)
+                    if kalman_details is not None and callable(detailed_update):
+                        processed = detailed_update(sample, self.parameters, stage_times, kalman_details)
+                    elif callable(timed_update):
+                        processed = timed_update(sample, self.parameters, stage_times)
+                    else:
+                        processed = self.pipeline.update(sample, self.parameters)
                     last_filter_time = event.timestamp_s
-                    processing_ns = perf_counter_ns() - filter_started
+                    filter_ended = perf_counter_ns()
+                    processing_ns = filter_ended - filter_started
+                    if probe is not None:
+                        cycle_end = probe.cycles()
+                        if cycle_start is not None and cycle_end is not None:
+                            cycle_delta = cycle_end - cycle_start
+                        if processing_ns > 5_000_000:
+                            gc_overlap_ms = probe.overlap(filter_started, filter_ended)
+                    cpu_ns = thread_time_ns() - cpu_started
                 except Exception:
                     _LOG.exception("Mouse pipeline failed for sequence=%s kind=%s timestamp=%s",
                                    event.sequence, event.kind, event.timestamp_s)
@@ -488,9 +572,16 @@ class MouseIoRuntime:
                     self._stale += 1
                 self.emergency_bypass("stale_sample_bypass")
             elif processing_ns and processing_ns / 1e9 > self.max_processing_s:
+                delay_bypassed = True
                 with self._lock:
                     self._slow += 1
                 self.emergency_bypass("processing_delay_bypass")
+                _LOG.warning("Filter processing delay sequence=%s wall_ms=%.3f thread_cpu_ms=%s limit_ms=%.3f queue_wait_ms=%.3f stages_ms=%s kalman_details_ms=%s thread_cycles=%s gc_overlap_ms=%s",
+                             event.sequence, processing_ns / 1e6,
+                             None if cpu_ns is None else round(cpu_ns / 1e6, 3), self.max_processing_s * 1000,
+                             queue_wait_ns / 1e6, {key: round(value, 3) for key, value in stage_times.items()},
+                             None if kalman_details is None else {k: round(v, 3) for k, v in kalman_details.items()},
+                             cycle_delta, gc_overlap_ms)
             with self._lock:
                 if processing_ns:
                     self._processing_ns.append(processing_ns)
@@ -504,10 +595,14 @@ class MouseIoRuntime:
                 desired_buttons = set(self._latest_buttons)
             restore_x, restore_y = latest_position or (event.x_px, event.y_px)
             position_output_succeeded = False
+            output_started = perf_counter_ns() if trace is not None else None
+            output_times = {} if trace is not None else None
             try:
                 # The gate makes bypass linearizable with output: a slow filter
                 # may finish later, but cannot emit filtered output afterwards.
                 with self._output_gate:
+                    if output_times is not None:
+                        output_times["output_gate_wait_ms"] = (perf_counter_ns() - output_started) / 1e6
                     with self._lock:
                         if event.sequence <= self._boundary_sequence:
                             continue
@@ -526,17 +621,39 @@ class MouseIoRuntime:
                             try:
                                 x, y = _round_coordinate(processed.x_px), _round_coordinate(processed.y_px)
                                 guarded_move = getattr(self.output, "move_filtered_to", None)
-                                if callable(guarded_move):
-                                    guarded_move(x, y, restore_x, restore_y)
+                                if (cadence_gap and last_emitted_position is not None and _motion_requires_raw(
+                                        last_emitted_position, (event.x_px, event.y_px), (x, y))):
+                                    # A prediction must not move farther than the
+                                    # observed displacement or against its direction.
+                                    # Rejoin the valid raw sample and restart motion state.
+                                    self.output.move_to(event.x_px, event.y_px)
+                                    final_position = [event.x_px, event.y_px]
+                                    output_decision = "direction_guard_raw"
+                                    reset_after_output = True
+                                    with self._lock:
+                                        self._direction_guards += 1
                                 else:
-                                    self.output.move_to(x, y)
+                                    if callable(guarded_move):
+                                        timed_move = getattr(self.output, "move_filtered_timed", None)
+                                        if output_times is not None and callable(timed_move):
+                                            timed_move(x, y, event.x_px, event.y_px, output_times)
+                                        else:
+                                            guarded_move(x, y, event.x_px, event.y_px)
+                                    else:
+                                        self.output.move_to(x, y)
+                                    final_position = [x, y]
+                                    output_decision = "filtered"
                             except CoordinateOutOfBoundsError as prediction_error:
                                 # A prediction can exceed a desktop edge even
                                 # when its captured raw point is valid. Retry
                                 # the latest raw point through normal bounds
                                 # validation; never clamp the prediction.
                                 try:
-                                    self.output.move_to(restore_x, restore_y)
+                                    # Restore this sample's position. A later raw
+                                    # point can be ahead of the filter timestamp.
+                                    self.output.move_to(event.x_px, event.y_px)
+                                    final_position = [event.x_px, event.y_px]
+                                    output_decision = "raw_boundary_fallback"
                                 except CoordinateOutOfBoundsError as raw_error:
                                     raise CoordinateOutOfBoundsError(
                                         f"Filtered position rejected ({prediction_error}); "
@@ -544,9 +661,18 @@ class MouseIoRuntime:
                                     ) from raw_error
                                 with self._lock:
                                     self._coordinate_fallbacks += 1
-                        else:
+                                reset_after_output = True
+                        elif not (too_close and active and self._enabled and not stale):
                             self.output.move_to(restore_x, restore_y)
+                            final_position = [restore_x, restore_y]
+                            output_decision = "raw"
+                        else:
+                            output_decision = "subminimum_hold"
+                        # A subminimum sample must not move the cursor to raw
+                        # while the filter remains at its previous state.
                         position_output_succeeded = True
+                        if final_position is not None:
+                            last_emitted_position = tuple(final_position)
                     if event.is_transition:
                         if replay_transition:
                             self.output.button_event(event.kind)
@@ -559,6 +685,7 @@ class MouseIoRuntime:
                             self._reconcile_buttons(desired_buttons)
             except (DisplayGeometryUnavailable, CoordinateOutOfBoundsError) as exc:
                 if isinstance(exc, DisplayGeometryUnavailable) or getattr(self.output, "display_cache", None) is not None:
+                    output_decision = "display_skip"
                     # No valid output mapping exists for this sample. Drop queued
                     # positions and keep held gestures native until release.
                     with self._lock:
@@ -580,6 +707,34 @@ class MouseIoRuntime:
                     raw_move_failed=(not use_filtered and not position_output_succeeded),
                 )
             finally:
+                if trace is not None:
+                    state = debug_state() if callable(debug_state) else None
+                    predicted = None
+                    if (prior_state is not None and actual_dt is not None
+                            and 0 <= actual_dt <= self.parameters.max_dt_s and processed is not None):
+                        predicted = [prior_state[0] + prior_state[2]*actual_dt,
+                                     prior_state[1] + prior_state[3]*actual_dt]
+                    trace.record(stage="worker", sequence=event.sequence, kind=event.kind, timestamp_s=event.timestamp_s,
+                        raw=[event.x_px, event.y_px], raw_delta=raw_delta, injected=False,
+                        raw_direction_rad=None if raw_delta is None or not any(raw_delta) else math.atan2(raw_delta[1], raw_delta[0]),
+                        actual_dt_s=actual_dt, effective_dt_s=getattr(getattr(processed, "metrics", None), "dt_s", None),
+                        predicted=predicted, filtered=None if processed is None else [processed.x_px, processed.y_px],
+                        velocity=None if state is None else state[2:], final_injected=final_position,
+                        decision=output_decision, reset=reset_boundary, reset_scheduled=reset_after_output,
+                        processing_ms=processing_ns / 1e6,
+                        thread_cpu_ms=None if cpu_ns is None else cpu_ns / 1e6,
+                        pipeline_stages_ms=stage_times, queue_wait_ms=queue_wait_ns / 1e6,
+                        kalman_details_ms=kalman_details,
+                        thread_cycles=cycle_delta, gc_overlap_ms=gc_overlap_ms,
+                        output_stages_ms=output_times,
+                        output_gate_and_io_ms=(perf_counter_ns() - output_started) / 1e6,
+                        cadence_ms=None if typical_interval is None else typical_interval * 1000,
+                        cadence_gap=cadence_gap,
+                        base_q=self.parameters.process_noise, base_r=self.parameters.measurement_noise_px2,
+                        selected_q=None if processed is None else processed.parameters.process_noise,
+                        selected_r=None if processed is None else processed.parameters.measurement_noise_px2)
+                    if delay_bypassed:
+                        trace.freeze("processing_delay_bypass", event.sequence)
                 with self._lock:
                     self._latency_ns.append(max(0, int((perf_counter() - event.timestamp_s) * 1e9)))
                     self._worker_busy = False
@@ -711,6 +866,13 @@ class MouseIoRuntime:
 
 def _mean(values, divisor: float):
     return (sum(values) / len(values) / divisor) if values else None
+
+
+def _motion_requires_raw(previous, raw, candidate):
+    """Reject a gap extrapolation that reverses or exceeds observed travel."""
+    rx, ry = raw[0] - previous[0], raw[1] - previous[1]
+    dx, dy = candidate[0] - previous[0], candidate[1] - previous[1]
+    return dx * rx + dy * ry < 0 or dx * dx + dy * dy > rx * rx + ry * ry
 
 
 def _round_coordinate(value: float) -> int:

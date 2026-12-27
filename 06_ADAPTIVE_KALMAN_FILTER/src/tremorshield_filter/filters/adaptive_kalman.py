@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from time import perf_counter_ns
 from typing import Optional, Tuple
 
 import numpy as np
@@ -157,7 +158,7 @@ class AdaptiveKalmanFilter:
         self._q_scale = 1.0
         self._last_snapshot = None
 
-    def update(self, sample: MouseSample, parameters: FilterParameters) -> FilterResult:
+    def update(self, sample: MouseSample, parameters: FilterParameters, *, timing_details=None) -> FilterResult:
         if not isinstance(sample, MouseSample):
             raise ValidationError("sample must be a MouseSample.")
         if not isinstance(parameters, FilterParameters):
@@ -182,7 +183,12 @@ class AdaptiveKalmanFilter:
             raise ValidationError(f"sample interval {dt:g}s is below min_dt_s={parameters.min_dt_s:g}s.")
 
         try:
-            result_state, result_covariance, residual, gain, q_base = self._step(sample, parameters, dt)
+            if timing_details is None:
+                step = self._step(sample, parameters, dt)
+            else:
+                step = self._step(sample, parameters, dt, timing_details)
+            result_state, result_covariance, residual, gain, q_base = step
+            adaptation_start = perf_counter_ns() if timing_details is not None else None
             q_candidate = self._q_scale * q_base
             # Eq. (32): Q_k = Omega Q_{k-1} + (1-Omega) K_k mu_k mu_k' K_k'.
             # The candidate is projected to a scalar scale of the CV Q(dt)
@@ -216,6 +222,8 @@ class AdaptiveKalmanFilter:
                 process_covariance_min_eigenvalue=float(np.linalg.eigvalsh(process_covariance).min()),
                 measurement_covariance_min_eigenvalue=float(np.linalg.eigvalsh(self._r_covariance).min()),
             )
+            if timing_details is not None:
+                timing_details['process_adaptation_and_snapshot_ms'] = (perf_counter_ns() - adaptation_start) / 1e6
         except (NumericalStabilityError, np.linalg.LinAlgError, FloatingPointError) as exc:
             self.reset(DiscontinuityReason.NUMERICAL_FAILURE)
             if isinstance(exc, NumericalStabilityError):
@@ -274,7 +282,8 @@ class AdaptiveKalmanFilter:
             reset_reason=reset_reason,
         )
 
-    def _step(self, sample, parameters, dt):
+    def _step(self, sample, parameters, dt, timing_details=None):
+        stage_start = perf_counter_ns() if timing_details is not None else None
         assert self._state is not None and self._covariance is not None
         assert self._r_covariance is not None
         assert self._previous_base_r is not None
@@ -294,6 +303,8 @@ class AdaptiveKalmanFilter:
         q_used = self._q_scale * q_base
         predicted_state = transition @ self._state
         predicted_covariance = transition @ self._covariance @ transition.T + q_used
+        if timing_details is not None:
+            stage_start = _timing_mark(timing_details, 'prediction_and_covariance_ms', stage_start)
         measurement = np.array([sample.x_px, sample.y_px], dtype=float)
         innovation = measurement - StandardKalmanFilter.H @ predicted_state
         innovation_norm = float(np.linalg.norm(innovation))
@@ -303,6 +314,8 @@ class AdaptiveKalmanFilter:
         # Paper Eq. (21), vectorized with Euclidean innovation magnitude and
         # RMS per-axis measurement sigma: Omega=1 if eps<=sigma, else sigma/eps.
         omega = 1.0 if innovation_norm <= measurement_sigma else measurement_sigma / innovation_norm
+        if timing_details is not None:
+            stage_start = _timing_mark(timing_details, 'innovation_ms', stage_start)
 
         previous_observation_covariance = (
             StandardKalmanFilter.H
@@ -318,8 +331,12 @@ class AdaptiveKalmanFilter:
             self.config.covariance_tolerance,
             "adapted measurement covariance",
         )
+        if timing_details is not None:
+            stage_start = _timing_mark(timing_details, 'measurement_covariance_ms', stage_start)
         innovation_covariance = StandardKalmanFilter.H @ predicted_covariance @ StandardKalmanFilter.H.T + r_new
         gain = np.linalg.solve(innovation_covariance, StandardKalmanFilter.H @ predicted_covariance).T
+        if timing_details is not None:
+            stage_start = _timing_mark(timing_details, 'gain_solve_ms', stage_start)
         corrected_state = predicted_state + gain @ innovation
         residual_map = self.I - gain @ StandardKalmanFilter.H
         corrected_covariance = (
@@ -330,6 +347,8 @@ class AdaptiveKalmanFilter:
             raise NumericalStabilityError("RSA-KF corrected state or gain is nonfinite.")
         corrected_covariance = (corrected_covariance + corrected_covariance.T) * 0.5
         posterior_residual = measurement - StandardKalmanFilter.H @ corrected_state
+        if timing_details is not None:
+            stage_start = _timing_mark(timing_details, 'state_correction_and_validation_ms', stage_start)
         self._r_covariance = r_new
         self._previous_base_r = parameters.measurement_noise_px2
         self._last_snapshot = AdaptationSnapshot(
@@ -343,6 +362,8 @@ class AdaptiveKalmanFilter:
             process_covariance_min_eigenvalue=float(np.linalg.eigvalsh(q_used).min()),
             measurement_covariance_min_eigenvalue=float(np.linalg.eigvalsh(r_new).min()),
         )
+        if timing_details is not None:
+            _timing_mark(timing_details, 'measurement_snapshot_ms', stage_start)
         return corrected_state, corrected_covariance, posterior_residual, gain, q_base
 
     def _validate_covariance(self, matrix, shape, name):
@@ -355,6 +376,12 @@ class AdaptiveKalmanFilter:
         minimum = float(np.linalg.eigvalsh(matrix).min())
         if minimum < -tolerance:
             raise NumericalStabilityError(f"{name} is not positive semidefinite (min eigenvalue {minimum:g}).")
+
+
+def _timing_mark(timings, name, started):
+    now = perf_counter_ns()
+    timings[name] = (now - started) / 1e6
+    return now
 
 
 def _process_covariance(process_noise: float, dt: float) -> np.ndarray:

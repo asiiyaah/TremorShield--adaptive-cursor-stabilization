@@ -520,7 +520,11 @@ class Win32CursorOutput:
     def move_filtered_to(self, x_px: int, y_px: int, raw_x: int, raw_y: int) -> None:
         self._move_to(x_px, y_px, raw=(raw_x, raw_y))
 
-    def _move_to(self, x_px: int, y_px: int, raw=None) -> None:
+    def move_filtered_timed(self, x_px, y_px, raw_x, raw_y, timings):
+        self._move_to(x_px, y_px, raw=(raw_x, raw_y), timings=timings)
+
+    def _move_to(self, x_px: int, y_px: int, raw=None, timings=None) -> None:
+        started = perf_counter_ns() if timings is not None else None
         previous = _enter_per_monitor_v2(self._set_thread_dpi)
         try:
             topology = self.display_cache.snapshot if self.display_cache else None
@@ -541,7 +545,12 @@ class Win32CursorOutput:
                 self.display_cache.invalidate()
                 raise DisplayGeometryUnavailable("Monitor layout changed before output.")
             x_abs, y_abs = screen_to_virtual_absolute(x_px, y_px, desktop)
+            if timings is not None:
+                timings["coordinate_validation_ms"] = (perf_counter_ns() - started) / 1e6
+                started = perf_counter_ns()
             self._send(x_abs, y_abs, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK)
+            if timings is not None:
+                timings["send_input_ms"] = (perf_counter_ns() - started) / 1e6
         finally:
             if previous:
                 self._set_thread_dpi(previous)

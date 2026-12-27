@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from time import perf_counter_ns
 from typing import Optional
 
 from .analysis import MotionAnalyzer
@@ -58,6 +59,11 @@ class ContextAwareAdaptiveFilter:
         self.context_provider.reset()
         self.last_context_status = "reset"
 
+    def resynchronize_motion(self, reason: DiscontinuityReason = DiscontinuityReason.MANUAL_RESET) -> None:
+        """Restart motion state after an output discontinuity without clearing ML context."""
+        self._analyzer.reset(reason)
+        self.filter.reset(reason)
+
     @property
     def personalized_parameters(self) -> Optional[PersonalizedParameters]:
         return self._personalized_parameters
@@ -96,7 +102,23 @@ class ContextAwareAdaptiveFilter:
         )
         self.reset()
 
-    def update(self, sample: MouseSample, parameters: FilterParameters) -> FilterResult:
+    def update_timed(self, sample, parameters, timings):
+        """Record stage wall times for runtime diagnostics without changing filter state."""
+        return self.update(sample, parameters, timings=timings)
+
+    def update_detailed(self, sample, parameters, timings, kalman_details):
+        return self.update(sample, parameters, timings=timings, kalman_details=kalman_details)
+
+    def update(self, sample: MouseSample, parameters: FilterParameters, *, timings=None, kalman_details=None) -> FilterResult:
+        stage_start = perf_counter_ns() if timings is not None else None
+
+        def mark(name):
+            nonlocal stage_start
+            if timings is not None:
+                now = perf_counter_ns()
+                timings[name] = (now - stage_start) / 1e6
+                stage_start = now
+
         if not isinstance(sample, MouseSample):
             raise ValidationError("sample must be a MouseSample.")
         if not isinstance(parameters, FilterParameters):
@@ -105,6 +127,7 @@ class ContextAwareAdaptiveFilter:
         metrics = self._analyzer.update(
             sample, min_dt_s=parameters.min_dt_s, max_dt_s=parameters.max_dt_s
         )
+        mark("motion_analysis_ms")
         reset_reason = self._analyzer.last_reset_reason
         if reset_reason == DiscontinuityReason.TIMESTAMP_GAP:
             # Motion state restarts, but a context prediction already consumed
@@ -123,6 +146,7 @@ class ContextAwareAdaptiveFilter:
         except ValidationError:
             context = None
             self.last_context_status = "invalid"
+        mark("context_and_reset_ms")
 
         policy_base = parameters
         if self._personalized_parameters is not None:
@@ -138,7 +162,12 @@ class ContextAwareAdaptiveFilter:
             if context is None and self.last_context_status in {"invalid", "expired", "missing"}
             else context_decision.context_status
         )
-        result = self.filter.update(sample, selected)
+        mark("parameter_policy_ms")
+        if kalman_details is None:
+            result = self.filter.update(sample, selected)
+        else:
+            result = self.filter.update(sample, selected, timing_details=kalman_details)
+        mark("kalman_update_ms")
         return replace(
             result,
             interaction_label=context_decision.context_label,

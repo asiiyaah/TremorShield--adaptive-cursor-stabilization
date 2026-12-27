@@ -53,6 +53,7 @@ class ContextIntegrationTests(unittest.TestCase):
         self.assertTrue(wait_for(lambda: self.bridge.status.state == "unavailable"))
         self.pipeline = DesktopFilterPipeline("context_aware", context_provider=self.bridge)
         self.seq = 0
+        self.last_sample_time = None
 
     def tearDown(self):
         self.assertTrue(self.bridge.stop(3))
@@ -65,6 +66,11 @@ class ContextIntegrationTests(unittest.TestCase):
     def update(self):
         self.seq += 1
         now = perf_counter()
+        if self.last_sample_time is not None:
+            while now - self.last_sample_time < DEFAULT_FILTER_PARAMETERS.min_dt_s:
+                sleep(DEFAULT_FILTER_PARAMETERS.min_dt_s)
+                now = perf_counter()
+        self.last_sample_time = now
         return self.pipeline.update(MouseSample(now, 10, 10, self.seq), DEFAULT_FILTER_PARAMETERS)
 
     def test_all_labels_reach_existing_policy_and_expire(self):
@@ -151,6 +157,14 @@ class ContextIntegrationTests(unittest.TestCase):
         for thread in threads: thread.join()
         self.assertFalse(errors)
         self.assertEqual(self.update().interaction_source, "fallback")
+
+    def test_motion_resynchronization_preserves_live_context(self):
+        self.publish("navigation", 1)
+        self.update()
+        context = self.bridge.latest(perf_counter())
+        self.pipeline.resynchronize_motion()
+        self.assertEqual(self.bridge.latest(perf_counter()), context)
+        self.assertEqual(self.update().interaction_source, "ml")
 
     def test_inference_failure_falls_back_without_stopping_filter(self):
         self.publish("dragging", 1)

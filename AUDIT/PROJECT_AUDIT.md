@@ -930,3 +930,194 @@ available 1366 by 768 single-monitor desktop at 96 DPI. Simulated tests cover
 other resolutions, negative origins, gaps, scaling metadata, layout changes,
 rapid movement, button sequences and ML context. Native interactive testing
 of the corrected pipeline, mixed DPI and multiple monitors remains pending.
+
+
+## Phase 4.1 directional movement investigation
+
+The native log at 13:27 recorded 548 invalid raw positions and 154 coordinate
+fallbacks, with zero output failures and ML disabled. It contains no velocity
+or per-event trace, so the exact cause of the reported native motion remains
+unconfirmed.
+
+Replay of the actual a02810a runtime showed that subminimum intervals could
+inject the latest raw point while the Kalman state remained at an older point.
+The next filtered output could move backwards. A 30-event, 0.4 ms interval
+replay produced 9 opposite-axis steps and a 450 px output path for 58 px of
+raw travel. The corrected runtime holds output for subminimum events, retaining
+the actual elapsed time since the last filter update. The same replay produced
+0 opposite-axis steps and a 10 px path. Its mean raw deviation increased from
+7.13 to 23.40 px, so responsiveness needs native review.
+
+Filtered-position fallback now uses the matching event's raw position and
+resynchronizes motion state on the next update. Motion resynchronization
+preserves the live context provider and policy. Existing boundary checks,
+filter equations and Balanced Q=600, R=4 remain unchanged.
+
+Replay through b834a1c matched the corrected runtime for slow, rapid,
+vertical, diagonal, reversal and stop/start sequences at normal intervals.
+Both had 5 opposite-axis steps during the reversal. Baseline bypassed on
+subminimum and repeated timestamps and invalid coordinates. The corrected
+runtime retains boundary protection and still bypasses on repeated timestamps.
+Replay uses synthetic absolute positions and relaxed wall-clock limits, so it
+does not reproduce the Windows cursor feedback loop or establish native
+responsiveness. Run scripts/compare_runtime_motion.py with --baseline b834a1c
+or --baseline a02810a for per-case metrics.
+
+An opt-in bounded trace is available through TREMORSHIELD_MOTION_TRACE_PATH.
+It retains up to 16384 hook and worker records in memory and writes a new
+JSONL file on clean runtime shutdown. It records raw positions, timestamps,
+injection flags, displacement, elapsed and effective intervals, prior-state
+prediction, velocity, filtered and final output positions, decisions, resets
+and Q/R. Coalesced moves have hook records only. The trace contains pointer
+coordinates and should be kept private. Native integrated movement remains
+unverified. Begin with normal movement, ML disabled and Balanced smoothing.
+
+Automated validation passed 151 filter tests and 30 focused desktop/ML tests.
+No native cursor injection was used in automated tests.
+
+
+## Phase 4.1 native directional trace investigation
+
+The saved 13:41 trace contains 4,122 worker records. The log reports one
+processing_delay_bypass at 13:42:04.573, with zero output failures, stale
+samples or queue overflows. The existing wall-time limit is 25 ms. The old
+trace did not record processing duration or thread CPU time, so the source
+of that delay cannot be determined from this capture.
+
+A concrete excursion occurred at sequence 7354. The previous injected point
+was (840,312), the raw point was (839,312), and the filtered output was
+(1208,230). The interval was 148.35 ms and the previous velocity was about
+(4510,-967) pixels per second. This is below the existing 200 ms gap reset
+limit. Extrapolation retained motion across a pause and produced a large
+opposing movement. The trace had no subminimum worker intervals or
+subminimum-hold decisions. Ten boundary fallbacks were recorded. Balanced
+Q=600 and R=4 were unchanged.
+
+Across consecutive recorded outputs, the median raw displacement from the
+previous injected position was 9.06 px and the median output step was 3.61 px.
+These hook positions are desktop coordinates, not independent physical
+device deltas. The median projected gain was 0.26. Some direction-opposed
+steps occurred, including the 377 px excursion above. The earlier 10/58 px
+synthetic result is consistent with possible suppression but is not a native
+measurement. Idle gaps can change the filter's behavior without proving a
+specific physical mouse lift.
+
+The runtime now detects a gap longer than twice the median of up to 32 recent
+worker intervals, after at least three intervals. If the rounded output moves
+against the raw displacement or farther than that displacement, it uses the
+validated raw sample and resynchronizes motion state on the next update.
+This targets discontinuous extrapolation after a missed cadence interval.
+The cadence window and guard can affect responsiveness and require native
+verification. Existing filter mathematics, Q/R, display bounds and the
+25 ms safety bypass remain unchanged.
+
+Future opt-in traces include processing wall time and thread CPU time.
+A delay warning records wall time even without tracing. CPU time is collected
+only with tracing enabled. Native verification of the correction remains
+pending. Automated checks passed 152 filter tests and 30 focused desktop/ML
+tests without native cursor injection.
+
+### Phase 4.1 processing-delay investigation
+
+The latest log records sequence 8372 at 13:58:30 with 46.079 ms wall
+time and 31.25 ms reported thread CPU time. The 25 ms processing guard
+entered bypass. Queue depth, overflows, stale samples and output failures
+were zero in the following health transition. The guarded interval covers
+motion resynchronization and the pipeline update, excluding queue wait and
+cursor output. Windows thread CPU time has coarse granularity, so the
+reported CPU value cannot precisely apportion this single interval.
+
+The latest saved motion trace found was the earlier 13:41 session. No saved
+trace for the 13:57 session was available. Its per-stage cause remains
+unverified. A local 4,000-update desktop-pipeline replay measured median
+1.077 ms, p95 2.415 ms and p99 3.570 ms wall time. Kalman update was the
+largest stage, with median 1.001 ms. This replay did not reproduce the
+native 46 ms event and does not establish its cause.
+
+Slow warnings now include stage wall times and queue wait. Opt-in traces
+also record output-gate wait, coordinate validation and SendInput timing
+when supported by the native adapter. Trace metadata reports record time
+and lock wait. Queue wait and output timings are outside the existing
+processing guard. Wall times can include scheduling delays. The filter
+mathematics, Q/R, motion resynchronization and safety thresholds remain
+unchanged. No native performance fix is verified yet.
+
+Verification passed 153 filter tests and 28 focused desktop tests (3 skipped).
+Full desktop discovery was interrupted after it did not finish. The focused
+context test now respects the existing minimum sample interval.
+
+### Phase 4.1 native timing follow-up
+
+At 14:11:26 the processing guard bypassed at sequence 7159. The
+47.317 ms wall interval exceeded the 25 ms limit. Kalman update took
+47.068 ms, motion reset 0.008 ms, motion analysis 0.026 ms, context/reset
+0.008 ms and policy 0.035 ms. Queue wait was 0.118 ms outside the guard.
+Reported thread CPU was 31.25 ms, a coarse Windows measurement.
+The log does not resolve individual numerical operations, scheduling or
+internal library lock waits. No specific optimization is justified yet.
+
+The latest saved file belongs to the preceding session. Its bounded ring
+contained 15946 hook records and 439 boundary records, with no worker
+timing records. The 14:11 session had not logged a trace save at inspection.
+Earlier spikes in that session cannot be established from the available file.
+
+Opt-in capture now freezes its ring on a processing-delay bypass, retaining
+the failing worker record and preceding events until shutdown. The normal
+25 ms guard and all filter mathematics and output protections remain intact.
+This fixes evidence retention and does not establish a processing fix.
+
+Verification passed 154 filter tests and 9 focused context tests (1 skipped).
+Native validation of the trace retention change remains pending.
+
+### Phase 4.1 latency investigation and benchmark
+
+The native 14:11 bypass is localized to the Kalman wall interval. Its exact
+CPU, scheduling and lock contributions remain unverified. The worker runs
+NumPy operations on small matrices with repeated covariance checks and
+allocations. The hook, geometry refresh, Qt health timer and trace writer
+provide other potential sources of interference. No filter operation was
+removed or changed. The 25 ms guard remains active.
+
+Run ` .venv\Scripts\python.exe -B scripts/benchmark_runtime_latency.py --count 10000 `
+from the repository. Each case runs in a fresh process with the requested
+BLAS thread count. The portable runtime uses fake input/output, synthetic
+timestamps and a 50 ms Qt health poll for desktop cases. It stops early on
+a safety bypass. Wall measurements cover filter/pipeline update calls,
+not end-to-end physical mouse latency. These runs are not randomized or
+repeated under controlled system load. Percentiles are empirical.
+
+| Case | n | median | p95 | p99 | p99.9 | max | >25 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Isolated, BLAS 1 | 10000 | 1.153 | 2.976 | 4.832 | 8.410 | 15.981 | 0 |
+| Pipeline, BLAS 1 | 10000 | 1.253 | 4.081 | 9.417 | 66.161 | 116.245 | 36 |
+| Runtime, BLAS 1 | 594 | 1.303 | 4.036 | 6.625 | 20.516 | 25.922 | 1 |
+| Runtime trace, BLAS 1 | 10000 | 1.305 | 2.974 | 4.363 | 7.810 | 20.917 | 0 |
+| Qt runtime, BLAS 1 | 10000 | 1.387 | 2.992 | 3.918 | 5.997 | 22.384 | 0 |
+| Qt runtime trace, BLAS 1 (earlier instrumentation) | 9161 | 1.316 | 2.721 | 3.618 | 6.035 | 35.857 | 1 |
+| Qt runtime probe, BLAS 1 | 10000 | 1.317 | 2.580 | 3.406 | 5.298 | 14.497 | 0 |
+| Qt runtime probe, BLAS 4 | 10000 | 1.327 | 2.841 | 3.606 | 5.434 | 8.381 | 0 |
+| Qt runtime trace, BLAS 1 (detailed timing) | 10000 | 1.329 | 2.715 | 3.539 | 5.207 | 17.088 | 0 |
+| Qt runtime, BLAS 1 (repeat) | 8273 | 1.304 | 2.594 | 3.484 | 6.005 | 45.794 | 1 |
+| Qt runtime trace/probe, BLAS 1 (detailed timing) | 5939 | 1.364 | 2.927 | 3.950 | 7.776 | 43.748 | 1 |
+
+Times are ms. The initial trace cases preceded operation-level instrumentation.
+OpenBLAS 0.3.34.106.0 was used. No consistent threading advantage or trace
+causality was established. The probe caught a 19.607 ms event overlapping
+17.240 ms of process GC. A separate 43.748 ms event had no observed GC
+overlap and 7.64 million thread cycles versus a 2.73 million median.
+GC overlap does not alone establish that the worker was blocked by GC.
+
+Opt-in native traces now include Kalman prediction/covariance, innovation,
+measurement covariance, gain solve, correction/validation and snapshot times.
+They also collect Windows thread cycles and process GC overlap for slow
+updates. Cycle counts cannot be converted to elapsed time. Windows thread
+CPU time is coarse in this environment, and high-resolution wall time
+includes preemption. GC callback overlap is process-wide. No permanent
+BLAS, GC or scheduler settings were changed.
+
+WPR is present and was not recording at inspection. A short, authorized
+ETW CPU capture with WPA CPU Usage (Precise) and sampled stacks can identify
+running, ready and waiting intervals. ETW may contain process and path
+information. It was not recorded during this investigation. References
+https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-querythreadcycletime
+https://learn.microsoft.com/en-us/windows-hardware/test/wpt/cpu-analysis

@@ -751,3 +751,112 @@ available 1366 by 768 single-monitor desktop at 96 DPI. Simulated tests cover
 other resolutions, negative origins, gaps, scaling metadata, layout changes,
 rapid movement, button sequences and ML context. Native interactive testing
 of the corrected pipeline, mixed DPI and multiple monitors remains pending.
+
+
+## Phase 4.1 directional movement investigation
+
+The native log at 13:27 recorded 548 invalid raw positions and 154 coordinate
+fallbacks, with zero output failures and ML disabled. It contains no velocity
+or per-event trace, so the exact cause of the reported native motion remains
+unconfirmed.
+
+Replay of the actual a02810a runtime showed that subminimum intervals could
+inject the latest raw point while the Kalman state remained at an older point.
+The next filtered output could move backwards. A 30-event, 0.4 ms interval
+replay produced 9 opposite-axis steps and a 450 px output path for 58 px of
+raw travel. The corrected runtime holds output for subminimum events, retaining
+the actual elapsed time since the last filter update. The same replay produced
+0 opposite-axis steps and a 10 px path. Its mean raw deviation increased from
+7.13 to 23.40 px, so responsiveness needs native review.
+
+Filtered-position fallback now uses the matching event's raw position and
+resynchronizes motion state on the next update. Motion resynchronization
+preserves the live context provider and policy. Existing boundary checks,
+filter equations and Balanced Q=600, R=4 remain unchanged.
+
+Replay through b834a1c matched the corrected runtime for slow, rapid,
+vertical, diagonal, reversal and stop/start sequences at normal intervals.
+Both had 5 opposite-axis steps during the reversal. Baseline bypassed on
+subminimum and repeated timestamps and invalid coordinates. The corrected
+runtime retains boundary protection and still bypasses on repeated timestamps.
+Replay uses synthetic absolute positions and relaxed wall-clock limits, so it
+does not reproduce the Windows cursor feedback loop or establish native
+responsiveness. Run scripts/compare_runtime_motion.py with --baseline b834a1c
+or --baseline a02810a for per-case metrics.
+
+An opt-in bounded trace is available through TREMORSHIELD_MOTION_TRACE_PATH.
+It retains up to 16384 hook and worker records in memory and writes a new
+JSONL file on clean runtime shutdown. It records raw positions, timestamps,
+injection flags, displacement, elapsed and effective intervals, prior-state
+prediction, velocity, filtered and final output positions, decisions, resets
+and Q/R. Coalesced moves have hook records only. The trace contains pointer
+coordinates and should be kept private. Native integrated movement remains
+unverified. Begin with normal movement, ML disabled and Balanced smoothing.
+
+Automated validation passed 151 filter tests and 30 focused desktop/ML tests.
+No native cursor injection was used in automated tests.
+
+
+## Phase 4.1 native directional trace investigation
+
+The saved 13:41 trace contains 4,122 worker records. The log reports one
+processing_delay_bypass at 13:42:04.573, with zero output failures, stale
+samples or queue overflows. The existing wall-time limit is 25 ms. The old
+trace did not record processing duration or thread CPU time, so the source
+of that delay cannot be determined from this capture.
+
+A concrete excursion occurred at sequence 7354. The previous injected point
+was (840,312), the raw point was (839,312), and the filtered output was
+(1208,230). The interval was 148.35 ms and the previous velocity was about
+(4510,-967) pixels per second. This is below the existing 200 ms gap reset
+limit. Extrapolation retained motion across a pause and produced a large
+opposing movement. The trace had no subminimum worker intervals or
+subminimum-hold decisions. Ten boundary fallbacks were recorded. Balanced
+Q=600 and R=4 were unchanged.
+
+Across consecutive recorded outputs, the median raw displacement from the
+previous injected position was 9.06 px and the median output step was 3.61 px.
+These hook positions are desktop coordinates, not independent physical
+device deltas. The median projected gain was 0.26. Some direction-opposed
+steps occurred, including the 377 px excursion above. The earlier 10/58 px
+synthetic result is consistent with possible suppression but is not a native
+measurement. Idle gaps can change the filter's behavior without proving a
+specific physical mouse lift.
+
+The runtime now detects a gap longer than twice the median of up to 32 recent
+worker intervals, after at least three intervals. If the rounded output moves
+against the raw displacement or farther than that displacement, it uses the
+validated raw sample and resynchronizes motion state on the next update.
+This targets discontinuous extrapolation after a missed cadence interval.
+The cadence window and guard can affect responsiveness and require native
+verification. Existing filter mathematics, Q/R, display bounds and the
+25 ms safety bypass remain unchanged.
+
+Future opt-in traces include processing wall time and thread CPU time.
+A delay warning records wall time even without tracing. CPU time is collected
+only with tracing enabled. Native verification of the correction remains
+pending. Automated checks passed 152 filter tests and 30 focused desktop/ML
+tests without native cursor injection.
+
+### Phase 4.1 timing follow-up
+
+The latest native bypass was caused by the 25 ms processing guard. The
+46.079 ms interval was not captured with per-stage timings. Instrumentation
+now separates motion analysis, context/reset, policy and Kalman wall time,
+with queue wait and opt-in output timings recorded separately. See
+PROJECT_AUDIT.md for evidence and limitations. Native retesting remains pending.
+
+Verification passed 153 filter tests and 28 focused desktop tests (3 skipped).
+Full desktop discovery was interrupted after it did not finish. The focused
+context test now respects the existing minimum sample interval.
+
+### Phase 4.1 timing follow-up
+
+The native bypass was localized to the Kalman update wall interval. The
+individual operation and scheduling contribution remain unverified. Trace
+retention now freezes at a processing-delay bypass. See PROJECT_AUDIT.md.
+
+### Phase 4.1 latency follow-up
+
+Benchmarks and optional operation-level timing were added. Native CPU versus
+scheduling attribution remains pending. See PROJECT_AUDIT.md for results.

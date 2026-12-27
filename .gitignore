@@ -23,3 +23,8 @@ venv/
 /.python-runtimes/
 /.venv-validation/
 /.venv-before-ml-alignment/
+
+/native_normal_test.txt
+/native_tremor_test.txt
+
+/native_phase4_test.txt

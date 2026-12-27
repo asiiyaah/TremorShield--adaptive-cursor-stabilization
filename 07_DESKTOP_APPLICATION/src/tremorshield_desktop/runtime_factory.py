@@ -90,10 +90,26 @@ class DesktopFilterPipeline:
         return EmaFilter()
 
     def update(self, sample: MouseSample, parameters: FilterParameters):
+        return self._update(sample, parameters)
+
+    def update_timed(self, sample, parameters, timings):
+        return self._update(sample, parameters, timings)
+
+    def update_detailed(self, sample, parameters, timings, kalman_details):
+        return self._update(sample, parameters, timings, kalman_details)
+
+    def _update(self, sample, parameters, timings=None, kalman_details=None):
         effective = parameters
         if self._personalized is not None and self.mode != "context_aware":
             effective = self._personalized.filter_parameters(parameters)
-        result = self._filter.update(sample, effective)
+        timed_update = getattr(self._filter, "update_timed", None)
+        detailed_update = getattr(self._filter, "update_detailed", None)
+        if kalman_details is not None and callable(detailed_update):
+            result = detailed_update(sample, effective, timings, kalman_details)
+        elif timings is not None and callable(timed_update):
+            result = timed_update(sample, effective, timings)
+        else:
+            result = self._filter.update(sample, effective)
         self.last_context_source = result.interaction_source or "fallback"
         if self.mode == "context_aware":
             self.last_context_decision = (
@@ -105,6 +121,18 @@ class DesktopFilterPipeline:
 
     def reset(self, reason: DiscontinuityReason = DiscontinuityReason.MANUAL_RESET) -> None:
         self._filter.reset(reason)
+
+    def motion_debug_state(self):
+        """Copy the existing state only when an opt-in trace requests it."""
+        filt = self._filter.filter if self.mode == "context_aware" else self._filter
+        state = getattr(filt, "state", None)
+        return None if state is None else tuple(map(float, state))
+
+    def resynchronize_motion(self):
+        if self.mode == "context_aware":
+            self._filter.resynchronize_motion()
+        else:
+            self._filter.reset()
 
     def apply_profile(self, loaded: ProfileLoadResult) -> None:
         if not isinstance(loaded, ProfileLoadResult) or loaded.status != "loaded" or loaded.profile is None:
@@ -128,6 +156,11 @@ def create_default_runtime(settings: AppSettings | None = None, *, raw_event_sin
     from tremorshield_filter.windows_io.win32 import create_win32_runtime
 
     settings = settings or AppSettings()
+    import os
+    trace = None
+    if trace_path := os.environ.get("TREMORSHIELD_MOTION_TRACE_PATH"):
+        from tremorshield_filter.windows_io.motion_trace import MotionTrace
+        trace = MotionTrace(trace_path)
     bridge = None
     if ml_manager is not None:
         from .services.live_context import LiveContextBridge, ContextRuntime
@@ -140,5 +173,6 @@ def create_default_runtime(settings: AppSettings | None = None, *, raw_event_sin
         parameters_for_settings(settings),
         hotkey_enabled=False,
         raw_event_sink=bridge if bridge is not None else raw_event_sink,
+        motion_trace=trace,
     )
     return ContextRuntime(runtime, bridge) if bridge is not None else runtime
