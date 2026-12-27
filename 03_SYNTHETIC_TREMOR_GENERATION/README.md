@@ -19,3 +19,9 @@ The complete PowerShell sequence is in the repository root README. Use `-B`, pas
 ### Boundary-safe experimental generation — 2026-12-17
 
 The new experimental run `data/runs/run_20261217_boundary_safe_retry1/` uses direction-preserving common-factor attenuation for synthetic tremor vectors that would leave `[0,1]`. It was generated separately from the historical `run_20261216/` output. All 670 previously out-of-range tremor rows were corrected (510 train, 160 test); zero clean observations changed and zero ground-truth or observed normalized coordinates remain out of bounds. The run manifest now hashes the input, source files and all output files, and records configuration, validation and dirty-worktree state. Do not treat the run as a promoted or provenance-complete canonical dataset. See [`docs/ML_REMEDIATION_AND_DESKTOP_COMPATIBILITY_AUDIT.md`](../docs/ML_REMEDIATION_AND_DESKTOP_COMPATIBILITY_AUDIT.md).
+
+
+The CLI scripts are run_pipeline.py and add_idle_rows.py under scripts/.
+
+
+The src/ package contains anonymization, configuration, loading, feature, injection, output, pipeline, splitting, tremor-model and validation modules.

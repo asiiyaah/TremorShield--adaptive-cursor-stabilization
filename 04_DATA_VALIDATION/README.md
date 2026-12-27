@@ -74,3 +74,5 @@ The runner writes `trial_level_validation.csv`, `frequency_validation.csv`, `amp
 The active methodology reports internal frequency, amplitude, clean-preservation, event-preservation, spatial, and boundary checks. Human-reference comparisons are not yet integrated; suitable digitized tablet trajectories or public tremor recordings may be considered later after their timing, task and coordinate contracts are documented. No clinical claim follows.
 
 Full results, evidence categories, and limitations: `docs/VALIDATION_RESULTS_REPORT.md`. Reproducible methods: `docs/VALIDATION_METHODOLOGY.md`. Execution history: `docs/VALIDATION_EXECUTION_LOG.md`.
+
+The CLI is in scripts/run_validation.py. Shared configuration and the Phase 03 transverse-normal helper are bridged through src/config.py and src/_generation_bridge.py. Use a new output directory for each run.

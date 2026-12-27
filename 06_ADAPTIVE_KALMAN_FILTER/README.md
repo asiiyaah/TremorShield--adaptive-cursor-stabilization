@@ -19,3 +19,9 @@ Run portable Phase 06 tests from repository root with the shared environment:
 python -B -m unittest discover -s 06_ADAPTIVE_KALMAN_FILTER/tests -v
 
 The portable Windows tests use mocks. Native test at tests_windows/test_win32_native.py is opt-in and installs a passive hook; it was not run for this audit. Do not infer native input/output behavior from mocks.
+
+
+configuration/ is currently a scaffold; runtime settings live in the desktop settings and filter configuration code.
+
+
+integration/ is currently a scaffold; live integration is in the desktop services and filter policy modules.
