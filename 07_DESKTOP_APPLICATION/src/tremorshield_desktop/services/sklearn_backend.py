@@ -8,6 +8,7 @@ import json
 import math
 from pathlib import Path
 import platform
+import warnings
 
 from .ml_contract import (
     CANONICAL_CLASS_LABELS, FEATURE_COLUMNS_V1, FeatureVector, InferencePrediction,
@@ -76,12 +77,33 @@ def canonical_label(value):
     return label
 
 
+def prediction_warning_context():
+    """Keep an empty warning filter list from confusing sklearn's parallel wrapper."""
+    if warnings.filters:
+        return nullcontext()
+    return _nonempty_warning_context()
+
+
+def _nonempty_warning_context():
+    from contextlib import contextmanager
+
+    @contextmanager
+    def context():
+        with warnings.catch_warnings():
+            warnings.simplefilter("always")
+            yield
+    return context()
+
+
 class SklearnPipelineBackend:
     """Load only manager-verified, release-approved pipelines on the inference worker."""
-    def __init__(self, manager, *, ttl_s=0.5):
+    def __init__(self, manager, *, ttl_s=0.5, forest_jobs=1):
         if not math.isfinite(ttl_s) or ttl_s <= 0:
             raise ValueError("ttl_s must be positive and finite.")
         self.manager = manager
+        if forest_jobs not in (None, 1, 2, 4):
+            raise ValueError("Unsupported experimental forest worker count.")
+        self.forest_jobs = forest_jobs
         self.ttl_s = ttl_s
         self._pipeline = None
         self._bundle = None
@@ -102,6 +124,11 @@ class SklearnPipelineBackend:
             pipeline = joblib.load(bundle.artifact_path)
         with stage("model_compatibility"):
             self._validate_pipeline(pipeline, contract, bundle, Pipeline)
+            from .local_model import LocalRFConfig
+            if isinstance(bundle.deployment, LocalRFConfig) and self.forest_jobs is not None:
+                # Single window inference avoids a new parallel tree workload
+                # inside the already asynchronous worker. Only this loaded copy changes.
+                pipeline.steps[-1][1].set_params(n_jobs=self.forest_jobs)
         self._pipeline, self._bundle, self._contract = pipeline, bundle, contract
         self._sequence = 0
 
@@ -136,7 +163,8 @@ class SklearnPipelineBackend:
         label = None if local_rf else canonical_label(self._pipeline.predict(row)[0])
         confidence = None
         if self._contract.probability:
-            probabilities = self._pipeline.predict_proba(row)[0]
+            with prediction_warning_context():
+                probabilities = self._pipeline.predict_proba(row)[0]
             labels = [canonical_label(c) for c in self._pipeline.classes_]
             # RandomForestClassifier.predict uses the argmax of predict_proba.
             if local_rf:

@@ -651,3 +651,30 @@ The actual-model controlled event test produced four expected predictions
 per context. The focused inference and feature suites passed 48 tests.
 Native live behavior, queue pressure and expiry still require a guided
 Windows run. Phase 4 remains pending.
+
+## Phase 3.4 experimental runtime
+
+Local inference uses one tree worker and submits at most every 200 ms.
+The full held out comparison matched all 54,542 predictions and probabilities.
+A local queue benchmark showed lower latency and fewer replacements than
+the saved parallel setting. Native performance remains to be measured.
+
+The observer derives Idle from one second of physical silence only when
+capture health, cursor position and released button state are confirmed.
+It reports no model confidence for that context. A held button or unknown
+capture state prevents inactivity classification. Predictions from before
+resumption cannot replace the current context.
+
+Run the passive guided diagnostic with one monitor
+
+    .\.venv\Scripts\python.exe .\scripts\experimental_inference.py --experimental-inference --seconds 120 --startup-timeout 60 --guided
+
+Progress goes to stderr and the final JSON goes to stdout. Follow each
+announced activity. The summary includes per activity counts and sampled
+availability, warning and error counts, queue statistics, inactivity entries
+and worker shutdown status. Activity periods describe the instructions
+shown to the operator and do not provide ground truth.
+
+Native validation of the updated diagnostic remains pending. Check the
+shutdown fields, warnings, availability during idle and held button
+behavior. Phase 4 requires separate review.

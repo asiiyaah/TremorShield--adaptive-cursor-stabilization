@@ -725,3 +725,81 @@ Button press and release history represents dragging during movement.
 The focused suites passed 48 tests, including actual-model tests. A broad
 desktop run was stopped during unrelated UI tests and was not completed.
 Native Windows verification remains pending.
+
+## Phase 3.4 runtime findings
+
+The native_normal_test.txt log records 7.486 s readiness and 120.01 s of
+activity. It contains 1,347 sklearn wrapper warnings and one worker timeout.
+The 393 completed predictions included 12 that expired after inference.
+381 were published. The mean latency was 252.90 ms, p95 304.34 ms and
+maximum 4,395.53 ms. The mean published age was 305.66 ms. Counts are
+predictions, not ground truth.
+
+The saved forest uses n_jobs=-1. The installed sklearn forest uses its own
+Parallel and delayed wrappers. Its _FuncWrapper emits the reported warning
+when its captured configuration or warning filter list is empty. Reproducing
+an empty filter list produced the same warning even with the correct
+wrappers. The configuration is populated in this installation. Concurrent
+parallel warning handling can expose an empty list, but the native log does
+not establish which operation emptied it. Local inference now uses one tree
+worker in the loaded copy. If the warning filter list is empty, a scoped
+always filter allows sklearn to propagate a nonempty list without hiding
+warnings. The serialized artifact is unchanged.
+
+The benchmark script ran actual single row inference in a worker with a
+latest-only queue and 100 ms arrivals. Results below are local measurements,
+not native mouse measurements. CPU is process CPU time divided by elapsed
+time, expressed as a percentage of one core.
+
+Jobs | Mean ms | Median ms | P95 ms | Max ms | CPU % | Mean wait ms | Mean age ms | Replaced
+--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---:
+-1 | 292 | 283 | 403 | 459 | 57.8 | 39.4 | 331.5 | 62.5%
+1 | 106 | 99 | 169 | 188 | 56.9 | 31.4 | 137.2 | 10.0%
+2 | 156 | 149 | 200 | 289 | 30.4 | 41.6 | 197.7 | 35.0%
+4 | 145 | 127 | 215 | 236 | 27.3 | 52.0 | 197.3 | 30.0%
+
+At 200 ms arrivals, one worker completed 20 of 20 requests with no
+replacements. Mean, median, p95 and maximum were 69.6, 64.9, 90.7 and
+159.8 ms. CPU was 29.1%, mean wait 0.19 ms and mean age 69.8 ms.
+The live observer now submits at most once per 200 ms. Feature extraction
+still uses the original windows. The 500 ms freshness limit remains in force.
+
+Full held out comparison of the saved setting and one worker passed for
+54,542 rows. Every label matched and the maximum probability difference was
+0.0 in this run. Accuracy was 0.9497635, balanced accuracy 0.9309920 and
+macro F1 0.9425874. Reproduce with
+
+    .\.venv\Scripts\python.exe .\scripts\benchmark_live_forest.py --seconds 4 --cadence 0.2 --jobs 1 --full-evaluation 1
+
+The native run generated 953 windows, replaced 87 in the feature queue
+and submitted 863 requests. 467 pending requests were replaced. The raw
+queue peaked at 15 of 1024. One request expired before inference. Exact
+accounting can also include pending work at shutdown. The new diagnostic
+reports cancellation and separates completed and published activity counts.
+
+Inactivity requires one second of physical silence, twice the 500 ms feature
+window, a recent capture check, matching physical cursor position and all
+mouse buttons released. The probe checks the input desktop and button state.
+Unknown buttons, an unhealthy probe or a held button prevent Idle. The
+context has source inactivity and no model confidence. Physical activity
+clears it and blocks older predictions. A live hook thread and matching
+position cannot prove that Windows has not silently removed a hook, so
+native validation remains necessary.
+
+The log records 15 events outside the half open viewport. It has no positions
+or edge distances, so their cause cannot be determined. The diagnostic now
+counts the affected edges and measures distance outside the frame without
+recording cursor paths. The mapping remains unchanged.
+
+The old shutdown message does not identify which worker timed out. Shutdown
+now cancels pending work, waits within a shared budget and reports feature,
+inference, forward and hook status. Restart is blocked while workers remain
+active or hook removal has failed. In-flight prediction cannot be interrupted
+safely. Simulated blocked-worker and restart tests passed.
+
+The desktop regression suite completed 134 tests with two opt-in tests
+skipped. Stack samples during the long UI run repeatedly showed Qt applying
+the stylesheet in application construction. Tests progressed and completed.
+The final focused run passed 53 tests including actual model checks.
+The filter suite passed 136 tests. Native hook removal and the revised live
+performance still require a manual Windows run. Phase 4 remains pending.

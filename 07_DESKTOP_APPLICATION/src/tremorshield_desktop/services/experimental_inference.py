@@ -4,12 +4,14 @@ from __future__ import annotations
 from threading import Event, Lock, Thread
 from time import perf_counter
 from contextlib import nullcontext
+from dataclasses import replace
 
 from .inference_service import AsyncInferenceService
 from .live_features import LiveFeatureBuffer, LiveFeatureWorker, ViewportFrame
 from .model_manager import ModelManager
 from .prediction_adapter import PredictionAdapter
 from .sklearn_backend import SklearnPipelineBackend
+from .inactivity import InactivityContext, InactivityMonitor, probe_windows_capture
 
 
 class ExperimentalInference:
@@ -18,6 +20,7 @@ class ExperimentalInference:
             raise ValueError("An approved deployment is required.")
         deployment = manager.deployment
         self.metrics = metrics
+        self.inactivity = InactivityMonitor(metrics=metrics)
         self.features = LiveFeatureWorker(LiveFeatureBuffer(frame, browser_double_click=False, metrics=metrics))
         self.predictions = PredictionAdapter(model_version=deployment.model_version,
             feature_schema_version=deployment.feature_schema_version)
@@ -27,6 +30,8 @@ class ExperimentalInference:
         self._stop = Event()
         self._lock = Lock()
         self._thread = None
+        self._last_submitted_end = None
+        self.min_request_interval_s = 0.2
         self.error = None
 
     def start(self, *, allow_download=False):
@@ -47,11 +52,24 @@ class ExperimentalInference:
 
     def offer(self, event):
         # Hook callback only enqueues; never consumes native input.
+        if self.inference.ready:
+            self.inactivity.activity(event)
         if not self._stop.is_set() and self.inference.ready:
             self.features.offer(event)
         elif self.metrics:
             self.metrics.count("raw_events_before_ready_or_stopped")
         return False
+
+    def poll_capture(self, source, *, probe=probe_windows_capture):
+        checked = perf_counter()
+        try:
+            healthy, buttons, position = probe(source)
+            if position is not None:
+                self.features.buffer.frame.normalize(*position)
+        except (OSError, AttributeError, ValueError):
+            healthy, buttons, position = False, None, None
+        self.inactivity.check(healthy=healthy, buttons_down=buttons,
+                              position=position, checked_at=checked)
 
     def _forward(self):
         while not self._stop.wait(0.01):
@@ -62,17 +80,39 @@ class ExperimentalInference:
                 return
             window = self.features.latest()
             if window is not None:
-                self.inference.submit(window.vector)
+                end = window.vector.window_end_s
+                if self._last_submitted_end is not None and end - self._last_submitted_end < self.min_request_interval_s - 1e-6:
+                    if self.metrics: self.metrics.count("requests_skipped_cadence")
+                    continue
+                if self.inference.submit(window.vector):
+                    self._last_submitted_end = end
 
     def snapshot(self):
-        return (self.inference.snapshot, self.predictions.latest(perf_counter()), self.error)
+        now = perf_counter()
+        state = self.inference.snapshot
+        idle = self.inactivity.current(now)
+        if idle is not None:
+            return replace(state, last_confidence=None, last_latency_s=None), idle, self.error
+        if self.inactivity.capture_available(now) is False:
+            return replace(state, last_confidence=None, last_latency_s=None), None, self.error
+        prediction = self.predictions.latest(now)
+        if prediction is not None and not self.inactivity.accepts(prediction.observed_at_s):
+            return replace(state, last_confidence=None, last_latency_s=None), None, self.error
+        return state, prediction, self.error
+
+    def shutdown_status(self):
+        return dict(feature=not self.features.alive,
+                    inference=not self.inference.snapshot.worker_alive,
+                    forward=self._thread is None or not self._thread.is_alive())
 
     def stop(self, timeout_s=2.0):
+        deadline = perf_counter() + max(0, timeout_s)
         self._stop.set()
-        inference_stopped = self.inference.stop(timeout_s)
+        self.features.stop(0)
+        inference_stopped = self.inference.stop(max(0, deadline - perf_counter()))
         if self._thread is not None:
-            self._thread.join(timeout_s)
-        features_stopped = self.features.stop(timeout_s)
+            self._thread.join(max(0, deadline - perf_counter()))
+        features_stopped = self.features.stop(max(0, deadline - perf_counter()))
         return inference_stopped and features_stopped and (self._thread is None or not self._thread.is_alive())
 
 
@@ -86,6 +126,8 @@ class PassiveObservation:
         self._stop = Event()
         self._lock = Lock()
         self._thread = None
+        self._pending_session = None
+        self._hook_shutdown_failed = False
         self._status = ("Stopped", None, None, None, None)
 
     @property
@@ -97,8 +139,12 @@ class PassiveObservation:
             return self._status
 
     def start(self):
-        if self.active:
+        if self.active or self._hook_shutdown_failed:
             return False
+        if self._pending_session is not None:
+            if not self._pending_session.stop(timeout_s=0):
+                return False
+            self._pending_session = None
         self._stop.clear()
         with self._lock:
             self._status = ("Starting", None, None, None, None)
@@ -117,7 +163,6 @@ class PassiveObservation:
         read_geometry = self._geometry_reader or read_windows_geometry
         make_source = self._source_factory or (lambda: Win32MouseInputSource(hotkey_enabled=False))
         source = session = None
-        started = False
         error = None
         try:
             geometry = read_geometry()
@@ -129,9 +174,9 @@ class PassiveObservation:
             session.start(allow_download=False)
             source = make_source()
             source.start(session.offer)
-            started = True
             next_geometry = perf_counter() + 1
             while not self._stop.wait(0.2):
+                session.poll_capture(source)
                 state, prediction, failure = session.snapshot()
                 if failure or state.error or not source.input_alive:
                     raise RuntimeError(failure or state.error or "Mouse observer stopped.")
@@ -144,14 +189,14 @@ class PassiveObservation:
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
         finally:
-            if started:
+            if source is not None:
                 try:
                     source.stop()
                 except Exception as exc:
+                    self._hook_shutdown_failed = True
                     error = error or f"Mouse observer shutdown failed: {exc}"
-            if session is not None:
-                while not session.stop(timeout_s=5):
-                    with self._lock:
-                        self._status = ("Stopping", None, None, None, None)
+            if session is not None and not session.stop(timeout_s=5):
+                self._pending_session = session
+                error = error or f"Workers still stopping: {session.shutdown_status()}"
             with self._lock:
                 self._status = ("Failed" if error else "Stopped", None, None, None, error)

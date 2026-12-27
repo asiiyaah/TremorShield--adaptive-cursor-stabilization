@@ -13,6 +13,19 @@ class InferenceMetrics:
         self.active_stages = set()
         self.samples = {}
         self.started = perf_counter()
+        self.activity = None
+
+    def set_activity(self, start, duration):
+        with self.lock:
+            self.activity = (start, duration)
+
+    def activity_at(self, timestamp):
+        with self.lock:
+            activity = self.activity
+        if activity is None or not activity[0] <= timestamp < sum(activity):
+            return "unguided"
+        index = min(3, int(4 * (timestamp - activity[0]) / activity[1]))
+        return ("navigation", "clicking", "dragging", "idle")[index]
 
     def count(self, name, amount=1):
         with self.lock:
@@ -48,4 +61,5 @@ class InferenceMetrics:
             ordered = sorted(values)
             stats[key] = dict(n=len(values), mean=sum(values)/len(values),
                               p95=ordered[min(len(values)-1, int(len(values)*.95))], max=ordered[-1])
-        return dict(counts=counts, stages=stages, active_stages=active, seconds=stats)
+        pixels = {k: stats.pop(k) for k in tuple(stats) if k.endswith("_px")}
+        return dict(counts=counts, stages=stages, active_stages=active, seconds=stats, pixels=pixels)

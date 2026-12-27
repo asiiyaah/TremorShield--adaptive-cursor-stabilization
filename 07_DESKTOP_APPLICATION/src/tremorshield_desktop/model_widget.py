@@ -166,6 +166,8 @@ class ModelWidget(QWidget):
     def poll_observation(self):
         state, prediction, confidence, latency, error = self.observation.snapshot()
         label = prediction.label if prediction else "No fresh prediction"
+        if prediction and getattr(prediction, "source", None) == "inactivity":
+            label = "Idle (inactivity)"
         score = f"{confidence:.1%}" if prediction and confidence is not None else "—"
         delay = f"{latency * 1000:.0f} ms" if latency is not None else "—"
         self.observation_detail.setText(f"Experimental observation: {state} · {label} · Confidence {score} · {delay}"

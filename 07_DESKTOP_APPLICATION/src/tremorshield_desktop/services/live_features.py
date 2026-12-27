@@ -138,6 +138,14 @@ class LiveFeatureBuffer:
         except ValueError:
             self.reset()
             self.discard_event("outside_viewport")
+            if self.metrics:
+                f = self.frame
+                dx = max(f.left - event.x_px, 0, event.x_px - (f.left + f.width_px - 1))
+                dy = max(f.top - event.y_px, 0, event.y_px - (f.top + f.height_px - 1))
+                edge = ("left" if event.x_px < f.left else "right" if event.x_px >= f.left + f.width_px
+                        else "top" if event.y_px < f.top else "bottom")
+                self.metrics.count("outside_edge_" + edge)
+                self.metrics.sample("outside_distance_px", max(dx, dy))
             return ()
         if event.kind not in ("move", "left_down", "left_up", "right_down",
                               "right_up", "middle_down", "middle_up"):
@@ -259,6 +267,10 @@ class LiveFeatureWorker:
         self.discontinuity()
         self._thread = Thread(target=self._run, name="TremorShieldFeatures", daemon=True)
         self._thread.start()
+
+    @property
+    def alive(self):
+        return self._thread is not None and self._thread.is_alive()
 
     def discontinuity(self):
         with self._generation_lock:

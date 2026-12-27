@@ -89,7 +89,7 @@ class AsyncInferenceService:
         self.max_window_age_s = max_window_age_s
         self.clock = clock
         self.metrics = metrics
-        self._queue: Queue[FeatureVector | None] = Queue(maxsize=1)
+        self._queue = Queue(maxsize=1)
         self._lock = Lock()
         self._stopping = Event()
         self._ready = Event()
@@ -165,8 +165,10 @@ class AsyncInferenceService:
                 return True
             except Full:
                 pass
+            replaced = False
             try:
                 self._queue.get_nowait()
+                replaced = True
             except Empty:
                 pass
             try:
@@ -174,8 +176,9 @@ class AsyncInferenceService:
             except Full:
                 self._dropped_features += 1
                 return False
-            self._dropped_features += 1
-            if self.metrics: self.metrics.count("pending_requests_replaced")
+            if replaced:
+                self._dropped_features += 1
+                if self.metrics: self.metrics.count("pending_requests_replaced")
             return True
 
     @property
@@ -206,7 +209,9 @@ class AsyncInferenceService:
                 self._queue.put_nowait(None)
             except Full:
                 try:
-                    self._queue.get_nowait()
+                    discarded = self._queue.get_nowait()
+                    if discarded is not None and self.metrics:
+                        self.metrics.count("pending_requests_cancelled")
                 except Empty:
                     pass
                 try:
@@ -224,6 +229,7 @@ class AsyncInferenceService:
     def _worker_main(self, allow_download: bool) -> None:
         backend: Optional[InferenceBackend] = None
         failed = False
+        first_prediction = True
         try:
             self._set_state(InferenceState.LOADING)
             if isinstance(self.model_manager, LocalRFManager):
@@ -288,9 +294,12 @@ class AsyncInferenceService:
                     self.metrics.count("completed_predictions")
                     self.metrics.sample("inference_latency", max(0, finished - now))
                     self.metrics.sample("prediction_age_at_completion", finished - features.window_end_s)
-                    if self._latency is None:
+                    if first_prediction:
                         self.metrics.sample("first_inference", finished - now)
+                        first_prediction = False
                     self.metrics.count("class_" + prediction.label.lower())
+                    activity = self.metrics.activity_at(features.window_end_s)
+                    self.metrics.count("activity_" + activity + "_completed_" + prediction.label.lower())
                 with self._lock:
                     if self._stopping.is_set():
                         break
@@ -305,6 +314,8 @@ class AsyncInferenceService:
                         if accepted:
                             self.metrics.count("published_predictions")
                             self.metrics.count("published_" + prediction.label.lower())
+                            activity = self.metrics.activity_at(features.window_end_s)
+                            self.metrics.count("activity_" + activity + "_ml_" + prediction.label.lower())
                             self.metrics.sample("prediction_age_at_publication", finished - features.window_end_s)
                         else:
                             self.metrics.count("publication_rejected_" + self.prediction_adapter.status)
