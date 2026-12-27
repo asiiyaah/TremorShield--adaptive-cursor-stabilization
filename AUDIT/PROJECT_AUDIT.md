@@ -1385,3 +1385,198 @@ restart stabilization. Check clicks, dragging, fallback and emergency
 bypass. Review APPDATA/TREMORSHIELD/logs/tremorshield.log. Check missing
 or corrupted model fallback using a disposable copy of the distribution.
 No public release or push was performed.
+
+### Developer handoff and cleanup
+
+The repository has seven numbered phases, shared requirements and scripts,
+portable tests, research evidence in docs and module folders, and current
+integration records in AUDIT. README.md is the entry point. The existing
+desktop developer guide now contains setup, testing, model installation,
+build and troubleshooting instructions. docs/ARCHITECTURE.md maps the
+research and runtime flows. Historical reports remain evidence snapshots.
+
+Seven boilerplate READMEs were merged into their parent module guides.
+Their paths were 01_DATA_COLLECTION/frontend/README.md,
+03_SYNTHETIC_TREMOR_GENERATION/{scripts,src}/README.md,
+04_DATA_VALIDATION/{scripts,src}/README.md and
+06_ADAPTIVE_KALMAN_FILTER/{configuration,integration}/README.md.
+Their file maps and relevant cautions remain in the parent guides. Two
+relative links in the Phase 05 provenance audit were corrected.
+
+116 untracked Python bytecode files were removed from source directories.
+Virtual environments, build outputs, the standalone distribution, native
+traces, datasets, models and research evidence were preserved. Root
+diagnostic traces and the tracked review patch require investigation before
+disposal. They may contain unique historical evidence. Do not publish them.
+Six historical joblib artifacts are already tracked. They are preserved;
+review their distribution rights and size before any future repository
+migration. Ignore rules do not remove existing Git objects.
+
+The four 05_ML_MODELS/models/{knn,logistic_regression,random_forest,svm}/results/README.md
+and 05_ML_MODELS/comparison/results/README.md are candidates for future
+merging into their parent guides. They contain historical result distinctions
+and inventories. Obtain approval before removing them after preserving
+those details. The research audits, methodology, provenance and archived
+evidence registers remain distinct records and are retained.
+
+The locked environment passed pip check on the existing Windows setup.
+A fresh isolated install from official PyPI stalled while downloading
+NumPy after several minutes. The attempt was stopped and its temporary
+environment removed. The log is in the ignored build directory. A successful
+fresh installation remains unverified. Retry the setup on a reliable network
+or approved wheel cache. Do not substitute package versions.
+
+### Handoff limitations
+
+| Area | Evidence and module | Next investigation |
+| --- | --- | --- |
+| Prediction expiry | Native bridge summaries show gaps | Compare delivery age and expiry under longer sessions |
+| Confirmation resets | Policy records label changes and missing contexts | Evaluate transitions without relaxing confirmation |
+| Processing bypass | Native logs include a 26.924 ms guard event | Verify long runs and scheduling attribution |
+| Raw positions | Boundary guard recorded invalid coordinates | Test display edges and monitor changes |
+| Click versus drag | Native clicks and drags worked, labels sometimes ambiguous | Evaluate held-button and tremor scenarios |
+| High-intensity tremor | Manual tests cover ordinary and mild simulated movement | Supervise progressively stronger movement |
+| Effectiveness | Held-out accuracy 94.98%, balanced accuracy 93.10%, macro F1 94.26% concern classification | Quantify stabilization against a baseline |
+| Patient validation | No clinical validation established | Plan consented, reviewed usability studies |
+| Devices and displays | Laptop testing and portable geometry tests only | Test Windows versions, devices, scaling and monitor layouts |
+| Accessibility UI | Prototype tray and controls work in reported tests | Evaluate with users and assistive technologies |
+| Packaging | Frozen model and GUI smoke passed; scipy.special._cdflib warning | Test clean Windows machines and investigate warning |
+| Standalone operation | Native packaged cursor checks remain pending | Supervise shortcuts, bypass, clicking and dragging |
+
+The successful native session estimated 81.20% steady-state ML availability
+and 15.49 ms publication-to-bridge P95. These are sampled session estimates.
+The user reported smooth ML-disabled operation; separate health attribution
+was unavailable. Manual tremor simulation is not clinical validation.
+
+### Distribution roadmap
+
+The current prototype bundles the verified model in a Windows one-directory
+build. The intended user distribution separates the optional model from the
+core application. A future installer would launch the core app with basic
+stabilization available, then offer an optional model installation page.
+The user would import a separately supplied artifact or choose an approved
+download. Verify the digest and compatibility before enabling ML. The
+future flow needs onboarding, progress, cancellation, updates, uninstall,
+and clean-machine installation tests. A signed release bundle on an
+approved artifact host or an authenticated internal file service could
+supply the model. No hosting URL or provider is approved here.
+The existing installer source is retained for future review. This cleanup
+does not implement installation or downloading.
+
+Recommended commits separate documentation consolidation and link fixes,
+ignore-rule changes, and the handoff evidence update. Review the deletion
+list and Git diff before staging. The standalone distribution and model
+remain outside Git. No push or release was performed.
+
+
+### Handoff verification
+
+The portable runner completed with 37 root tests (one failure), 157 filter
+tests passing and 157 desktop tests passing with four skipped. The root
+failure is test_existing_model_configurations_and_train_only_pipeline_order.
+Its KNN assertion expects imputer/classifier while the existing research
+factory specifies imputer/scaler/classifier. The same test also expects an
+unscaled logistic pipeline, while the factory includes scaling. This
+pre-existing contract mismatch requires a research-owner decision before
+changing either the test or training configuration. No training code or
+models were changed. The portable runner therefore exits nonzero.
+
+The existing environment passed pip check. The source model packaging
+check verified the approved digest and 46-feature schema and returned
+clicking with confidence 0.61 on the synthetic test vector. Combined loading
+and prediction took 5.728 seconds in this run. This is a smoke check, not
+a new held-out evaluation or native cursor validation. The existing desktop
+suite exercises startup, settings, runtime integration and fallback using
+test doubles where applicable. Native injection was not enabled.
+
+Fresh package installation could not be verified because the isolated
+official-index download stalled. The existing environment was preserved.
+An independent clean-machine build and deployment test remain pending.
+No rebuild, commit, push or publication was performed during this cleanup.
+
+### Documentation consolidation
+
+The pre-merge review categorized 82 Markdown files. Five approved historical
+results guides were consolidated into their parent READMEs. Their inventories
+and five-class warnings remain alongside the results.
+
+### Pre-merge verification
+
+The committed HEAD archive reproduces the KNN contract failure with the
+same interpreter. The test expects no scaler; the factory deliberately
+includes StandardScaler. Commit c0d6e3e describes classifier scaling.
+The logistic-regression assertion is also inconsistent with the factory.
+This points to a stale test contract. Ask the research owner to confirm the
+intended preprocessing before updating assertions. No model or training
+code was changed.
+
+The portable suites returned 36 passed and one failed in the root suite,
+157 passed in the filter suite, and 153 passed and four skipped in the
+desktop suite. The four desktop skips require TREMORSHIELD_TEST_LOCAL_RF=1
+and an authorized local artifact. They cover controlled real-model
+contexts, model-to-policy delivery, async expiry/restart and warning handling.
+See the subsequent focused checks for results when enabled.
+
+The isolated installation retry first failed with WinError 10013 in the
+restricted environment. With network permission, resolution reached the
+NumPy 2.5.3 cp312 Windows wheel download (12.6 MB) and stalled again.
+The retry was interrupted after several minutes. The underlying network
+cause remains unverified. No dependency pins were changed. Retry the
+setup guide's official PyPI command on a working network and run pip check.
+The temporary environment was removed. Logs remain in ignored build output.
+
+Remote references were fetched for this review. Local main was 78d8940,
+10 commits behind origin/main e6c2f2e. Local and remote integration both
+pointed to f1f9624. The integration branch contained origin/main and had
+75 additional commits, including 12 authored by a teammate. A fast-forward
+was possible at the observed remote tips. Recheck after committing the
+reviewed documentation and before merging. No merge or push was performed.
+
+No incoming blobs of 50 MiB or larger were found in the commit range.
+The existing 63.93 MiB training CSV is already present in origin/main.
+The approved 221854034-byte Random Forest is ignored and untracked.
+Historical tracked models and private research inputs require a rights
+review before any distribution. Deletions from main include older
+website, desktop placeholder and audit files and window CSVs. Review their
+unique evidence before accepting the integration tree.
+
+### Planned distribution workflow
+
+The user receives TREMORSHIELD_Setup.exe and installs the core application
+through a Windows wizard. Basic Adaptive Kalman stabilization is available
+without ML. The user separately installs the approved approximately
+211.58 MiB model, including by offline import. The application verifies
+integrity and compatibility before offering optional ML activation.
+The installer wizard, first-launch onboarding, separate ML installation
+and official download website remain future work. Online hosting and
+automatic downloads are optional future enhancements. No installer or
+hosting service was implemented in this review.
+
+### Approved historical README consolidation
+
+The comparison, KNN, logistic regression, Random Forest and SVM results
+README inventories were moved into their respective parent READMEs.
+The redundant originals were removed after verifying content preservation.
+Result artifacts were retained.
+
+### Focused real-model verification
+
+With TREMORSHIELD_TEST_LOCAL_RF=1, the four relevant desktop test modules
+passed 6, 10, 4 and 6 tests respectively. Controlled synthetic event windows
+produced the corresponding navigation, clicking, dragging and idle labels.
+The focused tests also checked real-model policy delivery, asynchronous
+expiry/restart and warning handling. This does not verify native input or
+clinical effectiveness. The environment variable was removed afterwards.
+
+
+### Privacy review before publication
+
+The tracked 63.93 MiB processed training CSV has 103778 rows and includes
+window_id, participant_id, session_id and trial_id. It is referenced by
+historical training workflows and provenance records. These identifiers
+can permit linkage even without direct names. Confirm consent, retention
+and redistribution rights with the data owner before publishing. The
+integration history also introduces a 23.83 MiB raw data archive relative
+to origin/main. Review its contents and sharing authorization separately.
+Neither file was changed or newly added by the documentation cleanup.
+Retain both pending an explicit data-owner decision.
