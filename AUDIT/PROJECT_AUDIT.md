@@ -1580,3 +1580,30 @@ integration history also introduces a 23.83 MiB raw data archive relative
 to origin/main. Review its contents and sharing authorization separately.
 Neither file was changed or newly added by the documentation cleanup.
 Retain both pending an explicit data-owner decision.
+
+
+### Approved model preservation
+
+After the fast-forward merge, the approved local model was verified at its
+documented path and remains ignored and untracked. A separately stored
+backup matched its 221854034-byte size and SHA-256. The existing standalone
+distribution contains an identical bundled copy for the prototype.
+No model was modified or published. The developer guide records the
+recommended release-asset and private-storage distribution options.
+
+
+### Merged main verification
+
+The integration branch was fast-forwarded into main after updating main
+from origin/main. The implementation matches the integration branch.
+On main, the research suite ran 37 tests with one pre-existing KNN
+contract failure. The filter suite initially had one error in
+test_stale_input_and_slow_processing_trigger_fail_open, then passed all
+157 tests on a full rerun. The failing assertion read output after the
+slow counter advanced. A timing race is plausible and remains unresolved.
+The desktop suite passed 153 tests with four opt-in skips. All four
+real-model test modules passed when enabled. Pip check, source model
+loading and 46-feature prediction, and offscreen GUI startup and shutdown
+passed. No native cursor injection or executable rebuild was performed.
+The clean installation remains unverified. Review data redistribution
+rights before pushing the incoming research history.

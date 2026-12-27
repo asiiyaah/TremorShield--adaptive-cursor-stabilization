@@ -179,3 +179,45 @@ The restricted retry encountered WinError 10013. With network access, the NumPy 
 ## Distribution roadmap
 
 The planned TREMORSHIELD_Setup.exe wizard installs the core application with basic Adaptive Kalman stabilization. A separate optional ML component will support offline import of the approved model after integrity and compatibility checks. Online hosting, download progress and cancellation, updates, onboarding, uninstall and an official download website remain future work.
+
+
+## Approved model distribution
+
+The approved model identifier is `actual_final_windows_4model_actualFinalML`.
+Install `random_forest.joblib` at
+`05_ML_MODELS/models/random_forest/random_forest.joblib`. The file is
+221854034 bytes (approximately 211.58 MiB). Its SHA-256 is
+`072a70b25278044b60437ac13327b2f2c42679ba50f6ffe0b19ccdcd3d89fed8`.
+Use the manual installation and checksum commands above. Obtain the artifact
+from the model owner through a trusted channel. Joblib uses pickle and can
+execute code when loaded. A matching hash alone does not establish trust.
+
+The verified environment uses Python 3.12.10, scikit-learn 1.9.1,
+NumPy 2.5.3, joblib 1.6.0, SciPy 1.18.1 and pandas 3.0.5. The model
+requires the exact ordered 46 features in
+`05_ML_MODELS/models/feature_columns.json` and the matching
+`ml_schema.json`. The runtime validates the artifact and feature contract.
+Without an available compatible model, basic stabilization remains available
+and ML assistance falls back safely.
+
+From the repository root, verify source model loading and one synthetic
+46-feature prediction without starting mouse I/O
+
+~~~powershell
+$report = Join-Path $env:TEMP 'tremorshield-model-check.json'
+.\.venv\Scripts\python.exe -B -c "import sys,runpy; sys.path[:0]=['07_DESKTOP_APPLICATION/src','06_ADAPTIVE_KALMAN_FILTER/src']; f=runpy.run_path('07_DESKTOP_APPLICATION/packaging/entrypoint.py'); raise SystemExit(f['packaging_model_check'](sys.argv[1]))" $report
+if ($LASTEXITCODE -ne 0) { throw 'Model check failed' }
+Get-Content -LiteralPath $report
+~~~
+
+For long-term distribution, consider a GitHub Releases asset with an
+explicit version, published checksum and appropriate access controls after
+approval of redistribution rights. Do not commit the binary to Git.
+Privately shared cloud storage is a temporary alternative, with restricted
+access and the checksum communicated through a trusted channel. No public
+download URL is currently approved.
+
+The intended installer distributes the core application separately from the
+optional ML component. Future work includes offline import, optional online
+download with progress and cancellation, integrity and compatibility checks,
+and safe fallback when the model is absent. These features remain planned.
