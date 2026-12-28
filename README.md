@@ -5,6 +5,25 @@ an Adaptive Kalman filter with optional experimental Random Forest interaction
 context. Stabilization and ML assistance start OFF. The project has no
 established clinical efficacy or production-readiness claim.
 
+## Quick Start
+
+On 64-bit Windows, install Git and Python 3.12.10 x64 first. PowerShell
+and the Python launcher are used below. See the [complete setup guide](07_DESKTOP_APPLICATION/DEVELOPER_SETUP.md)
+for installation, optional model restoration and troubleshooting.
+
+~~~powershell
+git clone https://github.com/ryukkz/TremorShield.git
+Set-Location TremorShield
+git switch main
+git pull --ff-only origin main
+git switch -c feature/your-task
+.\scripts\setup.ps1
+.\scriptsun_desktop.ps1
+~~~
+
+The dashboard starts with stabilization and ML off. Enable basic stabilization
+in the dashboard. No model or participant data is needed for basic use.
+
 ## Get started
 
 Start with the [developer handover](docs/DEVELOPER_HANDOVER.md). Follow the [developer setup guide](07_DESKTOP_APPLICATION/DEVELOPER_SETUP.md)
