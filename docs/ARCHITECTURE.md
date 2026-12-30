@@ -29,21 +29,26 @@ large and some scripts write files. Use new run directories.
 ## Desktop runtime
 
 ~~~text
-Windows physical input -> MouseIoRuntime -> DesktopFilterPipeline
-                                |               |
-                                |        ContextAwareAdaptiveFilter
-                                |          -> ParameterPolicy -> RSA-KF
-                                |               |              |
-                                |               +-- Q/R -------+
-                                |                              |
-                                +-> LiveContextBridge          v
-                                    -> LiveFeatureWorker    guarded output
-                                    -> AsyncInferenceService   -> Windows
-                                    -> PredictionAdapter
-                                    -> fresh context -> policy
+Windows hook -> physical event validation -> bounded MouseIoRuntime queue
+                  |                                |
+                  |                      DesktopFilterPipeline
+                  |                                |
+                  |                  ContextAwareAdaptiveFilter
+                  |                    -> ParameterPolicy -> base Q/R
+                  |                    -> AdaptiveKalmanFilter
+                  |                                |
+                  |                        guarded cursor output
+                  |                                |
+                  |                           Windows input
+                  |
+                  +-> LiveContextBridge -> causal feature worker
+                          -> asynchronous Random Forest inference
+                          -> prediction adapter -> fresh context
+                          -> ParameterPolicy (or independent fallback)
 ~~~
 
-The input adapter excludes injected events. The runtime validates raw
+The Windows input adapter excludes injected events from the physical input
+stream. The runtime validates raw
 coordinates against monitor geometry, handles discontinuities and applies
 boundary-aware output. Windows I/O and global shortcuts are implemented in
 06_ADAPTIVE_KALMAN_FILTER/src/tremorshield_filter/windows_io/win32.py.
@@ -81,3 +86,14 @@ Qt resources and runtime dependencies. The model is verified before build
 and load. The prototype requires the complete output directory. See the
 [setup and build guide](../07_DESKTOP_APPLICATION/DEVELOPER_SETUP.md).
 The intended separately installable model component is future work.
+
+The hook and processing worker must remain responsive while inference runs.
+The bridge publishes context asynchronously. Its status distinguishes model
+readiness, freshness, confirmation, inactivity and fallback. A displayed raw
+prediction may precede policy acceptance. Monitor geometry and DPI handling
+live in windows_io/display_geometry.py and win32.py. Invalid measurements
+are handled by the runtime safety path. Never bypass these checks for testing.
+
+For setup and safe native testing see the
+[developer setup guide](../07_DESKTOP_APPLICATION/DEVELOPER_SETUP.md).
+The [handover](DEVELOPER_HANDOVER.md) records evidence and remaining work.

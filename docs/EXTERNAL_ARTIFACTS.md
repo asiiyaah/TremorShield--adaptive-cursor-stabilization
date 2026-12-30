@@ -24,3 +24,21 @@ and random_forest_task_predictions.csv from the matching run before full evaluat
 For an inference smoke test without mouse I/O, follow the model check in
 07_DESKTOP_APPLICATION/DEVELOPER_SETUP.md. These checks require a trusted,
 authorized model. Training inputs and run records require separate authorization.
+
+## Drive organization and access
+
+The privately managed Drive folders are 01_RESTRICTED_RESEARCH_DATA,
+02_DEVELOPER_ARTIFACTS and 03_APPLICATION_BUILDS. The first requires
+research-owner authorization and private manifests. The second provides
+the approved inference artifact to authorized developers. The third stores
+complete generated application distributions. Request access through the
+project owner. Placeholder links above are intentionally unassigned.
+
+For each authorized download, compare file sizes and SHA-256 digests with
+the corresponding trusted private manifest before restoring files to the
+manifest's repository-relative destinations. Keep the manifest and private
+links outside the public repository. The approved model is the only large
+artifact needed for ML-assisted desktop use. Basic stabilization and source
+development need neither a model nor participant data. Training, validation
+and exact evaluation reproduction require separately authorized inputs and
+run records. Keep generated builds, datasets and model binaries out of Git.
